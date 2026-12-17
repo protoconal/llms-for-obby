@@ -3,11 +3,41 @@ const { diagnostic, failureDetails } = require("./diagnostics");
 
 const EMBEDDING_BATCH_SIZE = 512;
 
+const CHUNK_SIZE = 1500;
+const MIN_CHUNK_SIZE = CHUNK_SIZE / 2;
+// Boundaries in order of preference: sentence or line end, then comma-like punctuation, then any whitespace.
+const BOUNDARIES = [
+  /[.!?…]["')\]”’]*\s+|[。！？]["')\]”’」』]*|\n+/g,
+  /[,;:，、；：]\s*/g,
+  /\s+/g
+];
+
+// End offset of the last boundary in `window` that leaves at least MIN_CHUNK_SIZE characters, or -1.
+function lastBoundary(window, pattern) {
+  let end = -1;
+  pattern.lastIndex = 0;
+  for (let match; (match = pattern.exec(window));) {
+    const stop = match.index + match[0].length;
+    if (stop >= MIN_CHUNK_SIZE) end = stop;
+  }
+  return end;
+}
+
+// Chunks hold at most CHUNK_SIZE characters, are contiguous, and are identified by `path:startOffset`.
 function chunkNote(path, text) {
   const chunks = [];
-  for (let start = 0; start < text.length; start += 1500) {
-    const content = text.slice(start, start + 1500);
+  for (let start = 0; start < text.length;) {
+    let end = Math.min(start + CHUNK_SIZE, text.length);
+    if (end < text.length) {
+      const window = text.slice(start, end);
+      let cut = -1;
+      for (const pattern of BOUNDARIES) if ((cut = lastBoundary(window, pattern)) > 0) break;
+      if (cut > 0) end = start + cut;
+      else if (/[\uD800-\uDBFF]/.test(text[end - 1])) end--;
+    }
+    const content = text.slice(start, end);
     if (content.trim()) chunks.push({ id: `${path}:${start}`, path, text: content });
+    start = end;
   }
   return chunks;
 }
@@ -45,7 +75,7 @@ class KnowledgeBase {
   }
   // With `state` ({ files: { path: [mtime, size] } }) only files whose TFile.stat changed are
   // re-embedded, unless `full`; a fingerprint is recorded only after that file is fully stored.
-  async index({ state = null, full = false } = {}) {
+  async index({ state = null, full = false, destination = null } = {}) {
     const files = this.vault.getMarkdownFiles().filter(file => !isArchivePath(file.path));
     const paths = new Set(files.map(f => f.path));
     const print = f => f.stat ? [f.stat.mtime, f.stat.size] : null;
@@ -53,7 +83,7 @@ class KnowledgeBase {
     const changed = files.filter(f => { const p = print(f), k = known[f.path]; return !(p && k && p[0] === k[0] && p[1] === k[1]); });
     const removed = state ? Object.keys(state.files).filter(p => !paths.has(p)) : [];
     this.changed = changed.length;
-    const jobs = this.jobs ? this.jobs.begin(changed) : [];
+    const jobs = this.jobs ? this.jobs.begin(changed, destination) : [];
     if (state && !full && !changed.length && !removed.length) return files.length;
     const originalFiles = state ? { ...state.files } : null;
     let activeJob = null;

@@ -1,6 +1,6 @@
 name: bundle
-# Builds per-platform plugin bundles containing main.js plus the pinned sqlite-vec
-# extension (installed from package-lock.json, integrity-checked by npm).
+# Builds per-platform plugin bundles containing main.js, the RE2 WebAssembly
+# runtime, and the pinned sqlite-vec extension (integrity-checked by npm).
 on:
   push:
     tags: ["v*"]
@@ -29,6 +29,7 @@ jobs:
           name: main-js
           path: |
             main.js
+            re2.wasm
             manifest.json
   bundle:
     needs: build

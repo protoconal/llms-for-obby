@@ -1,8 +1,10 @@
 const { PluginSettingTab, Setting, Notice } = require("obsidian");
-const { ModelClient } = require("./models");
+const { ModelClient, getToolDefinitions } = require("./models");
+const { ALL_VAULT_CONTENT, DEFAULT_PII_RULES, exportPiiRules, getToolPolicy, importPiiRules, validatePiiRules } = require("./tool-policy");
 const { mount, unmount } = require("svelte");
 const StoragePanel = require("./StoragePanel.svelte").default;
 
+const TOOL_NAMES = getToolDefinitions().map(tool => tool.function.name);
 const DEFAULTS = {
   chatProvider: "ollama",
   chatUrl: "http://127.0.0.1:11434",
@@ -12,6 +14,9 @@ const DEFAULTS = {
   chatContextTokens: 0,
   maxToolCalls: 5,
   bypassToolCallLimit: false,
+  toolPolicies: Object.fromEntries(TOOL_NAMES.map(name => [name, "ask"])),
+  piiScanEnabled: true,
+  piiRules: DEFAULT_PII_RULES.map(rule => ({ ...rule, targets: [...rule.targets] })),
   embeddingProvider: "ollama",
   embeddingUrl: "http://127.0.0.1:11434",
   embeddingModel: "nomic-embed-text",
@@ -30,7 +35,9 @@ const TABS = [
   ["chat", "Chat"],
   ["embeddings", "Embeddings"],
   ["storage", "Storage"],
-  ["indexing", "Indexing"]
+  ["indexing", "Indexing"],
+  ["policy", "Policy"],
+  ["privacy", "Privacy"]
 ];
 
 class LLMSettings extends PluginSettingTab {
@@ -87,7 +94,10 @@ class LLMSettings extends PluginSettingTab {
         const models = new ModelClient(settings);
         let result;
         if (kind === "chat") {
-          await models.chat([{ role: "user", content: "Reply with the word OK." }]);
+          await models.chat([{ role: "user", content: "Reply with the word OK." }], {
+            onSensitiveContent: rules => typeof this.plugin.confirmSensitiveContent === "function"
+              ? this.plugin.confirmSensitiveContent(rules) : false
+          });
           result = "Chat API test succeeded.";
         } else {
           const [document] = await models.embed(["This is a connection test."]);
@@ -155,7 +165,7 @@ class LLMSettings extends PluginSettingTab {
   storageTab(el) {
     const { plugin } = this;
     new Setting(el).setName("Vector store").setHeading();
-    new Setting(el).setName("Backend").setDesc("The built-in index needs no setup and works on desktop and mobile. The others are optional.")
+    new Setting(el).setName("Backend").setDesc("The built-in index needs no setup. The others are optional.")
       .addDropdown(d => d.addOption("local", "Built-in (no setup)").addOption("chroma", "ChromaDB server").addOption("sqlite", "SQLite + sqlite-vec (advanced)")
         .setValue(plugin.settings.vectorStore).onChange(async value => { plugin.settings.vectorStore = value; await plugin.saveSettings(); plugin.startSqliteServer(); this.display(); }));
     this.text(el, "Collection", "Use a separate collection for each vault and embedding model.", "collection");
@@ -192,6 +202,108 @@ class LLMSettings extends PluginSettingTab {
       .addButton(b => b.setButtonText("Index").setCta().onClick(() => this.plugin.runIndex()));
     new Setting(el).setName("Full re-index").setDesc("Re-embeds every note.")
       .addButton(b => b.setButtonText("Full re-index").onClick(() => this.plugin.runIndex({ full: true })));
+  }
+  policyTab(el) {
+    const { plugin } = this;
+    new Setting(el).setName("Default policy by tool call").setHeading();
+    el.createDiv({ cls: "llms-notice", text: "New and unconfigured tools default to Ask. Deny policies cannot be bypassed by the chat-session approval bypass." });
+    for (const tool of getToolDefinitions()) {
+      const name = tool.function.name;
+      new Setting(el).setName(name).setDesc(tool.function.description)
+        .addDropdown(d => d.addOption("ask", "Ask").addOption("allow", "Allow").addOption("deny", "Deny")
+          .setValue(getToolPolicy(plugin.settings, name)).onChange(async value => {
+            plugin.settings.toolPolicies = { ...(plugin.settings.toolPolicies || {}), [name]: value };
+            await plugin.saveSettings();
+          }));
+    }
+    new Setting(el).setName("Scan chat requests for personal information")
+      .setDesc("Checks outbound chat messages, including prompt history and vault context. A match always requires approval, even when a tool policy is Allow.")
+      .addToggle(t => t.setValue(plugin.settings.piiScanEnabled === true).onChange(async value => {
+        plugin.settings.piiScanEnabled = value;
+        await plugin.saveSettings();
+      }));
+  }
+  privacyTab(el) {
+    const { plugin } = this;
+    const toolNames = TOOL_NAMES;
+    const readRules = () => Array.isArray(plugin.settings.piiRules) ? plugin.settings.piiRules : [];
+    const saveRules = async (rules, validationSetting = null) => {
+      try {
+        plugin.settings.piiRules = validatePiiRules(rules, toolNames, { allowEmptyPatterns: true });
+        await plugin.saveSettings();
+        if (validationSetting) validationSetting.setDesc("RE2 pattern saved.");
+        return true;
+      } catch (error) {
+        if (validationSetting) validationSetting.setDesc(error.message);
+        else new Notice(`Privacy rules not saved: ${error.message}`);
+        return false;
+      }
+    };
+    new Setting(el).setName("Personal-information patterns").setHeading();
+    el.createDiv({ cls: "llms-notice", text: "Each rule has one RE2 pattern and a target: all outbound chat content or selected tool calls. Empty patterns are ignored. Lookarounds and backreferences are not supported." });
+    const importInput = el.createEl("input", { attr: { type: "file", accept: "application/json,.json" } });
+    importInput.hidden = true;
+    importInput.onchange = async () => {
+      const file = importInput.files && importInput.files[0];
+      if (!file) return;
+      try {
+        const merged = importPiiRules(await file.text(), readRules(), toolNames);
+        plugin.settings.piiRules = merged;
+        await plugin.saveSettings();
+        new Notice(`Imported privacy rules. ${merged.length} rule(s) are now configured.`);
+        this.display();
+      } catch (error) {
+        new Notice(`Could not import privacy rules: ${error.message}`);
+      } finally { importInput.value = ""; }
+    };
+    new Setting(el).setName("Import/export rules")
+      .setDesc("Imports JSON version 1 and merges rules by ID; matching IDs are updated.")
+      .addButton(b => b.setButtonText("Import JSON").onClick(() => importInput.click()))
+      .addButton(b => b.setButtonText("Export JSON").onClick(() => {
+        try {
+          const json = exportPiiRules(readRules(), toolNames);
+          const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+          const link = el.createEl("a", { attr: { href: url, download: "llms-privacy-rules.json" } });
+          link.click();
+          link.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch (error) { new Notice(`Could not export privacy rules: ${error.message}`); }
+      }));
+    const targetOptions = [
+      [ALL_VAULT_CONTENT, "All outbound chat content"],
+      ...getToolDefinitions().map(tool => [tool.function.name, tool.function.name])
+    ];
+    for (const rule of readRules()) {
+      const group = el.createDiv({ cls: "llms-privacy-rule" });
+      new Setting(group).setName(rule.name).setHeading();
+      const nameSetting = new Setting(group).setName("Rule name");
+      nameSetting.addText(t => t.setValue(rule.name).onChange(value => saveRules(
+        readRules().map(current => current.id === rule.id ? { ...current, name: value } : current), nameSetting)));
+      const patternSetting = new Setting(group).setName("RE2 pattern").setDesc("One expression; matching text is never shown in the approval prompt.");
+      patternSetting.addText(t => t.setValue(rule.pattern).onChange(value => saveRules(
+        readRules().map(current => current.id === rule.id ? { ...current, pattern: value } : current), patternSetting)));
+      const targetSetting = new Setting(group).setName("Applies to").setDesc("Choose all outbound content or one or more matching tool calls.");
+      const select = targetSetting.controlEl.createEl("select", { attr: { multiple: "true", size: "5" } });
+      select.multiple = true;
+      for (const [value, label] of targetOptions) {
+        const option = select.createEl("option", { text: label, attr: { value } });
+        option.selected = rule.targets.includes(value);
+      }
+      select.onchange = () => saveRules(readRules().map(current => current.id === rule.id
+        ? { ...current, targets: Array.from(select.selectedOptions, option => option.value) } : current), targetSetting);
+      new Setting(group).addButton(b => b.setButtonText("Remove rule").setWarning().onClick(async () => {
+        plugin.settings.piiRules = readRules().filter(current => current.id !== rule.id);
+        await plugin.saveSettings();
+        this.display();
+      }));
+    }
+    new Setting(el).setName("Add pattern rule").setDesc("Adds an empty rule. Enter a name, RE2 pattern and one or more targets.")
+      .addButton(b => b.setButtonText("Add rule").onClick(async () => {
+        const id = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        plugin.settings.piiRules = [...readRules(), { id, name: "Custom rule", pattern: "", targets: [ALL_VAULT_CONTENT] }];
+        await plugin.saveSettings();
+        this.display();
+      }));
   }
   hide() {
     if (this.component) { unmount(this.component); this.component = null; }

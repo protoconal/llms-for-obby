@@ -5,11 +5,13 @@ const JOBS_VIEW_TYPE = "llms-jobs";
 class IndexJobs {
   constructor() {
     this.items = [];
+    this.destination = null;
     this.listeners = new Set();
   }
   subscribe(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   emit(job = null) { for (const listener of this.listeners) listener(job); }
-  begin(files) {
+  begin(files, destination = null) {
+    this.destination = destination;
     this.items = files.map(file => ({ path: file.path, status: "queued", error: "" }));
     this.emit();
     return this.items;
@@ -40,6 +42,7 @@ class JobsView extends ItemView {
     this.rows = new Map();
     el.createEl("h3", { text: "Embedding jobs" });
     el.createEl("p", { text: "Jobs are created for changed notes during indexing. Unfinished jobs are recalculated on the next run." });
+    if (this.jobs.destination) el.createEl("p", { text: `Destination: ${this.jobs.destination}` });
     if (!this.jobs.items.length) {
       el.createEl("p", { text: "No embedding jobs in the current run." });
       return;

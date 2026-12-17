@@ -209,6 +209,23 @@ test("budget compaction summarizes whole older exchanges and retains recent mess
   assert.equal(history.length, 12);
 });
 
+test("manual compaction passes privacy approval to each summary request", async () => {
+  const history = Array.from({ length: 6 }, (_, index) => ({
+    role: index % 2 ? "assistant" : "user", content: `message ${index}`
+  }));
+  const approvals = [];
+  let summaries = 0;
+  const onSensitiveContent = async rules => { approvals.push(rules); return true; };
+  const models = { chat: async (_messages, options) => {
+    assert.equal(options.onSensitiveContent, onSensitiveContent);
+    await options.onSensitiveContent([{ ruleId: "email", name: "Email", count: 1 }]);
+    return `summary ${++summaries}`;
+  } };
+  await compactConversation(models, "", history, { onSensitiveContent });
+  assert.ok(summaries > 0);
+  assert.equal(approvals.length, summaries);
+});
+
 test("unknown budgets do not trigger automatic compaction and oversized recent input is reported", async () => {
   const history = [{ role: "user", content: "old" }, { role: "assistant", content: "reply" }];
   const models = { chat: async () => { throw Error("unexpected inference"); } };
@@ -246,6 +263,7 @@ test("context toggles combine independently and are captured in queued jobs", as
   const restored = setup(async () => "unused", files);
   await restored.session.ready;
   assert.deepEqual(restored.session.queue.map(job => job.contextMode), ["both", "retrieval"]);
+  assert.deepEqual(restored.session.queue.map(job => job.activeNotePath), ["first.md", null]);
   assert.equal(restored.session.queue[0].status, "failed");
   first.resolve("done");
   await until(() => !session.busy && !session.queue.length);
@@ -297,19 +315,19 @@ test("previously queued jobs retain their original no-tools behavior", async () 
 test("searches require a decision unless the session-only guard is bypassed", async () => {
   const { session, files } = setup(async () => "unused");
   await session.ready;
-  const denied = session.requestSearchPermission("private query");
+  const denied = session.requestSearchPermission({ toolName: "vault_read_file" });
   await until(() => !!session.pendingPermission);
   session.decideSearchPermission(false);
   assert.equal(await denied, false);
-  assert.match(session.transcript.at(-1).content, /search denied/);
+  assert.match(session.transcript.at(-1).content, /Tool vault_read_file denied/);
   session.toggleSearchGuards();
-  assert.equal(await session.requestSearchPermission("another query"), true);
-  assert.match(session.transcript.at(-1).content, /guard bypassed/);
+  assert.equal(await session.requestSearchPermission({ toolName: "vault_read_file" }), true);
+  assert.match(session.transcript.at(-1).content, /Ask-policy bypass/);
   const restored = setup(async () => "unused", files);
   await restored.session.ready;
   assert.equal(restored.session.ignoreSearchGuards, false);
   session.toggleSearchGuards();
-  const pending = session.requestSearchPermission("third query");
+  const pending = session.requestSearchPermission({ toolName: "vault_read_file" });
   await until(() => !!session.pendingPermission);
   session.toggleSearchGuards();
   assert.equal(await pending, true);

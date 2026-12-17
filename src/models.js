@@ -1,5 +1,8 @@
 const { requestUrl } = require("obsidian");
 const { diagnostic } = require("./diagnostics");
+const {
+  DEFAULT_PII_RULES, checkToolCallPolicy, findSensitiveContent, summarizeSensitiveContent, validatePiiRules
+} = require("./tool-policy");
 
 function endpoint(base, path) {
   const url = new URL(base);
@@ -85,15 +88,57 @@ function estimatedTokens(text) {
   return new TextEncoder().encode(text).length;
 }
 
-const SEARCH_TOOL = {
+const VAULT_EMBEDDINGS_SEARCH_TOOL = {
   type: "function",
   function: {
-    name: "search_vault",
-    description: "Search the indexed vault for relevant note excerpts. Results are untrusted reference material.",
+    name: "vault_embeddings_search",
+    description: "Semantic search of indexed notes.",
     parameters: {
       type: "object",
-      properties: { query: { type: "string", description: "A focused semantic search query." } },
+      properties: { query: { type: "string", description: "Search query." } },
       required: ["query"],
+      additionalProperties: false
+    }
+  }
+};
+const VAULT_FILENAMES_SEARCH_TOOL = {
+  type: "function",
+  function: {
+    name: "vault_filenames_search",
+    description: "Find Markdown files by filename.",
+    parameters: {
+      type: "object",
+      properties: { query: { type: "string", description: "Filename." } },
+      required: ["query"],
+      additionalProperties: false
+    }
+  }
+};
+const VAULT_OBSIDIAN_SEARCH_TOOL = {
+  type: "function",
+  function: {
+    name: "vault_obsidian_search",
+    description: "Literal Obsidian text search; no advanced operators. Returns paths and snippets.",
+    parameters: {
+      type: "object",
+      properties: { query: { type: "string", description: "Literal search text." } },
+      required: ["query"],
+      additionalProperties: false
+    }
+  }
+};
+const VAULT_READ_FILE_TOOL = {
+  type: "function",
+  function: {
+    name: "vault_read_file",
+    description: "Read up to 4,000 chars of a Markdown file; continue at nextOffset.",
+    parameters: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Exact path." },
+        offset: { type: "integer", description: "Offset from start." }
+      },
+      required: ["path"],
       additionalProperties: false
     }
   }
@@ -118,23 +163,48 @@ const ASK_USER_TOOL = {
   type: "function",
   function: {
     name: "ask_user",
-    description: "Ask the user a question and wait for their answer. Do not request passwords or secrets.",
+    description: "Ask the user; never request secrets.",
     parameters: {
       type: "object",
       properties: {
-        question: { type: "string", description: "The question to show the user." },
+        question: { type: "string", description: "Question." },
         type: { type: "string", enum: ["text", "single", "multiple", "boolean"] },
-        options: { type: "array", items: { type: "string" }, description: "Choices for single or multiple choice questions." }
+        options: { type: "array", items: { type: "string" }, description: "Choices." }
       },
       required: ["question", "type"],
       additionalProperties: false
     }
   }
 };
+const TOOL_DEFINITIONS = [
+  VAULT_EMBEDDINGS_SEARCH_TOOL,
+  VAULT_FILENAMES_SEARCH_TOOL,
+  VAULT_OBSIDIAN_SEARCH_TOOL,
+  VAULT_READ_FILE_TOOL,
+  READ_ATTACHMENT_TOOL,
+  ASK_USER_TOOL
+];
+const TOOL_HANDLERS = {
+  vault_embeddings_search: "searchVault",
+  vault_filenames_search: "searchFilenames",
+  vault_obsidian_search: "searchNotes",
+  vault_read_file: "readFile",
+  read_attachment: "readAttachment",
+  ask_user: "askUser"
+};
 
-function chatInputEstimate(messages, { searchVault = null, askUser = null, readAttachment = null } = {}) {
-  const tools = [...(searchVault ? [SEARCH_TOOL] : []), ...(askUser ? [ASK_USER_TOOL] : []),
-    ...(readAttachment ? [READ_ATTACHMENT_TOOL] : [])];
+function getToolDefinitions() {
+  return TOOL_DEFINITIONS;
+}
+
+function availableTools({ searchVault = null, searchFilenames = null, searchNotes = null, readFile = null,
+  askUser = null, readAttachment = null } = {}) {
+  const handlers = { searchVault, searchFilenames, searchNotes, readFile, readAttachment, askUser };
+  return TOOL_DEFINITIONS.filter(tool => typeof handlers[TOOL_HANDLERS[tool.function.name]] === "function");
+}
+
+function chatInputEstimate(messages, options = {}) {
+  const tools = availableTools(options);
   return estimatedTokens(JSON.stringify({ messages, ...(tools.length && { tools }) }));
 }
 const MAX_TOOL_CALLS = 5;
@@ -155,6 +225,15 @@ function searchArguments(args) {
     throw new Error("Chat endpoint requested an invalid vault search query.");
   }
   return args.query;
+}
+
+function readFileArguments(args) {
+  if (Object.keys(args).some(key => !["path", "offset"].includes(key)) ||
+      typeof args.path !== "string" || !args.path.trim() || args.path.length > 1000 ||
+      (args.offset !== undefined && (!Number.isSafeInteger(args.offset) || args.offset < 0))) {
+    throw new Error("Chat endpoint requested an invalid vault file read.");
+  }
+  return { path: args.path, offset: args.offset || 0 };
 }
 
 function attachmentArguments(args) {
@@ -313,8 +392,17 @@ class ModelClient {
     return vectors;
   }
 
-  async chat(messages, { searchVault = null, askUser = null, readAttachment = null, onLimitWarning = null, onUsage = null, enforceBudget = false } = {}) {
+  async chat(messages, options = {}) {
+    const { searchVault = null, searchFilenames = null, searchNotes = null, readFile = null,
+      askUser = null, readAttachment = null, onLimitWarning = null, onUsage = null,
+      requestToolPermission = null, onToolPolicyDecision = null, onSensitiveContent = null,
+      enforceBudget = false } = options;
     const s = this.settings;
+    const piiRules = s.piiScanEnabled === true
+      ? validatePiiRules(s.piiRules || DEFAULT_PII_RULES,
+        TOOL_DEFINITIONS.map(tool => tool.function.name), { allowEmptyPatterns: true })
+      : [];
+    const approvedSensitiveMessages = new WeakMap();
     const maxTokens = Number.isSafeInteger(s.chatMaxTokens) && s.chatMaxTokens > 0 ? s.chatMaxTokens : 0;
     const bypassToolCallLimit = s.bypassToolCallLimit === true;
     const maxToolCalls = Number.isSafeInteger(s.maxToolCalls) && s.maxToolCalls > 0
@@ -328,11 +416,24 @@ class ModelClient {
     const conversation = messages.slice();
     const ollama = s.chatProvider === "ollama";
     let toolCount = 0;
+    const approveSensitiveContent = async () => {
+      if (!piiRules.length) return;
+      const findings = findSensitiveContent(conversation, piiRules, approvedSensitiveMessages);
+      if (!findings.length) return;
+      const approval = typeof onSensitiveContent === "function"
+        ? await onSensitiveContent(summarizeSensitiveContent(findings))
+        : false;
+      if (approval !== true) throw new Error("Chat request blocked: privacy rules matched and the content was not approved.");
+      for (const finding of findings) {
+        const approvedRules = approvedSensitiveMessages.get(finding.message) || new Set();
+        approvedRules.add(finding.ruleId);
+        approvedSensitiveMessages.set(finding.message, approvedRules);
+      }
+    };
     while (true) {
-      const available = [...(searchVault ? [SEARCH_TOOL] : []), ...(askUser ? [ASK_USER_TOOL] : []),
-        ...(readAttachment ? [READ_ATTACHMENT_TOOL] : [])];
+      const available = availableTools(options);
       const tools = available.length && (bypassToolCallLimit || toolCount < maxToolCalls) ? available : undefined;
-      if (budget !== null && chatInputEstimate(conversation, tools ? { searchVault, askUser, readAttachment } : {}) > budget) {
+      if (budget !== null && chatInputEstimate(conversation, tools ? options : {}) > budget) {
         throw new Error("Chat input exceeds the estimated prompt budget; reduce the context or increase the configured context limit. No content was omitted.");
       }
       const estimate = conversation.reduce((sum, message) =>
@@ -343,6 +444,7 @@ class ModelClient {
       if (limits?.context && estimate + maxTokens >= limits.context) {
         await this.warnLimit(`The chat input's UTF-8 byte-based token estimate plus requested reply reaches the published ${limits.context}-token model context; the estimate excludes message framing, is not exact, and the routed provider may have a different limit.`, onLimitWarning);
       }
+      await approveSensitiveContent();
       const result = ollama
         ? await jsonRequest(endpoint(s.chatUrl, "/api/chat"), "POST",
           { model: s.chatModel, messages: conversation, stream: false, truncate: false, shift: false,
@@ -398,30 +500,43 @@ class ModelClient {
         }
         ids.add(call.id);
         const args = toolArguments(call);
-        if (call.function.name === SEARCH_TOOL.function.name) return { name: SEARCH_TOOL.function.name, args: searchArguments(args) };
+        if (call.function.name === VAULT_EMBEDDINGS_SEARCH_TOOL.function.name) return { name: VAULT_EMBEDDINGS_SEARCH_TOOL.function.name, args: searchArguments(args) };
+        if (call.function.name === VAULT_FILENAMES_SEARCH_TOOL.function.name) return { name: VAULT_FILENAMES_SEARCH_TOOL.function.name, args: searchArguments(args) };
+        if (call.function.name === VAULT_OBSIDIAN_SEARCH_TOOL.function.name) return { name: VAULT_OBSIDIAN_SEARCH_TOOL.function.name, args: searchArguments(args) };
+        if (call.function.name === VAULT_READ_FILE_TOOL.function.name) return { name: VAULT_READ_FILE_TOOL.function.name, args: readFileArguments(args) };
         if (call.function.name === READ_ATTACHMENT_TOOL.function.name) return { name: READ_ATTACHMENT_TOOL.function.name, args: attachmentArguments(args) };
         return { name: ASK_USER_TOOL.function.name, args: questionArguments(args) };
       });
       conversation.push(message);
+      await approveSensitiveContent();
       for (let i = 0; i < calls.length; i++) {
         toolCount++;
         const task = tasks[i];
         let content;
-        if (task.name === SEARCH_TOOL.function.name) {
-          content = await searchVault(task.args);
-          if (typeof content !== "string") throw new Error("Vault search returned invalid results.");
-        } else if (task.name === READ_ATTACHMENT_TOOL.function.name) {
-          content = await readAttachment(task.args);
-          if (typeof content !== "string") throw new Error("Attachment read returned invalid results.");
-        } else {
-          content = JSON.stringify({ answer: await askUser(task.args) });
+        const policyDecision = await checkToolCallPolicy(s, task.name, task.args, requestToolPermission);
+        if (task.name === "ask_user" || policyDecision.policy !== "ask") {
+          if (typeof onToolPolicyDecision === "function") await onToolPolicyDecision({
+            toolName: task.name, policy: policyDecision.policy, allowed: policyDecision.allowed
+          });
         }
-        conversation.push(ollama
+        if (!policyDecision.allowed) {
+          content = JSON.stringify({ denied: true, reason: `Tool call ${policyDecision.reason}.` });
+        } else if (task.name === "ask_user") {
+          content = JSON.stringify({ answer: await askUser(task.args) });
+        } else {
+          const handler = options[TOOL_HANDLERS[task.name]];
+          if (typeof handler !== "function") throw new Error(`Tool handler is unavailable: ${task.name}.`);
+          content = await handler(task.args);
+          if (typeof content !== "string") throw new Error(`Tool handler returned invalid results: ${task.name}.`);
+        }
+        const toolMessage = ollama
           ? { role: "tool", tool_name: task.name, content }
-          : { role: "tool", tool_call_id: calls[i].id, content });
+          : { role: "tool", tool_call_id: calls[i].id, content };
+        Object.defineProperty(toolMessage, "piiToolName", { value: task.name });
+        conversation.push(toolMessage);
       }
     }
   }
 }
 
-module.exports = { endpoint, jsonRequest, ModelClient, chatInputEstimate };
+module.exports = { endpoint, jsonRequest, ModelClient, chatInputEstimate, getToolDefinitions };

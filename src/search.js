@@ -17,4 +17,18 @@ async function searchNotes(vault, query, limit = 50) {
   return results;
 }
 
-module.exports = { searchNotes };
+function searchFilenames(vault, query, limit = 50) {
+  const term = query.trim().replace(/\.md$/i, "").toLowerCase();
+  if (!term.trim()) return [];
+  const results = [];
+  for (const file of vault.getMarkdownFiles()) {
+    if (isArchivePath(file.path)) continue;
+    const filename = file.path.split("/").pop().replace(/\.md$/i, "");
+    if (!filename.toLowerCase().includes(term)) continue;
+    results.push(file.path);
+    if (results.length >= limit) break;
+  }
+  return results;
+}
+
+module.exports = { searchNotes, searchFilenames };

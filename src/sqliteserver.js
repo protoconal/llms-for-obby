@@ -34,6 +34,9 @@ class SQLiteServer {
     this.setRef(false);
     child.on("error", error => this.onExit(child, new Error(`Unable to start SQLite CLI: ${error.message}. See setup instructions.`)));
     child.stdin.on("error", () => { /* surfaced through the exit handler */ });
+    // Decode as a stream so multi-byte characters split across chunks stay intact.
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
     child.stdout.on("data", data => this.onData(child, data));
     child.stderr.on("data", data => { if (this.stderr.length < 8192) this.stderr += data.toString().slice(0, 8192 - this.stderr.length); });
     child.on("close", code => this.onExit(child, null, code));

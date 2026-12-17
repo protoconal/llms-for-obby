@@ -117,7 +117,7 @@ async function connect(app) {
 async function main() {
   await mkdir(plugin, { recursive: true });
   await mkdir(path.join(config, "obsidian"), { recursive: true });
-  for (const file of ["main.js", "manifest.json", "styles.css"]) await copyFile(path.join(root, file), path.join(plugin, file));
+  for (const file of ["main.js", "re2.wasm", "manifest.json", "styles.css"]) await copyFile(path.join(root, file), path.join(plugin, file));
   await writeFile(path.join(vault, ".obsidian", "community-plugins.json"), JSON.stringify(["llms-for-obsidian"]));
   await writeFile(path.join(config, "obsidian", "obsidian.json"), JSON.stringify({
     vaults: { e2e: { path: vault, ts: Date.now(), open: true } }

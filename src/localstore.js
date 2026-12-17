@@ -1,5 +1,7 @@
 // Dependency-free vector store: an exact cosine scan over vectors kept in memory and persisted as one JSON
 // file through the Obsidian vault adapter, so it works on every platform without extra installs.
+const { CollectionMismatchError, signatureOf, describeEmbedding } = require("./collection-signature");
+
 const encodeVector = v => Buffer.from(new Float32Array(v).buffer).toString("base64");
 function decodeVector(text) {
   const bytes = Buffer.from(text, "base64");
@@ -14,7 +16,7 @@ class LocalStore {
     this.adapter = adapter;
     this.filePath = filePath;
     this.collectionName = settings.collection;
-    this.signatureValue = JSON.stringify([settings.embeddingProvider, settings.embeddingUrl, settings.embeddingModel]);
+    this.signatureValue = signatureOf(settings);
   }
   // One shared in-memory copy per file so short-lived store instances see each other's writes.
   async file() {
@@ -35,7 +37,7 @@ class LocalStore {
     const entry = await this.file();
     let c = entry.data.collections[this.collectionName];
     if (c && c.signature !== this.signatureValue) {
-      throw new Error("Collection uses a different embedding provider, URL, model or vector dimension; choose a new collection.");
+      throw new CollectionMismatchError();
     }
     if (!c && create) c = entry.data.collections[this.collectionName] = { signature: this.signatureValue, dimensions: 0, chunks: {} };
     return { entry, c };
@@ -52,7 +54,7 @@ class LocalStore {
       throw new Error("Embedding dimensions do not match.");
     }
     const { entry, c } = await this.collection(true);
-    if (c.dimensions && c.dimensions !== dimensions) throw new Error("Collection uses a different embedding provider, URL, model or vector dimension; choose a new collection.");
+    if (c.dimensions && c.dimensions !== dimensions) throw new CollectionMismatchError();
     c.dimensions = dimensions;
     chunks.forEach((chunk, i) => { c.chunks[chunk.id] = { path: chunk.path, text: chunk.text, v: encodeVector(vectors[i]) }; });
     entry.dirty = true;
@@ -65,7 +67,7 @@ class LocalStore {
   async search(vector, limit = 5) {
     const { c } = await this.collection();
     if (!c) return [];
-    if (c.dimensions && c.dimensions !== vector.length) throw new Error("Collection uses a different embedding provider, URL, model or vector dimension; choose a new collection.");
+    if (c.dimensions && c.dimensions !== vector.length) throw new CollectionMismatchError();
     const norm = Math.sqrt(vector.reduce((s, n) => s + n * n, 0)) || 1;
     const scored = [];
     for (const [id, chunk] of Object.entries(c.chunks)) {
@@ -93,8 +95,7 @@ class LocalStore {
       textBytes: chunks.reduce((s, x) => s + Buffer.byteLength(x.text), 0), fileBytes: entry.bytes, canReset: true, embedding: null
     };
     if (c && c.dimensions) {
-      const [provider, url, model] = JSON.parse(c.signature);
-      result.embedding = { provider, url, model, dimensions: c.dimensions, matches: true };
+      result.embedding = describeEmbedding(c.signature, c.signature, c.dimensions);
     }
     return result;
   }

@@ -5,5 +5,5 @@
   "minAppVersion": "1.5.0",
   "description": "Local-first chat, retrieval and wiki generation.",
   "author": "LLMs for Obsidian contributors",
-  "isDesktopOnly": false
+  "isDesktopOnly": true
 }

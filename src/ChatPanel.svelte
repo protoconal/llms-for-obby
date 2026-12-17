@@ -26,6 +26,7 @@
       queue: session.queue.map(job => ({ ...job })), loading: session.loading, storageError: session.storageError,
       loadFailed: session.loadFailed, toolActivity: session.toolActivity, pendingQuestion: session.pendingQuestion,
       pendingPermission: session.pendingPermission, ignoreSearchGuards: session.ignoreSearchGuards,
+      pendingSensitiveContent: session.pendingSensitiveContent,
       usage: { ...session.usage },
       conversationBytes: utf8Bytes(session.summary || "") + session.history.reduce(
         (total, message) => total + utf8Bytes(typeof message.content === "string" ? message.content : ""), 0)
@@ -202,12 +203,25 @@
     {/key}
   {/if}
   {#if state.pendingPermission}
-    <section class="queue" role="group" aria-label="Vault search permission">
-      <strong>Allow this vault search or attachment read?</strong>
-      <div class="plain">{state.pendingPermission.query}</div>
-      <p class="muted">The query and matching excerpts may be sent to your configured providers.</p>
-      <button onclick={() => session.decideSearchPermission(true)}>Allow search</button>
+    <section class="queue" role="group" aria-label="Tool permission">
+      <strong>Allow this tool call?</strong>
+      <div class="plain">{state.pendingPermission.toolName}</div>
+      <p class="muted">The tool result may be included in the next chat request. Potential personal information is checked separately.</p>
+      <button onclick={() => session.decideSearchPermission(true)}>Allow once</button>
       <button onclick={() => session.decideSearchPermission(false)}>Deny</button>
+    </section>
+  {/if}
+  {#if state.pendingSensitiveContent}
+    <section class="queue" role="group" aria-label="Personal information approval">
+      <strong>Potential personal information detected</strong>
+      <p class="muted">The request matches these enabled privacy rules. Matched text is not shown here. Approve once to send this content to the configured chat provider.</p>
+      <ul>
+        {#each state.pendingSensitiveContent.rules as rule (rule.ruleId)}
+          <li>{rule.name} ({rule.count} match{rule.count === 1 ? "" : "es"})</li>
+        {/each}
+      </ul>
+      <button onclick={() => session.decideSensitiveContentPermission(true)}>Approve once</button>
+      <button onclick={() => session.decideSensitiveContentPermission(false)}>Block request</button>
     </section>
   {/if}
   {#if state.queue.length}
@@ -215,7 +229,11 @@
       <strong>Message queue</strong>
       {#each state.queue as job (job.id)}
         <div class="queue-item">
-          <div class="queue-text"><strong>{job.status}</strong> · {job.contextMode}{job.skill ? ` · ${job.skill.name}` : ""}{job.activeNotePath ? ` · ${job.activeNotePath}` : ""}
+          <div class="queue-text"><strong>{job.status}</strong>{job.skill ? ` · ${job.skill.name}` : ""}
+            <div class="queue-context">
+              <span>Active note: {job.activeNotePath || "None"}</span>
+              <span>Vault embeddings: {job.contextMode === "retrieval" || job.contextMode === "both" ? "On" : "Off"}</span>
+            </div>
             <div class="plain">{job.question}</div>
             {#if job.error}<div class="queue-error">{job.error}</div>{/if}
           </div>
@@ -273,8 +291,8 @@
       </div>
       {#if state.contextMode === "none"}<span class="muted">No new vault context</span>{/if}
       <button class="guard-toggle" class:bypassed={state.ignoreSearchGuards} aria-pressed={state.ignoreSearchGuards}
-        title="Automatically approve model-requested vault searches for this session only. Does not grant future write or command permissions."
-        onclick={() => session.toggleSearchGuards()}>{state.ignoreSearchGuards ? "Search guards bypassed" : "Ignore search guards"}</button>
+        title="Automatically approve tools whose policy is Ask for this session. Does not override Deny policies or personal-information approval."
+        onclick={() => session.toggleSearchGuards()}>{state.ignoreSearchGuards ? "Ask policies bypassed" : "Ignore Ask policies"}</button>
       <select aria-label="Skill" value={state.skillId} onchange={e => session.setSkill(e.currentTarget.value)}>
         <option value="">No skill</option>
         {#each state.skills as skill (skill.id)}<option value={skill.id} title={skill.description}>{skill.name}</option>{/each}
@@ -370,6 +388,7 @@
   .queue { max-height: 30%; overflow-y: auto; padding: 8px; border: 1px solid var(--background-modifier-border); border-radius: 8px; font-size: var(--font-ui-small); }
   .queue-item { display: flex; align-items: flex-start; gap: 6px; border-top: 1px solid var(--background-modifier-border); padding: 6px 0; }
   .queue-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .queue-context { display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--text-muted); }
   .queue-error, .storage-error { color: var(--text-error); }
 
   footer { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--background-modifier-border); }

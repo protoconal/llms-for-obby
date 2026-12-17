@@ -15,9 +15,14 @@ Module._load = function (name, ...args) {
 const { ModelClient } = require("../src/models");
 Module._load = load;
 
-const settings = { chatProvider: "openai", chatUrl: "https://example.com/v1", chatModel: "model", chatKey: "" };
+const settings = { chatProvider: "openai", chatUrl: "https://example.com/v1", chatModel: "model", chatKey: "",
+  piiScanEnabled: false, toolPolicies: {
+    vault_embeddings_search: "allow", vault_filenames_search: "allow", vault_obsidian_search: "allow",
+    vault_read_file: "allow", read_attachment: "allow", ask_user: "allow"
+  } };
 const ok = message => ({ status: 200, json: { choices: [{ message }] } });
-const call = (id, query) => ({ id, type: "function", function: { name: "search_vault", arguments: JSON.stringify({ query }) } });
+const toolCall = (id, name, args) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });
+const call = (id, query) => toolCall(id, "vault_embeddings_search", { query });
 const quiet = t => {
   t.mock.method(console, "info", () => {});
   t.mock.method(console, "warn", () => {});
@@ -38,12 +43,46 @@ test("chat executes multiple search rounds and sends results using tool call IDs
   assert.equal(answer, "answer");
   assert.deepEqual(queries, ["first", "second", "third"]);
   const second = JSON.parse(requests[1].body);
-  assert.equal(second.tools[0].function.name, "search_vault");
+  assert.equal(second.tools[0].function.name, "vault_embeddings_search");
   assert.deepEqual(second.messages.slice(-2), [
     { role: "tool", tool_call_id: "a", content: "excerpt: first" },
     { role: "tool", tool_call_id: "b", content: "excerpt: second" }
   ]);
   assert.equal(JSON.parse(requests[2].body).messages.at(-1).tool_call_id, "c");
+});
+
+test("chat exposes separate filename, Obsidian text, embedding and bounded file-read tools", async t => {
+  quiet(t);
+  const names = [];
+  const readArgs = [];
+  const calls = [
+    toolCall("a", "vault_filenames_search", { query: "meeting" }),
+    toolCall("b", "vault_obsidian_search", { query: "agenda" }),
+    toolCall("c", "vault_read_file", { path: "Notes/Meeting.md" }),
+    toolCall("d", "vault_embeddings_search", { query: "project notes" })
+  ];
+  respond = () => requests.length === 1
+    ? ok({ role: "assistant", tool_calls: calls })
+    : ok({ role: "assistant", content: "done" });
+  const client = new ModelClient(settings);
+  assert.equal(await client.chat([], {
+    searchFilenames: async query => { names.push(["filenames", query]); return '["Notes/Meeting.md"]'; },
+    searchNotes: async query => { names.push(["text", query]); return '[{"path":"Notes/Meeting.md"}]'; },
+    readFile: async args => { readArgs.push(args); return '{"path":"Notes/Meeting.md","offset":0,"text":"content","nextOffset":null}'; },
+    searchVault: async query => { names.push(["embeddings", query]); return "semantic excerpt"; }
+  }), "done");
+  assert.deepEqual(names, [["filenames", "meeting"], ["text", "agenda"], ["embeddings", "project notes"]]);
+  assert.deepEqual(readArgs, [{ path: "Notes/Meeting.md", offset: 0 }]);
+  const first = JSON.parse(requests[0].body);
+  assert.deepEqual(first.tools.map(tool => tool.function.name), [
+    "vault_embeddings_search", "vault_filenames_search", "vault_obsidian_search", "vault_read_file"
+  ]);
+  assert.deepEqual(JSON.parse(requests[1].body).messages.slice(-4).map(message => message.content), [
+    '["Notes/Meeting.md"]',
+    '[{"path":"Notes/Meeting.md"}]',
+    '{"path":"Notes/Meeting.md","offset":0,"text":"content","nextOffset":null}',
+    "semantic excerpt"
+  ]);
 });
 
 test("attachment reads validate arguments and return bounded results to the model", async t => {
@@ -135,7 +174,7 @@ test("chat rejects unknown tools and malformed queries without running a search"
   const client = new ModelClient(settings);
   for (const bad of [
     { id: "x", type: "function", function: { name: "delete_file", arguments: "{}" } },
-    { id: "x", type: "function", function: { name: "search_vault", arguments: "not JSON" } },
+    { id: "x", type: "function", function: { name: "vault_embeddings_search", arguments: "not JSON" } },
     call("x", " ".repeat(2)),
     call("x", "x".repeat(2001))
   ]) {
@@ -145,15 +184,35 @@ test("chat rejects unknown tools and malformed queries without running a search"
   assert.equal(executed, false);
 });
 
+test("chat rejects invalid vault file reads before running them", async t => {
+  quiet(t);
+  const client = new ModelClient(settings);
+  let executed = false;
+  for (const args of [
+    { path: "" },
+    { path: "note.md", offset: -1 },
+    { path: "note.md", offset: 1.5 },
+    { path: "note.md", unexpected: true }
+  ]) {
+    respond = () => ok({ role: "assistant", tool_calls: [
+      toolCall("read", "vault_read_file", args)
+    ] });
+    await assert.rejects(client.chat([], {
+      readFile: async () => { executed = true; return ""; }
+    }), /invalid vault file read/i);
+  }
+  assert.equal(executed, false);
+});
+
 test("Ollama tool calls use object arguments and tool_name responses", async t => {
   quiet(t);
   respond = () => ({ status: 200, json: { message: requests.length === 1
-    ? { role: "assistant", tool_calls: [{ function: { name: "search_vault", arguments: { query: "note" } } }] }
+    ? { role: "assistant", tool_calls: [{ function: { name: "vault_embeddings_search", arguments: { query: "note" } } }] }
     : { role: "assistant", content: "done" } } });
   const client = new ModelClient({ ...settings, chatProvider: "ollama", chatUrl: "http://localhost:11434" });
   assert.equal(await client.chat([], { searchVault: async () => "excerpt" }), "done");
   assert.deepEqual(JSON.parse(requests[1].body).messages.at(-1),
-    { role: "tool", tool_name: "search_vault", content: "excerpt" });
+    { role: "tool", tool_name: "vault_embeddings_search", content: "excerpt" });
 });
 
 test("user questions pause the request and return structured answers", async t => {
@@ -231,4 +290,83 @@ test("chat reports provider usage, cost and context estimates", async t => {
   assert.equal(reported[0].cost, 0.00125);
   assert.ok(reported[0].contextEstimate > 0);
   assert.equal(reported[0].contextLimit, 8192);
+});
+
+test("tool policies ask, allow and deny through the shared evaluator", async t => {
+  quiet(t);
+  const searchVault = t.mock.fn(async () => "excerpt");
+  let approved;
+  respond = () => requests.length === 1
+    ? ok({ role: "assistant", tool_calls: [call("ask", "question")] })
+    : ok({ role: "assistant", content: "done" });
+  const askClient = new ModelClient({ ...settings, piiScanEnabled: false,
+    toolPolicies: { vault_embeddings_search: "ask" } });
+  assert.equal(await askClient.chat([], {
+    searchVault,
+    requestToolPermission: async request => { approved = request; return true; }
+  }), "done");
+  assert.deepEqual(approved, { toolName: "vault_embeddings_search", args: "question" });
+  assert.equal(searchVault.mock.callCount(), 1);
+
+  requests.length = 0;
+  respond = () => requests.length === 1
+    ? ok({ role: "assistant", tool_calls: [call("deny", "question")] })
+    : ok({ role: "assistant", content: "done" });
+  const deniedSearch = t.mock.fn(async () => "should not run");
+  let permissionPrompted = false;
+  const decisions = [];
+  const denyClient = new ModelClient({ ...settings, piiScanEnabled: false,
+    toolPolicies: { vault_embeddings_search: "deny" } });
+  assert.equal(await denyClient.chat([], {
+    searchVault: deniedSearch,
+    requestToolPermission: async () => { permissionPrompted = true; return true; },
+    onToolPolicyDecision: decision => decisions.push(decision)
+  }), "done");
+  assert.equal(deniedSearch.mock.callCount(), 0);
+  assert.equal(permissionPrompted, false);
+  assert.deepEqual(decisions, [{ toolName: "vault_embeddings_search", policy: "deny", allowed: false }]);
+  assert.match(JSON.parse(requests[1].body).messages.at(-1).content, /denied by policy/);
+});
+
+test("PII matches block requests and approvals never include matched text", async t => {
+  quiet(t);
+  const privacyRule = { id: "private-token", name: "Private token",
+    pattern: "private-token-[A-Z]+", targets: ["vault_embeddings_search"] };
+  const prompts = [];
+  let searched = false;
+  respond = () => ok({ role: "assistant", tool_calls: [call("sensitive", "private-token-ABC")] });
+  const client = new ModelClient({ ...settings, piiScanEnabled: true, piiRules: [privacyRule],
+    toolPolicies: { vault_embeddings_search: "allow" } });
+  await assert.rejects(client.chat([], {
+    searchVault: async () => { searched = true; return "result"; },
+    onSensitiveContent: rules => { prompts.push(rules); return false; }
+  }), /privacy rules matched.*not approved/);
+  assert.equal(requests.length, 1);
+  assert.equal(searched, false);
+  assert.deepEqual(prompts, [[{ ruleId: "private-token", name: "Private token", count: 1 }]]);
+  assert.equal(JSON.stringify(prompts).includes("private-token-ABC"), false);
+});
+
+test("PII approval separately checks tool arguments and results before the next request", async t => {
+  quiet(t);
+  const prompts = [];
+  let searches = 0;
+  respond = () => requests.length === 1
+    ? ok({ role: "assistant", tool_calls: [call("sensitive", "private-token-ABC")] })
+    : ok({ role: "assistant", content: "done" });
+  const client = new ModelClient({ ...settings, piiScanEnabled: true, piiRules: [{
+    id: "private-token", name: "Private token", pattern: "private-token-[A-Z]+",
+    targets: ["vault_embeddings_search"]
+  }], toolPolicies: { vault_embeddings_search: "allow" } });
+  assert.equal(await client.chat([], {
+    searchVault: async () => { searches++; return "private-token-XYZ"; },
+    onSensitiveContent: rules => { prompts.push(rules); return true; }
+  }), "done");
+  assert.equal(searches, 1);
+  assert.equal(requests.length, 2);
+  assert.equal(prompts.length, 2);
+  assert.deepEqual(prompts[0], [{ ruleId: "private-token", name: "Private token", count: 1 }]);
+  assert.deepEqual(prompts[1], [{ ruleId: "private-token", name: "Private token", count: 1 }]);
+  assert.equal(JSON.stringify(prompts).includes("private-token-"), false);
+  assert.equal(JSON.parse(requests[1].body).messages.at(-1).content, "private-token-XYZ");
 });

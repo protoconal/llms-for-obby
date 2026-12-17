@@ -1,3 +1,4 @@
+import { copyFileSync } from "node:fs";
 import esbuild from "esbuild";
 import sveltePlugin from "esbuild-svelte";
 
@@ -12,3 +13,5 @@ await esbuild.build({
   plugins: [sveltePlugin({ compilerOptions: { css: "injected" } })],
   outfile: "main.js"
 });
+
+copyFileSync("node_modules/re2-wasm/build/wasm/re2.wasm", "re2.wasm");

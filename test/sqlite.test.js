@@ -11,7 +11,7 @@ Module._load = function (name, ...args) {
 };
 const Plugin = require("../main.js");
 Module._load = load;
-const { SQLiteStore, KnowledgeBase, DEFAULTS } = Plugin.test;
+const { SQLiteStore, KnowledgeBase, IndexJobs, DEFAULTS } = Plugin.test;
 
 test("SQLite vec persists, isolates collections, updates, searches and deletes", async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "obsidian-sqlite-"));
@@ -67,6 +67,27 @@ test("plugin selects SQLite only for desktop vaults and retains Chroma default",
   assert.throws(() => plugin.knowledge(), /desktop vault/);
   plugin.settings.vectorStore = "chroma";
   assert.ok(plugin.knowledge().store instanceof Plugin.test.ChromaStore);
+});
+
+test("SQLite indexing jobs identify the database and collection", async () => {
+  const plugin = new Plugin();
+  plugin.settings = { ...DEFAULTS, vectorStore: "sqlite", collection: "notes" };
+  plugin.manifest = { id: "llms-for-obsidian" };
+  plugin.indexJobs = new IndexJobs();
+  plugin.app = { vault: { configDir: ".obsidian", adapter: { getBasePath: () => "/vault" },
+    getMarkdownFiles: () => [] } };
+  plugin.loadIndexState = async () => ({ config: "", files: {} });
+  plugin.saveIndexState = async () => {};
+  const knowledge = plugin.knowledge.bind(plugin);
+  plugin.knowledge = () => {
+    const kb = knowledge();
+    kb.store.list = async () => [];
+    kb.store.delete = async () => {};
+    return kb;
+  };
+  await plugin.runIndex({ auto: true });
+  const database = path.join("/vault", ".obsidian", "plugins", "llms-for-obsidian", "vectors.sqlite3");
+  assert.equal(plugin.indexJobs.destination, `SQLite (${database}, collection: notes)`);
 });
 
 test("SQLite removes previously indexed archives even if subsequent embedding fails", async t => {
@@ -128,4 +149,23 @@ test("SQLite runs as one background process that the manager tracks and can kill
   assert.equal(manager.list().length, 1);
   await assert.rejects(store.search([1, 0, 0]), /Collection uses/);
   assert.equal((await store.list()).length, 1, "recovers after a failed statement");
+});
+
+test("SQLite server keeps multi-byte characters split across output chunks", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "obsidian-sqlite-fake-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const cli = path.join(dir, "fake-sqlite3");
+  fs.writeFileSync(cli, `#!/usr/bin/env node
+process.stdin.on("data", data => {
+  const sentinel = /\\.print (\\S+)/.exec(data.toString())[1];
+  const out = Buffer.from("é€\\n" + sentinel + "\\n");
+  process.stdout.write(out.subarray(0, 1));
+  setTimeout(() => process.stdout.write(out.subarray(1, 4)), 20);
+  setTimeout(() => process.stdout.write(out.subarray(4)), 40);
+});
+`, { mode: 0o755 });
+  const { SQLiteServer } = require("../src/sqliteserver");
+  const server = new SQLiteServer({ cli, extension: "unused", databasePath: path.join(dir, "db") });
+  t.after(() => server.stop());
+  assert.equal((await server.run("SELECT 1;")).trim(), "é€");
 });

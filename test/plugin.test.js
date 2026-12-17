@@ -50,7 +50,7 @@ Module._load = function (name, ...args) {
 };
 const LLMPlugin = require("../main.js");
 Module._load = load;
-const { DEFAULTS, LLMSettings, loadSkills, endpoint, ModelClient, ChromaStore, KnowledgeBase, IndexJobs, chunkNote, recommendModel, compactConversation, searchNotes, parseArchive } = LLMPlugin.test;
+const { DEFAULTS, LLMSettings, loadSkills, endpoint, ModelClient, ChromaStore, KnowledgeBase, IndexJobs, chunkNote, recommendModel, compactConversation, searchNotes, searchFilenames, parseArchive } = LLMPlugin.test;
 const response = json => ({ status: 200, json });
 async function until(predicate) {
   for (let i = 0; i < 100; i++) {
@@ -262,6 +262,26 @@ test("index updates chunks, removes stale and deleted notes, and searches", asyn
   assert.equal(chunkNote("long.md", "x".repeat(1501)).length, 2);
 });
 
+test("chunkNote splits on sentences, then commas, then words, then characters", () => {
+  const sentence = "S".repeat(998) + ". ";
+  const sentences = chunkNote("s.md", sentence.repeat(3));
+  assert.deepEqual(sentences.map(c => c.text), [sentence, sentence, sentence]);
+
+  const clause = "c".repeat(998) + ", ";
+  assert.deepEqual(chunkNote("c.md", clause.repeat(3)).map(c => c.text), [clause, clause, clause]);
+
+  const words = chunkNote("w.md", "word ".repeat(700));
+  assert.ok(words.length > 1);
+  assert.ok(words.every(c => c.text.length <= 1500 && c.text.endsWith(" ")));
+
+  const hard = chunkNote("h.md", "x".repeat(3100));
+  assert.deepEqual(hard.map(c => c.id), ["h.md:0", "h.md:1500", "h.md:3000"]);
+
+  const emoji = chunkNote("e.md", "x".repeat(1499) + "😀".repeat(10));
+  assert.equal(emoji.map(c => c.text).join(""), "x".repeat(1499) + "😀".repeat(10));
+  assert.ok(emoji.every(c => !/[\uD800-\uDBFF]$/.test(c.text) && !/^[\uDC00-\uDFFF]/.test(c.text)));
+});
+
 test("failed embedding does not delete existing chunks", async () => {
   const deleted = [];
   const kb = new KnowledgeBase({ getMarkdownFiles: () => [{ path: "a.md" }], cachedRead: async () => "text" },
@@ -329,6 +349,62 @@ test("index jobs track completed, failed and unstarted notes", async () => {
   assert.match(jobs.items[1].error, /offline/);
   assert.deepEqual(states, [["a.md", "running"], ["a.md", "saving"],
     ["b.md", "running"], ["b.md", "failed"], ["c.md", "not started"], ["a.md", "completed"]]);
+});
+
+test("index jobs retain the actual destination until the next run", async () => {
+  const plugin = new LLMPlugin();
+  plugin.settings = { ...DEFAULTS, vectorStore: "chroma", chromaUrl: "http://chromadb:8000",
+    chromaTenant: "tenant", chromaDatabase: "database", collection: "first" };
+  plugin.indexJobs = new IndexJobs();
+  const vault = mockVault();
+  vault.getMarkdownFiles = () => [{ path: "a.md", stat: { mtime: 1, size: 4 } }];
+  vault.cachedRead = async () => "text";
+  plugin.app = { vault };
+  plugin.manifest = { id: "llms-for-obsidian" };
+  respond = options => {
+    if (options.url.endsWith("/collections")) return response({ id: "collection-id" });
+    if (options.url.endsWith("/get")) return response({ ids: [], metadatas: [] });
+    if (options.url.endsWith("/api/embed")) {
+      plugin.settings.vectorStore = "local";
+      plugin.settings.collection = "second";
+      return response({ embeddings: [[1]] });
+    }
+    if (options.url.endsWith("/upsert")) return response({});
+    throw new Error(`Unexpected request: ${options.url}`);
+  };
+  await plugin.runIndex();
+  assert.equal(plugin.indexJobs.items[0].status, "completed");
+  assert.equal(plugin.indexJobs.destination,
+    "ChromaDB (http://chromadb:8000, tenant: tenant, database: database, collection: first)");
+
+  await plugin.runIndex();
+  assert.equal(plugin.indexJobs.items[0].status, "completed");
+  assert.equal(plugin.indexJobs.destination,
+    "Built-in (.obsidian/plugins/llms-for-obsidian/vectors.json, collection: second)");
+
+  await plugin.runIndex();
+  assert.equal(plugin.indexJobs.items.length, 0);
+  assert.match(plugin.indexJobs.destination, /Built-in .*collection: second/);
+});
+
+test("jobs view displays the destination even when no notes changed", async () => {
+  Module._load = function (name, ...args) {
+    return name === "obsidian" ? obsidian : load.call(this, name, ...args);
+  };
+  let JobsView;
+  try { ({ JobsView } = require("../src/jobs")); } finally { Module._load = load; }
+  const jobs = new IndexJobs();
+  jobs.begin([], "SQLite (/vault/vectors.sqlite3, collection: notes)");
+  const text = [];
+  const view = new JobsView(null, jobs);
+  view.contentEl = {
+    empty() { text.length = 0; },
+    createEl(tag, options) { text.push(options.text); }
+  };
+  await view.onOpen();
+  assert.ok(text.includes("Destination: SQLite (/vault/vectors.sqlite3, collection: notes)"));
+  assert.ok(text.includes("No embedding jobs in the current run."));
+  await view.onClose();
 });
 
 test("index flush failure invalidates completed jobs and restores fingerprints", async () => {
@@ -474,10 +550,10 @@ test("automatic compaction keeps original conversation and input when summarizat
   assert.equal(view.busy, false);
 });
 
-test("chat automatically compacts and sends the summary on the next question", async () => {
+test("chat automatically compacts with available model tools and sends the summary on the next question", async () => {
   const plugin = new LLMPlugin();
   let factory;
-  plugin.loadData = async () => ({ useRetrieval: false, chatContextTokens: 3000, chatMaxTokens: 100 });
+  plugin.loadData = async () => ({ useRetrieval: false, chatContextTokens: 4000, chatMaxTokens: 100 });
   plugin.registerView = (type, create) => { if (type === "llms-chat") factory = create; };
   plugin.addSettingTab = () => {};
   plugin.addRibbonIcon = () => {};
@@ -648,6 +724,96 @@ test("full text search reads current notes, excludes archives and supports case-
   assert.deepEqual(await searchNotes(vault, "   "), []);
 });
 
+test("filename search matches partial names with or without extension and excludes archives", () => {
+  const vault = {
+    getMarkdownFiles: () => [
+      { path: "Projects/Meeting Notes.md" },
+      { path: "Archive/Old Meeting.md" },
+      { path: "LLM Chat Archives/Meeting.md" },
+      { path: "daily/2026-12-17.md" }
+    ]
+  };
+  assert.deepEqual(searchFilenames(vault, "meeting"), ["Projects/Meeting Notes.md", "Archive/Old Meeting.md"]);
+  assert.deepEqual(searchFilenames(vault, "Meeting Notes.md"), ["Projects/Meeting Notes.md"]);
+  assert.deepEqual(searchFilenames(vault, "  "), []);
+});
+
+test("approved local vault tools return filename, text search and bounded file-read results", async () => {
+  const plugin = new LLMPlugin();
+  plugin.settings = { ...DEFAULTS };
+  const note = { path: "Projects/Meeting.md", extension: "md" };
+  const archive = { path: "LLM Chat Archives/Meeting.md", extension: "md" };
+  const noteText = "agenda " + "x".repeat(5000);
+  const reads = [];
+  const permissions = [];
+  const activity = [];
+  plugin.app = { vault: {
+    getMarkdownFiles: () => [note, archive],
+    getAbstractFileByPath: path => path === note.path ? note : path === archive.path ? archive : null,
+    cachedRead: async file => { reads.push(file.path); return file === note ? noteText : "private agenda"; }
+  } };
+  const makeCall = (name, args) => ({ function: { name, arguments: args } });
+  const calls = [
+    makeCall("vault_filenames_search", { query: "meeting" }),
+    makeCall("vault_obsidian_search", { query: "agenda" }),
+    makeCall("vault_read_file", { path: note.path, offset: 4000 })
+  ];
+  requests = [];
+  respond = () => ({ status: 200, json: { message: requests.length === 1
+    ? { role: "assistant", tool_calls: calls }
+    : { role: "assistant", content: "done" } } });
+  assert.equal(await plugin.answer("find and read a note", [], "", "none", null, undefined,
+    query => activity.push(query), null, async request => { permissions.push(request); return true; }), "done");
+  assert.deepEqual(permissions, [
+    { toolName: "vault_filenames_search", args: "meeting" },
+    { toolName: "vault_obsidian_search", args: "agenda" },
+    { toolName: "vault_read_file", args: { path: note.path, offset: 4000 } }
+  ]);
+  assert.deepEqual(activity, [
+    "Searching filenames: meeting",
+    "Searching vault text: agenda",
+    `Reading vault file: ${note.path}`
+  ]);
+  assert.deepEqual(reads, [note.path, note.path]);
+  const results = JSON.parse(requests[1].body).messages.slice(-3).map(message => JSON.parse(message.content));
+  assert.deepEqual(results[0], { query: "meeting", paths: [note.path] });
+  assert.deepEqual(results[1], [{ path: note.path, excerpt: "agenda " + "x".repeat(79) + "…" }]);
+  assert.equal(results[2].path, note.path);
+  assert.equal(results[2].offset, 4000);
+  assert.equal(results[2].text, noteText.slice(4000));
+  assert.equal(results[2].nextOffset, null);
+});
+
+test("vault file reads require approval and reject archived notes", async () => {
+  const plugin = new LLMPlugin();
+  plugin.settings = { ...DEFAULTS };
+  const archive = { path: "LLM Chat Archives/private.md", extension: "md" };
+  let reads = 0;
+  plugin.app = { vault: {
+    getMarkdownFiles: () => [],
+    getAbstractFileByPath: path => path === archive.path ? archive : null,
+    cachedRead: async () => { reads++; return "private"; }
+  } };
+  const call = (path, id) => ({ id, type: "function", function: { name: "vault_read_file",
+    arguments: JSON.stringify({ path }) } });
+  requests = [];
+  respond = () => ({ status: 200, json: { message: requests.length === 1
+    ? { role: "assistant", tool_calls: [call(archive.path, "a")] }
+    : { role: "assistant", content: "done" } } });
+  assert.equal(await plugin.answer("read it", [], "", "none", null, undefined,
+    null, null, async () => false), "done");
+  assert.match(JSON.parse(requests[1].body).messages.at(-1).content, /not approved/i);
+  assert.equal(reads, 0);
+
+  requests = [];
+  respond = () => ({ status: 200, json: { message: requests.length === 1
+    ? { role: "assistant", tool_calls: [call(archive.path, "a")] }
+    : { role: "assistant", content: "done" } } });
+  await assert.rejects(plugin.answer("read it", [], "", "none", null, undefined,
+    null, null, async () => true), /unavailable/i);
+  assert.equal(reads, 0);
+});
+
 test("chat context mode can send the full active note or no vault context", async () => {
   const plugin = new LLMPlugin();
   plugin.settings = { ...DEFAULTS, useRetrieval: false };
@@ -687,7 +853,7 @@ test("combined context sends the active note first and allows follow-up vault se
   } });
   requests = [];
   respond = () => response({ message: requests.length === 1
-    ? { role: "assistant", tool_calls: [{ function: { name: "search_vault", arguments: { query: "follow-up" } } }] }
+    ? { role: "assistant", tool_calls: [{ function: { name: "vault_embeddings_search", arguments: { query: "follow-up" } } }] }
     : { role: "assistant", content: "answer" } });
   const activity = [];
   assert.equal(await plugin.answer("initial", [], "", "both", null, undefined,
@@ -697,7 +863,7 @@ test("combined context sends the active note first and allows follow-up vault se
   const first = JSON.parse(requests[0].body);
   assert.ok(first.messages.findIndex(m => m.content?.includes("focused text")) <
     first.messages.findIndex(m => m.content?.includes("excerpt initial")));
-  assert.equal(first.tools[0].function.name, "search_vault");
+  assert.equal(first.tools[0].function.name, "vault_embeddings_search");
   const second = JSON.parse(requests[1].body);
   assert.match(second.messages.at(-1).content, /follow-up\.md\nexcerpt follow-up/);
 });
@@ -709,24 +875,26 @@ test("denied follow-up searches do not query the vault and report denial to the 
   plugin.knowledge = () => ({ search: async query => { queries.push(query); return []; } });
   requests = [];
   respond = () => response({ message: requests.length === 1
-    ? { role: "assistant", tool_calls: [{ function: { name: "search_vault", arguments: { query: "private" } } }] }
+    ? { role: "assistant", tool_calls: [{ function: { name: "vault_embeddings_search", arguments: { query: "private" } } }] }
     : { role: "assistant", content: "continued" } });
   assert.equal(await plugin.answer("initial", [], "", "retrieval", null, undefined, null, null, async () => false), "continued");
   assert.deepEqual(queries, ["initial"]);
-  assert.match(JSON.parse(requests[1].body).messages.at(-1).content, /user denied.*No search was performed/i);
+  assert.match(JSON.parse(requests[1].body).messages.at(-1).content, /not approved/i);
 });
 
-test("vault search is unavailable when vault context is disabled", async () => {
+test("embeddings search is unavailable when vault context is disabled but local read tools remain available", async () => {
   const plugin = new LLMPlugin();
   plugin.settings = { ...DEFAULTS };
   plugin.knowledge = () => { throw Error("Vault must not be accessed"); };
   requests = [];
   respond = () => response({ message: { role: "assistant", tool_calls: [
-    { function: { name: "search_vault", arguments: { query: "private" } } }
+    { function: { name: "vault_embeddings_search", arguments: { query: "private" } } }
   ] } });
   await assert.rejects(plugin.answer("question", [], "", "none", null, undefined,
     () => {}, async () => "answer", async () => true), /unknown or invalid tool/);
-  assert.deepEqual(JSON.parse(requests[0].body).tools.map(tool => tool.function.name), ["ask_user"]);
+  assert.deepEqual(JSON.parse(requests[0].body).tools.map(tool => tool.function.name), [
+    "vault_filenames_search", "vault_obsidian_search", "vault_read_file", "ask_user"
+  ]);
 });
 
 test("text search button opens a result and context selection reaches chat", async () => {

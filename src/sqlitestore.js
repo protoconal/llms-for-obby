@@ -1,7 +1,13 @@
 const { sqliteManager } = require("./sqliteserver");
+const { CollectionMismatchError, signatureOf, describeEmbedding } = require("./collection-signature");
 
 function sqlText(value) {
   return "CAST(X'" + Buffer.from(value, "utf8").toString("hex") + "' AS TEXT)";
+}
+
+// Backslashes are path separators only on Windows; elsewhere they are valid filename characters.
+function forwardSlashes(value) {
+  return process.platform === "win32" ? value.replace(/\\/g, "/") : value;
 }
 
 function vectorJSON(vector) {
@@ -18,7 +24,7 @@ class SQLiteStore {
     this.settings = settings;
     this.databasePath = databasePath;
     this.collection = sqlText(settings.collection);
-    this.signatureValue = JSON.stringify([settings.embeddingProvider, settings.embeddingUrl, settings.embeddingModel]);
+    this.signatureValue = signatureOf(settings);
     this.signature = sqlText(this.signatureValue);
   }
   // Prefer a sqlite3 binary shipped in <plugin>/bin, falling back to PATH.
@@ -26,8 +32,7 @@ class SQLiteStore {
     const path = require("node:path"), fs = require("node:fs");
     const bundled = path.join(path.dirname(this.databasePath), "bin", process.platform === "win32" ? "sqlite3.exe" : "sqlite3");
     const cli = fs.existsSync(bundled) ? bundled : "sqlite3";
-    // Normalize paths to forward slashes for cross-platform consistency
-    return cli.replace(/\\/g, "/");
+    return forwardSlashes(cli);
   }
   // Resolve sqlite-vec from the plugin folder (where node_modules is installed), then fall back to normal resolution.
   extensionPath() {
@@ -43,8 +48,7 @@ class SQLiteStore {
       }
     }
     if (/[\r\n]/.test(extension)) throw new Error("Invalid sqlite-vec installation path.");
-    // Normalize paths to forward slashes for cross-platform consistency
-    return extension.replace(/\\/g, "/");
+    return forwardSlashes(extension);
   }
   server() {
     return sqliteManager.acquire({ cli: this.cliPath(), extension: this.extensionPath(), databasePath: this.databasePath });
@@ -64,8 +68,8 @@ class SQLiteStore {
     let output;
     try { output = await server.run(schema + sql); }
     catch (error) {
-      const text = error.stderr || "";
-      const message = text.includes("CHECK constraint failed: ok=1") ? "Collection uses a different embedding provider, URL, model or vector dimension; choose a new collection." : text;
+      const message = error.stderr || "";
+      if (message.includes("CHECK constraint failed: ok=1")) throw new CollectionMismatchError();
       if (/^Unable to start|^SQLite output exceeds|^SQLite server was stopped/.test(error.message)) throw error;
       throw new Error(`SQLite operation failed: ${message || error.message}`);
     }
@@ -86,10 +90,7 @@ class SQLiteStore {
     const [meta] = await this.execute(`SELECT signature, dimensions FROM collections WHERE name=${this.collection};`, false);
     const result = { store: "SQLite + sqlite-vec", chunks: row.chunks, notes: row.notes, textBytes: row.textBytes, fileBytes, canReset: true, embedding: null };
     if (meta) {
-      const [provider, url, model] = JSON.parse(meta.signature);
-      const current = JSON.parse(this.signatureValue);
-      result.embedding = { provider, url, model, dimensions: meta.dimensions,
-        matches: provider === current[0] && url === current[1] && model === current[2] };
+      result.embedding = describeEmbedding(meta.signature, this.signatureValue, meta.dimensions);
     }
     return result;
   }

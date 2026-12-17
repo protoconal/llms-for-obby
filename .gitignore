@@ -4,4 +4,7 @@ coverage/
 main.js
 .e2e/
 test-data/
+.env
+.env.*
+!.env.example
 

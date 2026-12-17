@@ -3,6 +3,7 @@ const { mount, unmount } = require("svelte");
 const ChatPanel = require("./ChatPanel.svelte").default;
 const { ChatArchives, ArchivePicker } = require("./archive");
 const { searchNotes } = require("./search");
+const { diagnostic, failureDetails } = require("./diagnostics");
 
 function recommendModel(task) {
   const text = task.toLowerCase();
@@ -160,6 +161,7 @@ class ChatSession {
       await this.trySave();
       return true;
     } catch (error) {
+      diagnostic("Chat failed; see chat or API error for details", failureDetails(error), true);
       this.transcript = [...this.transcript, { role: "error", content: `Error: ${error.message}` }];
       return false;
     } finally {

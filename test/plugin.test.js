@@ -103,7 +103,8 @@ test("Perplexity v2 embeddings distinguish indexing documents from search querie
   await kb.search("question");
   assert.equal(requests[0].url, "https://openrouter.ai/api/v1/embeddings");
   assert.deepEqual(JSON.parse(requests[0].body), {
-    model: "perplexity/pplx-embed-v2-context-9b", input: ["note text"], input_type: "document"
+    model: "perplexity/pplx-embed-v2-context-9b", input: ["note text"], input_type: "document",
+    provider: { zdr: true }
   });
   assert.equal(JSON.parse(requests[1].body).input_type, "query");
   await new ModelClient({ ...models.settings, embeddingModel: "openai/text-embedding-3-small" }).embed(["text"]);
@@ -239,6 +240,36 @@ test("failed embedding does not delete existing chunks", async () => {
     { list: async () => [{ id: "a.md:0", path: "a.md" }], delete: async ids => deleted.push(ids) });
   await assert.rejects(kb.index(), /offline/);
   assert.deepEqual(deleted, []);
+});
+
+test("index batches long notes and preserves chunk order", async () => {
+  for (const count of [512, 755]) {
+    const text = Array.from({ length: count }, (_, i) => String(i).padEnd(1500, "x")).join("");
+    const batches = [];
+    let stored;
+    const kb = new KnowledgeBase({ getMarkdownFiles: () => [{ path: "long.md" }], cachedRead: async () => text },
+      { embed: async texts => { batches.push(texts.length); return texts.map(t => [parseInt(t, 10)]); } },
+      { list: async () => [], upsert: async (chunks, vectors) => { stored = { chunks, vectors }; }, delete: async () => {} });
+    await kb.index();
+    assert.deepEqual(batches, count === 512 ? [512] : [512, 243]);
+    assert.equal(stored.chunks.length, count);
+    assert.deepEqual(stored.vectors.map(v => v[0]), Array.from({ length: count }, (_, i) => i));
+  }
+});
+
+test("a later embedding batch failure leaves the existing note and fingerprint unchanged", async () => {
+  const state = { files: { "long.md": [1, 1] } };
+  const changes = [];
+  let calls = 0;
+  const kb = new KnowledgeBase(
+    { getMarkdownFiles: () => [{ path: "long.md", stat: { mtime: 2, size: 2 } }], cachedRead: async () => "x".repeat(1500 * 513) },
+    { embed: async texts => { if (++calls === 2) throw Error("offline"); return texts.map(() => [1]); } },
+    { list: async () => [{ id: "long.md:0", path: "long.md" }],
+      upsert: async () => changes.push("upsert"), delete: async () => changes.push("delete") });
+  await assert.rejects(kb.index({ state }), /offline/);
+  assert.equal(calls, 2);
+  assert.deepEqual(changes, []);
+  assert.deepEqual(state.files["long.md"], [1, 1]);
 });
 
 test("chat sends retrieved context and wiki never overwrites an existing page", async () => {

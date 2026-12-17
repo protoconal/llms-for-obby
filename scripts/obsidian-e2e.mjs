@@ -4,6 +4,7 @@ import net from "node:net";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
+import { readFileSync } from "node:fs";
 
 const root = process.cwd();
 const state = path.join(root, ".e2e");
@@ -14,6 +15,22 @@ const visible = process.argv.includes("--visible");
 const smoke = process.argv.includes("--smoke");
 const children = [];
 let stopping = false;
+
+function loadEnvFile(file) {
+  try {
+    for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
+      const match = line.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
+      if (!match || process.env[match[1]] !== undefined) continue;
+      let value = match[2].trim();
+      if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
+      process.env[match[1]] = value;
+    }
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+}
+
+loadEnvFile(path.join(root, ".env"));
 
 function start(command, args, options = {}) {
   const child = spawn(command, args, { stdio: "inherit", ...options });
@@ -145,6 +162,10 @@ async function main() {
     await delay(500);
   }
   if (!page) throw new Error("Obsidian vault window did not appear.");
+  page.on("console", message => {
+    const text = message.text();
+    if (text.startsWith("[LLMs for Obsidian]")) console.log(text);
+  });
   try {
     const ribbon = page.locator('[aria-label="Open LLM chat"]').first();
     const trust = page.getByRole("button", { name: "Trust author and enable plugins" });

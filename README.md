@@ -14,6 +14,8 @@ For future efficient hourly indexing, Obsidian already exposes [`TFile.stat`](ht
 
 ## Setup
 
+For a local development configuration, copy `.env.example` to `.env` and set `OPENROUTER_API_KEY`. The recommended cheap chat model is `google/gemma-3-4b-it`. `.env` is git-ignored; do not commit API keys. OpenRouter chat and embedding requests add `provider.zdr: true`. Embedding requests may be billed, so set `LLM_EMBEDDING_PROVIDER`, `LLM_EMBEDDING_URL`, and `LLM_EMBEDDING_MODEL` for the provider you intend to use.
+
 1. Install and start [Ollama](https://ollama.com/) and pull a chat model and an embedding model, for example `ollama pull llama3.2` and `ollama pull nomic-embed-text`.
 2. Build with `npm ci && npm run build` (or download a release zip), then copy `manifest.json` and `main.js` into `<vault>/.obsidian/plugins/llms-for-obsidian/`, then enable **LLMs for Obsidian** in Obsidian's Community plugins settings.
 3. The default **Built-in** vector store needs no setup: it keeps an exact cosine index in `vectors.json` in the plugin folder. Optionally choose another store under Settings → Storage. For ChromaDB, start a [ChromaDB](https://docs.trychroma.com/) v2 server, for example `chroma run --host 127.0.0.1 --port 8000`. The default tenant and database must exist. For SQLite, follow the desktop setup below.
@@ -22,7 +24,7 @@ For future efficient hourly indexing, Obsidian already exposes [`TFile.stat`](ht
 
 Defaults connect to Ollama at `http://127.0.0.1:11434` and ChromaDB at `http://127.0.0.1:8000`. Both services must be reachable from the device running Obsidian. For other endpoints, select OpenAI-compatible and provide a base URL including `/v1`, model name, and optional bearer token. The **Use OpenRouter** buttons configure the chat or embedding URL and provider independently; supply an OpenRouter model and API key in each tab. Disable retrieval in settings to chat without a vector store.
 
-Use **Test connection** in the Chat or Embeddings tab before indexing. Chat sends a short prompt with a 16-token reply cap; embeddings test both document and query requests and report vector dimensions. Tests send no vault content, do not change the index, and may incur provider charges. Perplexity `pplx-embed-v2-*` models (including `perplexity/pplx-embed-v2-context-9b`) receive the required `input_type: document` when indexing and `input_type: query` when searching. Chunks are embedded individually, not with whole-document contextualization.
+Use **Test connection** in the Chat or Embeddings tab before indexing. Chat sends a short prompt with a 16-token reply cap; embeddings test both document and query requests and report vector dimensions. Tests send no vault content, do not change the index, and may incur provider charges. Perplexity `pplx-embed-v2-*` models (including `perplexity/pplx-embed-v2-context-9b`) receive the required `input_type: document` when indexing and `input_type: query` when searching. Each note's chunks are sent in batches of at most 512; provider limits on tokens or request size may be lower.
 
 API failures show the HTTP status, endpoint path, model and provider response in the error message and Obsidian developer console. Network failures also include endpoint/model context. Diagnostics are truncated to 2,000 characters and redact exact matches of the configured API key and submitted text; request headers and payloads are not logged. Review provider error messages before sharing logs.
 

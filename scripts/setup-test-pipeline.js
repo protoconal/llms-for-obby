@@ -5,13 +5,13 @@
  * Usage: node scripts/setup-test-pipeline.js [--vault-path <path>]
  */
 
-const { readdir, mkdir, cp, writeFile } = require("fs/promises");
+const { readdir, mkdir, cp } = require("fs/promises");
 const { existsSync } = require("fs");
-const { join, resolve, basename } = require("path");
+const { join, resolve } = require("path");
 const { spawn } = require("child_process");
 
 const TEST_DATA_DIR = "test-data";
-const DEFAULT_VAULT_PATH = ".e2e/test-vault";
+const DEFAULT_VAULT_PATH = ".e2e/vault";
 const IMPORTS_DIR = "imports";
 
 // Run command and return promise
@@ -45,25 +45,6 @@ async function setupTestVault(vaultPath) {
   await mkdir(join(vaultPath, IMPORTS_DIR), { recursive: true });
   await mkdir(join(vaultPath, ".obsidian"), { recursive: true });
 
-  // Create basic vault configuration
-  const obsidianConfig = {
-    "basePath": "/",
-    "baseUrl": "",
-    "cssTheme": "",
-    "pluginEnabledStatus": {},
-    "plugins": {
-      "llms-for-obsidian": {
-        "id": "llms-for-obsidian",
-        "enabled": true
-      }
-    }
-  };
-
-  await writeFile(
-    join(vaultPath, ".obsidian", "app.json"),
-    JSON.stringify(obsidianConfig, null, 2)
-  );
-
   console.log(`Test vault structure created at ${vaultPath}`);
 }
 
@@ -79,42 +60,24 @@ async function setupTestData(vaultPath) {
 
   try {
     const files = await readdir(TEST_DATA_DIR);
-    const epubFiles = files.filter((f) => f.endsWith(".epub"));
-
-    if (epubFiles.length === 0) {
-      console.log("No EPUB files found in test-data");
-      return;
+    // Copy every source file exactly as-is, including EPUBs.
+    for (const file of files) {
+      const srcPath = join(TEST_DATA_DIR, file);
+      const dstPath = join(importPath, file);
+      console.log(`Copying ${file} to ${IMPORTS_DIR}/...`);
+      await cp(srcPath, dstPath, { recursive: true });
     }
 
+    const epubFiles = files.filter((f) => f.toLowerCase().endsWith(".epub"));
     console.log(`Found ${epubFiles.length} EPUB file(s) to convert...`);
 
     for (const epubFile of epubFiles) {
       const epubPath = join(TEST_DATA_DIR, epubFile);
-      try {
-        await runCommand("node", [
-          "scripts/convert-epub.js",
-          epubPath,
-          importPath,
-        ]);
-      } catch (error) {
-        console.warn(`Warning: Failed to convert ${epubFile}: ${error.message}`);
-      }
-    }
-
-    // Copy any other test data files (PDFs, markdown, etc.)
-    const otherFiles = files.filter(
-      (f) => !f.endsWith(".epub") && !f.startsWith(".")
-    );
-
-    for (const file of otherFiles) {
-      try {
-        const srcPath = join(TEST_DATA_DIR, file);
-        const dstPath = join(importPath, file);
-        console.log(`Copying ${file} to ${IMPORTS_DIR}/...`);
-        await cp(srcPath, dstPath, { recursive: true });
-      } catch (error) {
-        console.warn(`Warning: Failed to copy ${file}: ${error.message}`);
-      }
+      await runCommand("python3", [
+        "scripts/convert-epub.py",
+        epubPath,
+        importPath,
+      ]);
     }
 
     console.log(`Test data ready at ${importPath}`);

@@ -1,4 +1,5 @@
 const { requestUrl } = require("obsidian");
+const { diagnostic } = require("./diagnostics");
 
 function endpoint(base, path) {
   const url = new URL(base);
@@ -39,13 +40,18 @@ async function jsonRequest(url, method = "GET", body, key = "") {
     headers.Authorization = "Bearer " + key;
   }
   let response;
+  const started = Date.now();
+  const count = Array.isArray(body?.input) ? body.input.length : undefined;
+  diagnostic("API request started", { count });
   try {
     response = await requestUrl({
       url, method, headers, body: body === undefined ? undefined : JSON.stringify(body), throw: false
     });
   } catch (error) {
+    diagnostic("API request failed", { durationMs: Date.now() - started }, true);
     throw fail(`Request could not complete: ${context}. ${error.message}`);
   }
+  diagnostic("API response received", { httpStatus: response.status, durationMs: Date.now() - started, count });
   if (response.status < 200 || response.status >= 300) {
     let detail = response.text;
     if (!detail) {
@@ -71,9 +77,11 @@ class ModelClient {
         { model: s.embeddingModel, input: texts }, s.embeddingKey);
       vectors = result.embeddings;
     } else {
+      const openRouterZdr = /^https?:\/\/(?:[^/]+\.)?openrouter\.ai(?:\/|$)/i.test(s.embeddingUrl);
       const result = await jsonRequest(endpoint(s.embeddingUrl, "/embeddings"), "POST",
         { model: s.embeddingModel, input: texts,
-          ...(/^(?:perplexity\/)?pplx-embed-v2-/.test(s.embeddingModel) && { input_type: inputType }) }, s.embeddingKey);
+          ...(/^(?:perplexity\/)?pplx-embed-v2-/.test(s.embeddingModel) && { input_type: inputType }),
+          ...(openRouterZdr && { provider: { zdr: true } }) }, s.embeddingKey);
       vectors = Array.isArray(result.data) && result.data.slice().sort((a, b) => a.index - b.index).map(x => x.embedding);
     }
     if (!Array.isArray(vectors) || vectors.length !== texts.length ||
@@ -92,8 +100,10 @@ class ModelClient {
         { model: s.chatModel, messages, stream: false, ...(maxTokens && { options: { num_predict: maxTokens } }) }, s.chatKey);
       content = result.message && result.message.content;
     } else {
+      const openRouterZdr = /^https?:\/\/(?:[^/]+\.)?openrouter\.ai(?:\/|$)/i.test(s.chatUrl);
       const result = await jsonRequest(endpoint(s.chatUrl, "/chat/completions"), "POST",
-        { model: s.chatModel, messages, stream: false, ...(maxTokens && { max_tokens: maxTokens }) }, s.chatKey);
+        { model: s.chatModel, messages, stream: false, ...(maxTokens && { max_tokens: maxTokens }),
+          ...(openRouterZdr && { provider: { zdr: true } }) }, s.chatKey);
       content = result.choices && result.choices[0] && result.choices[0].message && result.choices[0].message.content;
     }
     if (typeof content !== "string" || !content.trim()) throw new Error("Chat endpoint returned no text.");

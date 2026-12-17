@@ -1,4 +1,7 @@
 const { isArchivePath } = require("./archive");
+const { diagnostic, failureDetails } = require("./diagnostics");
+
+const EMBEDDING_BATCH_SIZE = 512;
 
 function chunkNote(path, text) {
   const chunks = [];
@@ -32,7 +35,19 @@ class KnowledgeBase {
     try {
       for (const file of changed) {
         const chunks = chunkNote(file.path, await this.vault.cachedRead(file));
-        const vectors = chunks.length ? await this.models.embed(chunks.map(c => c.text)) : [];
+        const vectors = [];
+        for (let start = 0; start < chunks.length; start += EMBEDDING_BATCH_SIZE) {
+          const batch = chunks.slice(start, start + EMBEDDING_BATCH_SIZE);
+          diagnostic("Embedding batch started", { batch: Math.floor(start / EMBEDDING_BATCH_SIZE) + 1,
+            batchSize: batch.length, totalChunks: chunks.length });
+          try {
+            vectors.push(...await this.models.embed(batch.map(c => c.text)));
+          } catch (error) {
+            diagnostic("Embedding batch failed", { batch: Math.floor(start / EMBEDDING_BATCH_SIZE) + 1,
+              batchSize: batch.length, totalChunks: chunks.length, ...failureDetails(error) }, true);
+            throw error;
+          }
+        }
         await this.store.upsert(chunks, vectors);
         const newIds = new Set(chunks.map(c => c.id));
         await this.store.delete(existing.filter(e => e.path === file.path && !newIds.has(e.id)).map(e => e.id));

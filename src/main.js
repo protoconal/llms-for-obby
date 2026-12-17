@@ -10,6 +10,7 @@ const { SQLiteStore } = require("./sqlitestore");
 const { sqliteManager } = require("./sqliteserver");
 const { LocalStore } = require("./localstore");
 const { LLMSettings, DEFAULTS } = require("./settings");
+const { diagnostic, failureDetails } = require("./diagnostics");
 
 const VIEW_TYPE = "llms-chat";
 const CHUNK_VERSION = 1;
@@ -23,7 +24,23 @@ function contextMessage(results) {
 
 module.exports = class LLMPlugin extends Plugin {
   async onload() {
-    this.settings = Object.assign({}, DEFAULTS, await this.loadData());
+    const persisted = await this.loadData() || {};
+    const envDefaults = {
+      chatProvider: process.env.LLM_CHAT_PROVIDER || undefined,
+      chatUrl: process.env.LLM_CHAT_URL || undefined,
+      chatModel: process.env.LLM_CHAT_MODEL || undefined,
+      chatKey: process.env.LLM_CHAT_KEY || process.env.OPENROUTER_API_KEY || undefined,
+      embeddingProvider: process.env.LLM_EMBEDDING_PROVIDER || undefined,
+      embeddingUrl: process.env.LLM_EMBEDDING_URL || undefined,
+      embeddingModel: process.env.LLM_EMBEDDING_MODEL || undefined,
+      embeddingKey: process.env.LLM_EMBEDDING_KEY || process.env.OPENROUTER_API_KEY || undefined
+    };
+    Object.keys(envDefaults).forEach(key => {
+      if (envDefaults[key] === undefined) delete envDefaults[key];
+    });
+    this.settings = Object.assign({}, DEFAULTS, envDefaults, persisted);
+    if (!persisted.chatKey && envDefaults.chatKey) this.settings.chatKey = envDefaults.chatKey;
+    if (!persisted.embeddingKey && envDefaults.embeddingKey) this.settings.embeddingKey = envDefaults.embeddingKey;
     this.registerView(VIEW_TYPE, leaf => new ChatView(leaf, this, () => new ModelClient(this.settings)));
     this.addSettingTab(new LLMSettings(this.app, this));
     this.addRibbonIcon("messages-square", "Open LLM chat", () => this.openChat());
@@ -42,7 +59,10 @@ module.exports = class LLMPlugin extends Plugin {
   startSqliteServer() {
     if (this.settings.vectorStore !== "sqlite") return;
     try { this.knowledge().store.start(); }
-    catch (error) { new Notice(`SQLite server not started: ${error.message}`); }
+    catch (error) {
+      diagnostic("SQLite server failed to start; see notice for details", failureDetails(error), true);
+      new Notice(`SQLite server not started: ${error.message}`);
+    }
   }
   onunload() { sqliteManager.stopAll(); }
   sqliteServers() { return sqliteManager.list(); }
@@ -136,6 +156,7 @@ module.exports = class LLMPlugin extends Plugin {
     this.indexing = true;
     let state;
     const now = Date.now();
+    diagnostic("Indexing started", { auto, full });
     try {
       state = await this.loadIndexState();
       const config = this.indexConfig();
@@ -143,9 +164,14 @@ module.exports = class LLMPlugin extends Plugin {
       if (!auto) new Notice(full ? "Full indexing of vault..." : "Indexing changed notes...");
       const kb = this.knowledge();
       const count = await kb.index({ state, full });
+      diagnostic("Indexing completed", { changed: kb.changed, notes: count, durationMs: Date.now() - now });
       if (full) state.lastFull = now;
       if (!auto) new Notice(`Indexed ${kb.changed} changed of ${count} notes.`);
-    } catch (error) { new Notice(`${auto ? "Scheduled i" : "I"}ndexing failed: ${error.message}`); }
+    } catch (error) {
+      diagnostic("Indexing failed; see notice or API error for details",
+        { auto, full, durationMs: Date.now() - now, ...failureDetails(error) }, true);
+      new Notice(`${auto ? "Scheduled i" : "I"}ndexing failed: ${error.message}`);
+    }
     finally {
       if (state) {
         state.lastRun = now;

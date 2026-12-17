@@ -4,6 +4,7 @@ const ChatPanel = require("./ChatPanel.svelte").default;
 const { ChatArchives, ArchivePicker } = require("./archive");
 const { searchNotes } = require("./search");
 const { diagnostic, failureDetails } = require("./diagnostics");
+const { ChatQueueStore } = require("./chat-queue-store");
 
 function recommendModel(task) {
   const text = task.toLowerCase();
@@ -50,10 +51,90 @@ class ChatSession {
     this.results = null;
     this.listeners = new Set();
     this.archives = new ChatArchives(plugin.app.vault);
+    this.store = new ChatQueueStore(plugin.app.vault, plugin.manifest && plugin.manifest.id);
+    this.queue = [];
+    this.storageError = "";
+    this.loading = true;
+    this.loadFailed = false;
+    this.processing = false;
+    this.operations = Promise.resolve();
+    this.ready = this.initialize();
   }
   subscribe(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   emit() { for (const listener of this.listeners) listener(); }
-  setBusy(busy) { this.busy = busy; this.emit(); }
+  setBusy(busy) { this.busy = busy; this.emit(); if (!busy) this.processQueue(); }
+  state() {
+    return {
+      queue: this.queue, history: this.history, messages: this.messages, transcript: this.transcript,
+      summary: this.summary, dirty: this.dirty,
+      archive: this.archive ? { path: this.archive.file.path, content: this.archive.content } : null
+    };
+  }
+  async initialize() {
+    try {
+      const state = await this.store.load();
+      if (state) {
+        this.queue = state.queue;
+        this.history = state.history;
+        this.messages = state.messages;
+        this.transcript = state.transcript;
+        this.summary = state.summary;
+        this.dirty = !!state.dirty;
+        if (state.archive) {
+          const file = this.plugin.app.vault.getAbstractFileByPath(state.archive.path);
+          if (file) this.archive = { file, content: state.archive.content };
+          else this.dirty = true;
+        }
+        let interrupted = false;
+        for (const job of this.queue) {
+          if (job.status === "running") {
+            job.status = "failed";
+            job.error = "Interrupted while running. The provider may have processed this request; retry only if you accept a possible duplicate.";
+            interrupted = true;
+          }
+        }
+        if (interrupted) await this.persist();
+      }
+    } catch (error) {
+      this.loadFailed = true;
+      this.storageError = error.message;
+      new Notice(`Chat queue storage failed: ${error.message}`);
+    } finally {
+      this.loading = false;
+      this.emit();
+    }
+    if (!this.storageError) this.processQueue();
+  }
+  exclusive(operation) {
+    const result = this.operations.then(operation);
+    this.operations = result.catch(() => {});
+    return result;
+  }
+  async persist() {
+    try {
+      await this.store.save(this.state());
+      this.storageError = "";
+    } catch (error) {
+      this.storageError = error.message;
+      new Notice(`Chat queue not saved; processing paused: ${error.message}`);
+      this.emit();
+      throw error;
+    }
+  }
+  async retryStorage() {
+    await this.ready;
+    if (this.loadFailed) {
+      this.loading = true;
+      this.loadFailed = false;
+      this.storageError = "";
+      this.ready = this.initialize();
+      await this.ready;
+      return;
+    }
+    await this.exclusive(async () => { try { await this.persist(); } catch (_) {} });
+    this.emit();
+    this.processQueue();
+  }
   setContext(mode) { this.contextMode = mode; this.emit(); }
   setSkill(id) { this.skillId = id; this.emit(); }
   async loadSkills() {
@@ -75,36 +156,38 @@ class ChatSession {
     this.history = result.history;
     this.dirty = true;
   }
-  clear() {
-    if (this.busy) return;
+  async clear() {
+    await this.ready;
+    if (this.busy || this.queue.length || this.storageError) return;
     if (this.dirty) { new Notice("Save the conversation before clearing it."); return; }
     this.history = []; this.messages = []; this.transcript = []; this.summary = ""; this.archive = null; this.results = null;
+    try { await this.exclusive(() => this.persist()); } catch (_) {}
     this.emit();
   }
   async save() {
-    if (this.busy) return;
+    if (this.busy || this.queue.length || this.storageError || this.loading) return;
     this.setBusy(true);
     try { await this.saveArchive(); new Notice("Chat archive saved."); }
     catch (error) { new Notice(`Chat archive not saved: ${error.message}`); }
-    finally { this.setBusy(false); }
+    finally { try { await this.exclusive(() => this.persist()); } catch (_) {} this.setBusy(false); }
   }
   async saveCopy() {
-    if (this.busy || !this.messages.length) return;
+    if (this.busy || this.queue.length || this.storageError || this.loading || !this.messages.length) return;
     this.setBusy(true);
     try {
       this.archive = await this.archives.save(this, null);
       this.dirty = false;
       new Notice("New chat archive saved.");
     } catch (error) { new Notice(`Chat archive not saved: ${error.message}`); }
-    finally { this.setBusy(false); }
+    finally { try { await this.exclusive(() => this.persist()); } catch (_) {} this.setBusy(false); }
   }
   restore() {
-    if (this.busy) return;
+    if (this.busy || this.queue.length || this.storageError || this.loading) return;
     if (this.dirty) { new Notice("Save the conversation before restoring another archive."); return; }
     const files = this.archives.list();
     if (!files.length) { new Notice("No chat archives found."); return; }
     new ArchivePicker(this.plugin.app, files, async file => {
-      if (this.busy || this.dirty) return;
+      if (this.busy || this.queue.length || this.storageError || this.dirty) return;
       this.setBusy(true);
       try {
         const data = await this.archives.load(file);
@@ -115,11 +198,11 @@ class ChatSession {
         this.archive = { file: data.file, content: data.content };
         this.dirty = false;
       } catch (error) { new Notice(`Could not restore chat: ${error.message}`); }
-      finally { this.setBusy(false); }
+      finally { try { await this.exclusive(() => this.persist()); } catch (_) {} this.setBusy(false); }
     }).open();
   }
   async search(query) {
-    if (this.busy) return;
+    if (this.busy || this.queue.length || this.storageError || this.loading) return;
     query = query.trim();
     if (!query) { new Notice("Enter text to search."); return; }
     this.setBusy(true);
@@ -135,37 +218,103 @@ class ChatSession {
     catch (error) { new Notice(`Could not open note: ${error.message}`); }
   }
   async compact() {
-    if (this.busy) return;
+    if (this.busy || this.queue.length || this.storageError || this.loading) return;
     this.setBusy(true);
     try {
       if (this.history.length <= 4) new Notice("Not enough conversation to compact.");
       else { await this.compactHistory(); await this.trySave(); new Notice("Conversation compacted."); }
     } catch (error) { new Notice(`Compaction failed: ${error.message}`); }
-    finally { this.setBusy(false); }
+    finally { try { await this.exclusive(() => this.persist()); } catch (_) {} this.setBusy(false); }
   }
-  // Resolves true when the question was answered; false means the caller should restore the draft.
+  // Success means the input is durably queued, not that the provider answered.
   async send(question) {
-    question = question.trim();
-    if (!question || this.busy) return false;
-    this.busy = true;
-    this.transcript = [...this.transcript, { role: "user", content: question }];
+    if (typeof question !== "string" || !question.trim()) return false;
+    const contextMode = this.contextMode;
+    const skill = this.skills.find(s => s.id === this.skillId) || null;
+    const file = contextMode === "active" && this.plugin.app.workspace && this.plugin.app.workspace.getActiveFile();
+    const job = { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, question, contextMode,
+      skill: skill ? JSON.parse(JSON.stringify(skill)) : null, activeNotePath: file ? file.path : null,
+      status: "queued", error: "", started: false };
+    await this.ready;
+    const accepted = await this.exclusive(async () => {
+      if (this.storageError || this.loadFailed) return false;
+      this.queue.push(job);
+      try { await this.persist(); return true; }
+      catch (_) { this.queue = this.queue.filter(item => item !== job); return false; }
+    });
     this.emit();
+    if (accepted) this.processQueue();
+    return accepted;
+  }
+  async retryJob(id) {
+    await this.ready;
+    await this.exclusive(async () => {
+      const job = this.queue.find(item => item.id === id);
+      if (!job || job.status !== "failed" || this.storageError) return;
+      job.status = "queued"; job.error = "";
+      try { await this.persist(); } catch (_) {}
+    });
+    this.emit(); this.processQueue();
+  }
+  async removeJob(id) {
+    await this.ready;
+    await this.exclusive(async () => {
+      const index = this.queue.findIndex(item => item.id === id && item.status !== "running");
+      if (index < 0 || this.storageError) return;
+      this.queue.splice(index, 1);
+      try { await this.persist(); } catch (_) {}
+    });
+    this.emit(); this.processQueue();
+  }
+  async processQueue() {
+    await this.ready;
+    if (this.processing || this.busy || this.storageError || this.loadFailed) return;
+    this.processing = true;
     try {
-      if (this.history.length >= 10) await this.compactHistory();
-      const skill = this.skills.find(s => s.id === this.skillId) || null;
-      const answer = await this.plugin.answer(question, this.history, this.summary, this.contextMode, skill);
-      this.history.push({ role: "user", content: question }, { role: "assistant", content: answer });
-      this.messages.push({ role: "user", content: question }, { role: "assistant", content: answer });
-      this.dirty = true;
-      this.transcript = [...this.transcript, { role: "assistant", content: answer }];
-      await this.trySave();
-      return true;
-    } catch (error) {
-      diagnostic("Chat failed; see chat or API error for details", failureDetails(error), true);
-      this.transcript = [...this.transcript, { role: "error", content: `Error: ${error.message}` }];
-      return false;
+      while (!this.busy && !this.storageError && this.queue[0] && this.queue[0].status === "queued") {
+        const job = this.queue[0];
+        this.busy = true;
+        await this.exclusive(async () => {
+          job.status = "running";
+          if (!job.started) {
+            this.transcript = [...this.transcript, { role: "user", content: job.question }];
+            job.started = true;
+          }
+          try { await this.persist(); } catch (_) { job.status = "queued"; }
+        });
+        this.emit();
+        if (this.storageError) break;
+        try {
+          const compacted = { history: this.history, summary: this.summary };
+          const answer = await this.plugin.answer(job.question, compacted.history, compacted.summary,
+            job.contextMode, job.skill, job.activeNotePath);
+          await this.exclusive(async () => {
+            this.history = [...compacted.history, { role: "user", content: job.question }, { role: "assistant", content: answer }];
+            this.summary = compacted.summary;
+            this.messages = [...this.messages, { role: "user", content: job.question }, { role: "assistant", content: answer }];
+            this.transcript = [...this.transcript, { role: "assistant", content: answer }];
+            this.dirty = true;
+            this.queue.shift();
+            try { await this.persist(); } catch (_) {}
+          });
+          if (!this.storageError) {
+            await this.trySave();
+            await this.exclusive(async () => { try { await this.persist(); } catch (_) {} });
+          }
+        } catch (error) {
+          diagnostic("Chat failed; see chat or API error for details", failureDetails(error), true);
+          await this.exclusive(async () => {
+            job.status = "failed"; job.error = error.message;
+            try { await this.persist(); } catch (_) {}
+          });
+        }
+        this.busy = false;
+        this.emit();
+      }
     } finally {
-      this.setBusy(false);
+      this.busy = false;
+      this.processing = false;
+      this.emit();
     }
   }
 }
@@ -174,7 +323,7 @@ class ChatView extends ItemView {
   constructor(leaf, plugin, models) {
     super(leaf);
     this.plugin = plugin;
-    this.session = new ChatSession(plugin, models);
+    this.session = plugin.chatSession || (plugin.chatSession = new ChatSession(plugin, models));
   }
   getViewType() { return "llms-chat"; }
   getDisplayText() { return "LLM Chat"; }

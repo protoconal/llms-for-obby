@@ -10,11 +10,14 @@
   let scroller;
   let input;
   let copied = $state(-1);
+  let submitting = $state(false);
 
   function snapshot() {
     return {
       transcript: session.transcript, busy: session.busy, dirty: session.dirty, contextMode: session.contextMode,
-      skillId: session.skillId, skills: session.skills, results: session.results, hasMessages: session.messages.length > 0
+      skillId: session.skillId, skills: session.skills, results: session.results, hasMessages: session.messages.length > 0,
+      queue: session.queue.map(job => ({ ...job })), loading: session.loading, storageError: session.storageError,
+      loadFailed: session.loadFailed
     };
   }
   $effect(() => session.subscribe(async () => {
@@ -32,9 +35,10 @@
 
   async function submit() {
     const text = draft;
-    if (!text.trim() || state.busy) return;
-    draft = "";
-    if (!(await session.send(text))) draft = text;
+    if (!text.trim() || submitting || state.loading || state.storageError) return;
+    submitting = true;
+    try { if (await session.send(text) && draft === text) draft = ""; }
+    finally { submitting = false; }
   }
   function onKey(event) {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); submit(); }
@@ -71,12 +75,12 @@
         onclick={e => { e.stopPropagation(); menuOpen = !menuOpen; }}>⋯</button>
       {#if menuOpen}
         <div class="menu" role="menu" tabindex="-1" onclick={e => e.stopPropagation()} onkeydown={e => e.key === "Escape" && (menuOpen = false)}>
-          <button role="menuitem" disabled={state.busy} onclick={() => menu(() => session.compact())}>Compact conversation</button>
-          <button role="menuitem" disabled={state.busy || !state.hasMessages} onclick={() => menu(() => session.save())}>Save archive</button>
-          <button role="menuitem" disabled={state.busy || !state.hasMessages} onclick={() => menu(() => session.saveCopy())}>Save as new copy</button>
-          <button role="menuitem" disabled={state.busy} onclick={() => menu(() => session.restore())}>Restore archive…</button>
+          <button role="menuitem" disabled={state.busy || state.queue.length || state.loading || state.storageError} onclick={() => menu(() => session.compact())}>Compact conversation</button>
+          <button role="menuitem" disabled={state.busy || state.queue.length || state.loading || state.storageError || !state.hasMessages} onclick={() => menu(() => session.save())}>Save archive</button>
+          <button role="menuitem" disabled={state.busy || state.queue.length || state.loading || state.storageError || !state.hasMessages} onclick={() => menu(() => session.saveCopy())}>Save as new copy</button>
+          <button role="menuitem" disabled={state.busy || state.queue.length || state.loading || state.storageError} onclick={() => menu(() => session.restore())}>Restore archive…</button>
           <hr />
-          <button role="menuitem" class="danger" disabled={state.busy} onclick={() => menu(() => session.clear())}>Clear conversation</button>
+          <button role="menuitem" class="danger" disabled={state.busy || state.queue.length || state.loading || state.storageError} onclick={() => menu(() => session.clear())}>Clear conversation</button>
         </div>
       {/if}
     </div>
@@ -109,6 +113,34 @@
     {/if}
   </div>
 
+  {#if state.storageError}
+    <section class="queue storage-error" role="alert">
+      <strong>Chat storage error; queue paused</strong>
+      <div>{state.storageError}</div>
+      {#if state.loadFailed}
+        <div>Restore the queue storage before retrying. Your draft has not been submitted.</div>
+        <button onclick={() => session.retryStorage()}>Retry loading</button>
+      {:else}
+        <button onclick={() => session.retryStorage()}>Retry saving</button>
+      {/if}
+    </section>
+  {/if}
+  {#if state.queue.length}
+    <section class="queue" aria-label="Chat queue">
+      <strong>Message queue</strong>
+      {#each state.queue as job (job.id)}
+        <div class="queue-item">
+          <div class="queue-text"><strong>{job.status}</strong> · {job.contextMode}{job.skill ? ` · ${job.skill.name}` : ""}{job.activeNotePath ? ` · ${job.activeNotePath}` : ""}
+            <div class="plain">{job.question}</div>
+            {#if job.error}<div class="queue-error">{job.error}</div>{/if}
+          </div>
+          {#if job.status === "failed"}<button disabled={state.storageError} onclick={() => session.retryJob(job.id)}>Retry</button>{/if}
+          {#if job.status !== "running"}<button disabled={state.storageError} onclick={() => session.removeJob(job.id)}>Remove</button>{/if}
+        </div>
+      {/each}
+    </section>
+  {/if}
+
   {#if state.results}
     <section class="results">
       <div class="results-head">
@@ -131,10 +163,10 @@
       <div class="segmented" role="radiogroup" aria-label="Chat context">
         {#each contexts as [value, label]}
           <button role="radio" aria-checked={state.contextMode === value} class:active={state.contextMode === value}
-            disabled={state.busy} onclick={() => session.setContext(value)}>{label}</button>
+            onclick={() => session.setContext(value)}>{label}</button>
         {/each}
       </div>
-      <select aria-label="Skill" value={state.skillId} disabled={state.busy} onchange={e => session.setSkill(e.currentTarget.value)}>
+      <select aria-label="Skill" value={state.skillId} onchange={e => session.setSkill(e.currentTarget.value)}>
         <option value="">No skill</option>
         {#each state.skills as skill (skill.id)}<option value={skill.id} title={skill.description}>{skill.name}</option>{/each}
       </select>
@@ -143,7 +175,7 @@
       <textarea rows="1" aria-label="Chat message" placeholder="Message your vault…" bind:value={draft} onkeydown={onKey} bind:this={input}></textarea>
       <div class="actions">
         <button class="ghost" disabled={state.busy || !draft.trim()} title="Search note text for this phrase" onclick={() => session.search(draft)}>Search notes</button>
-        <button class="send" disabled={state.busy || !draft.trim()} onclick={submit}>{state.busy ? "Sending…" : "Send"}</button>
+        <button class="send" disabled={submitting || state.loading || state.storageError || !draft.trim()} onclick={submit}>{state.busy || state.queue.length ? "Queue" : "Send"}</button>
       </div>
     </div>
     {#if advice}<p class="advice">{advice}</p>{/if}
@@ -200,6 +232,10 @@
   .path { color: var(--text-accent); font-size: var(--font-ui-small); }
   .excerpt { color: var(--text-muted); font-size: var(--font-ui-smaller); }
   .pad { padding: 4px 10px; }
+  .queue { max-height: 30%; overflow-y: auto; padding: 8px; border: 1px solid var(--background-modifier-border); border-radius: 8px; font-size: var(--font-ui-small); }
+  .queue-item { display: flex; align-items: flex-start; gap: 6px; border-top: 1px solid var(--background-modifier-border); padding: 6px 0; }
+  .queue-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .queue-error, .storage-error { color: var(--text-error); }
 
   footer { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--background-modifier-border); }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }

@@ -6,8 +6,16 @@ function diagnostic(event, details = {}, failure = false) {
 }
 
 function failureDetails(error) {
-  const match = typeof error?.message === "string" && error.message.match(/\bHTTP (\d{3})\b/);
-  return match ? { httpStatus: Number(match[1]) } : {};
+  const message = typeof error?.message === "string" ? error.message : "";
+  const match = message.match(/\bHTTP (\d{3})\b/);
+  return {
+    ...(match && { httpStatus: Number(match[1]) }),
+    ...(/SQLite|sqlite-vec/i.test(message) && { sqliteFailure: true }),
+    ...(/different embedding provider|embedding dimensions do not match/i.test(message) && { embeddingMismatch: true }),
+    ...(/invalid vectors/i.test(message) && { invalidVectors: true }),
+    ...(/permission denied|EACCES|EPERM/i.test(message) && { permissionDenied: true }),
+    ...(/timed? ?out|ETIMEDOUT/i.test(message) && { timedOut: true })
+  };
 }
 
 module.exports = { diagnostic, failureDetails };

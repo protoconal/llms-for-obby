@@ -43,7 +43,7 @@ Module._load = function (name, ...args) {
 };
 const LLMPlugin = require("../main.js");
 Module._load = load;
-const { DEFAULTS, LLMSettings, loadSkills, endpoint, ModelClient, ChromaStore, KnowledgeBase, chunkNote, recommendModel, compactConversation, searchNotes, parseArchive } = LLMPlugin.test;
+const { DEFAULTS, LLMSettings, loadSkills, endpoint, ModelClient, ChromaStore, KnowledgeBase, IndexJobs, chunkNote, recommendModel, compactConversation, searchNotes, parseArchive } = LLMPlugin.test;
 const response = json => ({ status: 200, json });
 function mockVault() {
   const files = new Map();
@@ -272,6 +272,48 @@ test("a later embedding batch failure leaves the existing note and fingerprint u
   assert.deepEqual(state.files["long.md"], [1, 1]);
 });
 
+test("embedding diagnostics report batch failures without logging note text", async t => {
+  const logs = [];
+  t.mock.method(console, "info", message => logs.push(message));
+  t.mock.method(console, "error", message => logs.push(message));
+  const secretText = "sensitive note contents";
+  const kb = new KnowledgeBase(
+    { getMarkdownFiles: () => [{ path: "private-name.md" }], cachedRead: async () => secretText },
+    { embed: async () => { throw Error(`HTTP 400: ${secretText}`); } },
+    { list: async () => [], upsert: async () => {}, delete: async () => {} });
+  await assert.rejects(kb.index(), /HTTP 400/);
+  assert.ok(logs.some(line => line.includes("Embedding batch started") && line.includes('"batchSize":1')));
+  assert.ok(logs.some(line => line.includes("Embedding batch failed") && line.includes('"httpStatus":400')));
+  assert.ok(logs.every(line => !line.includes(secretText) && !line.includes("private-name.md")));
+});
+
+test("index jobs track completed, failed and unstarted notes", async () => {
+  const jobs = new IndexJobs();
+  const states = [];
+  jobs.subscribe(job => { if (job) states.push([job.path, job.status]); });
+  const files = ["a.md", "b.md", "c.md"].map(path => ({ path }));
+  const kb = new KnowledgeBase({ getMarkdownFiles: () => files, cachedRead: async file => file.path },
+    { embed: async texts => { if (texts[0] === "b.md") throw Error("offline"); return [[1]]; } },
+    { list: async () => [], upsert: async () => {}, delete: async () => {} }, jobs);
+  await assert.rejects(kb.index(), /offline/);
+  assert.deepEqual(jobs.items.map(job => job.status), ["completed", "failed", "not started"]);
+  assert.match(jobs.items[1].error, /offline/);
+  assert.deepEqual(states, [["a.md", "running"], ["a.md", "saving"],
+    ["b.md", "running"], ["b.md", "failed"], ["c.md", "not started"], ["a.md", "completed"]]);
+});
+
+test("index flush failure invalidates completed jobs and restores fingerprints", async () => {
+  const jobs = new IndexJobs();
+  const state = { files: { "a.md": [1, 1], "removed.md": [1, 1] } };
+  const kb = new KnowledgeBase({ getMarkdownFiles: () => [{ path: "a.md", stat: { mtime: 2, size: 2 } }],
+    cachedRead: async () => "updated" }, { embed: async () => [[1]] },
+  { list: async () => [], upsert: async () => {}, delete: async () => {}, flush: async () => { throw Error("disk full"); } }, jobs);
+  await assert.rejects(kb.index({ state }), /disk full/);
+  assert.deepEqual(state.files, { "a.md": [1, 1], "removed.md": [1, 1] });
+  assert.equal(jobs.items[0].status, "failed");
+  assert.match(jobs.items[0].error, /disk full/);
+});
+
 test("chat sends retrieved context and wiki never overwrites an existing page", async () => {
   requests = [];
   respond = options => {
@@ -307,13 +349,13 @@ test("plugin bootstraps commands and chat session can send and clear a message",
   const commands = [];
   let factory;
   plugin.loadData = async () => ({ useRetrieval: false });
-  plugin.registerView = (type, create) => { assert.equal(type, "llms-chat"); factory = create; };
+  plugin.registerView = (type, create) => { if (type === "llms-chat") factory = create; };
   plugin.addSettingTab = () => {};
   plugin.addRibbonIcon = () => {};
   plugin.addCommand = command => commands.push(command.id);
   plugin.app = { vault: mockVault() };
   await plugin.onload();
-  assert.deepEqual(commands, ["open-chat", "index-vault", "full-reindex-vault", "run-skill", "generate-wiki"]);
+  assert.deepEqual(commands, ["open-chat", "open-index-jobs", "index-vault", "full-reindex-vault", "run-skill", "generate-wiki"]);
   const view = factory({}).session;
   respond = () => response({ message: { content: "hello" } });
   requests = [];

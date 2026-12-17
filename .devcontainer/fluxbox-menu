@@ -1,0 +1,4 @@
+[begin] (Test desktop)
+  [exec] (Open Obsidian test vault) {bash "$LLMS_WORKSPACE/scripts/open-test-vault.sh"}
+  [include] (/etc/X11/fluxbox/fluxbox-menu)
+[end]

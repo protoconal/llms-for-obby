@@ -11,6 +11,7 @@ const { sqliteManager } = require("./sqliteserver");
 const { LocalStore } = require("./localstore");
 const { LLMSettings, DEFAULTS } = require("./settings");
 const { diagnostic, failureDetails } = require("./diagnostics");
+const { JOBS_VIEW_TYPE, IndexJobs, JobsView } = require("./jobs");
 
 const VIEW_TYPE = "llms-chat";
 const CHUNK_VERSION = 1;
@@ -41,10 +42,13 @@ module.exports = class LLMPlugin extends Plugin {
     this.settings = Object.assign({}, DEFAULTS, envDefaults, persisted);
     if (!persisted.chatKey && envDefaults.chatKey) this.settings.chatKey = envDefaults.chatKey;
     if (!persisted.embeddingKey && envDefaults.embeddingKey) this.settings.embeddingKey = envDefaults.embeddingKey;
+    this.indexJobs = new IndexJobs();
+    this.registerView(JOBS_VIEW_TYPE, leaf => new JobsView(leaf, this.indexJobs));
     this.registerView(VIEW_TYPE, leaf => new ChatView(leaf, this, () => new ModelClient(this.settings)));
     this.addSettingTab(new LLMSettings(this.app, this));
     this.addRibbonIcon("messages-square", "Open LLM chat", () => this.openChat());
     this.addCommand({ id: "open-chat", name: "Open LLM chat", callback: () => this.openChat() });
+    this.addCommand({ id: "open-index-jobs", name: "Open LLM indexing jobs", callback: () => this.openJobs() });
     this.addCommand({ id: "index-vault", name: "Index vault for retrieval", callback: () => this.runIndex() });
     this.addCommand({ id: "full-reindex-vault", name: "Full re-index of vault", callback: () => this.runIndex({ full: true }) });
     this.addCommand({ id: "run-skill", name: "Run skill", callback: () => this.pickSkill() });
@@ -117,7 +121,7 @@ module.exports = class LLMPlugin extends Plugin {
       store = new LocalStore(settings, this.app.vault.adapter, `${this.app.vault.configDir}/plugins/${this.manifest.id}/vectors.json`);
     } else if (settings.vectorStore === "chroma") store = new ChromaStore(settings);
     else throw new Error("Unknown vector store.");
-    return new KnowledgeBase(this.app.vault, new ModelClient(settings), store);
+    return new KnowledgeBase(this.app.vault, new ModelClient(settings), store, this.indexJobs);
   }
   async storageStats() {
     return this.knowledge().store.stats();
@@ -148,6 +152,15 @@ module.exports = class LLMPlugin extends Plugin {
       leaf = this.app.workspace.getRightLeaf(false);
       if (!leaf) { new Notice("Could not open the chat panel."); return; }
       await leaf.setViewState({ type: VIEW_TYPE, active: true });
+    }
+    this.app.workspace.revealLeaf(leaf);
+  }
+  async openJobs() {
+    let leaf = this.app.workspace.getLeavesOfType(JOBS_VIEW_TYPE)[0];
+    if (!leaf) {
+      leaf = this.app.workspace.getRightLeaf(false);
+      if (!leaf) { new Notice("Could not open the indexing jobs panel."); return; }
+      await leaf.setViewState({ type: JOBS_VIEW_TYPE, active: true });
     }
     this.app.workspace.revealLeaf(leaf);
   }
@@ -216,4 +229,4 @@ module.exports = class LLMPlugin extends Plugin {
   }
 };
 
-module.exports.test = { sqliteManager, DEFAULTS, LLMSettings, endpoint, ModelClient, ChromaStore, SQLiteStore, LocalStore, KnowledgeBase, chunkNote, contextMessage, recommendModel, compactConversation, searchNotes, parseArchive, loadSkills };
+module.exports.test = { sqliteManager, DEFAULTS, LLMSettings, endpoint, ModelClient, ChromaStore, SQLiteStore, LocalStore, KnowledgeBase, IndexJobs, chunkNote, contextMessage, recommendModel, compactConversation, searchNotes, parseArchive, loadSkills };

@@ -2,7 +2,11 @@
 set -e
 
 export DISPLAY="${DISPLAY:-:99}"
+export LLMS_WORKSPACE="$(cd "$(dirname "$0")/.." && pwd)"
 unset WAYLAND_DISPLAY XDG_SESSION_TYPE
+
+mkdir -p "$LLMS_WORKSPACE/.e2e"
+printf 'session.menuFile: %s/.devcontainer/fluxbox-menu\n' "$LLMS_WORKSPACE" > "$LLMS_WORKSPACE/.e2e/fluxbox-init"
 
 if ! xdpyinfo -display "$DISPLAY" >/dev/null 2>&1; then
   nohup Xvfb "$DISPLAY" -screen 0 1280x800x24 -nolisten tcp >/tmp/llms-xvfb.log 2>&1 </dev/null &
@@ -10,7 +14,7 @@ if ! xdpyinfo -display "$DISPLAY" >/dev/null 2>&1; then
 fi
 
 if ! ps -eo comm | grep -q '^fluxbox$'; then
-  nohup env -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE fluxbox >/tmp/llms-fluxbox.log 2>&1 </dev/null &
+  nohup env -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE fluxbox -rc "$LLMS_WORKSPACE/.e2e/fluxbox-init" >/tmp/llms-fluxbox.log 2>&1 </dev/null &
   sleep 1
 fi
 
@@ -33,7 +37,7 @@ if ! ps -eo args | grep -q '[k]eep-vnc-stack'; then
         sleep 2
       fi
       if ! ps -eo comm | grep -q "^fluxbox$"; then
-        nohup env -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE fluxbox >/tmp/llms-fluxbox.log 2>&1 </dev/null &
+        nohup env -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE fluxbox -rc "$LLMS_WORKSPACE/.e2e/fluxbox-init" >/tmp/llms-fluxbox.log 2>&1 </dev/null &
         sleep 1
       fi
       if ! ss -ltn | grep -q "127.0.0.1:5900"; then

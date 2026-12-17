@@ -13,10 +13,11 @@ function chunkNote(path, text) {
 }
 
 class KnowledgeBase {
-  constructor(vault, models, store) {
+  constructor(vault, models, store, jobs = null) {
     this.vault = vault;
     this.models = models;
     this.store = store;
+    this.jobs = jobs;
   }
   // With `state` ({ files: { path: [mtime, size] } }) only files whose TFile.stat changed are
   // re-embedded, unless `full`; a fingerprint is recorded only after that file is fully stored.
@@ -28,12 +29,18 @@ class KnowledgeBase {
     const changed = files.filter(f => { const p = print(f), k = known[f.path]; return !(p && k && p[0] === k[0] && p[1] === k[1]); });
     const removed = state ? Object.keys(state.files).filter(p => !paths.has(p)) : [];
     this.changed = changed.length;
+    const jobs = this.jobs ? this.jobs.begin(changed) : [];
     if (state && !full && !changed.length && !removed.length) return files.length;
-    const existing = await this.store.list();
-    const archives = existing.filter(e => isArchivePath(e.path)).map(e => e.id);
-    if (archives.length) await this.store.delete(archives);
+    const originalFiles = state ? { ...state.files } : null;
+    let activeJob = null;
     try {
-      for (const file of changed) {
+      const existing = await this.store.list();
+      const archives = existing.filter(e => isArchivePath(e.path)).map(e => e.id);
+      if (archives.length) await this.store.delete(archives);
+      for (let index = 0; index < changed.length; index++) {
+        const file = changed[index];
+        activeJob = jobs[index];
+        if (activeJob) this.jobs.update(activeJob, "running");
         const chunks = chunkNote(file.path, await this.vault.cachedRead(file));
         const vectors = [];
         for (let start = 0; start < chunks.length; start += EMBEDDING_BATCH_SIZE) {
@@ -52,11 +59,24 @@ class KnowledgeBase {
         const newIds = new Set(chunks.map(c => c.id));
         await this.store.delete(existing.filter(e => e.path === file.path && !newIds.has(e.id)).map(e => e.id));
         if (state) { const p = print(file); if (p) state.files[file.path] = p; else delete state.files[file.path]; }
+        if (activeJob) this.jobs.update(activeJob, "saving");
+        activeJob = null;
       }
       await this.store.delete(existing.filter(e => typeof e.path === "string" && !isArchivePath(e.path) && !paths.has(e.path)).map(e => e.id));
       for (const path of removed) delete state.files[path];
+    } catch (error) {
+      if (activeJob) this.jobs.update(activeJob, "failed", error.message);
+      for (const job of jobs) if (job.status === "queued") this.jobs.update(job, "not started");
+      throw error;
     } finally {
-      if (typeof this.store.flush === "function") await this.store.flush();
+      try {
+        if (typeof this.store.flush === "function") await this.store.flush();
+        for (const job of jobs) if (job.status === "saving") this.jobs.update(job, "completed");
+      } catch (error) {
+        if (state) state.files = originalFiles;
+        for (const job of jobs) if (job.status === "saving") this.jobs.update(job, "failed", `Could not persist the index: ${error.message}`);
+        throw error;
+      }
     }
     return files.length;
   }

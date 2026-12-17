@@ -161,13 +161,14 @@ class ModelClient {
     this.limitCache = new Map();
   }
 
-  warnLimit(message) {
+  async warnLimit(message, onLimitWarning = null) {
     if (this.limitWarnings.includes(message)) return;
-    this.limitWarnings.push(message);
     console.warn(`[LLMs for Obsidian] ${message}`);
+    if (typeof onLimitWarning === "function") await onLimitWarning(message);
+    this.limitWarnings.push(message);
   }
 
-  async limits(kind) {
+  async limits(kind, onLimitWarning = null) {
     const s = this.settings;
     const base = kind === "embedding" ? s.embeddingUrl : s.chatUrl;
     const provider = kind === "embedding" ? s.embeddingProvider : s.chatProvider;
@@ -178,20 +179,21 @@ class ModelClient {
     const cacheKey = JSON.stringify([url, model]);
     if (!this.limitCache.has(cacheKey)) {
       const discovery = (async () => {
+        let entry;
         try {
           // Public metadata needs no API key or billable inference request.
           const result = await jsonRequest(url);
           if (!Array.isArray(result?.data)) throw new Error("Invalid model catalog.");
-          const entry = result.data.find(item => item && (item.id === model || item.canonical_slug === model));
+          entry = result.data.find(item => item && (item.id === model || item.canonical_slug === model));
           if (!entry) throw new Error("Model not found in catalog.");
-          const context = positiveInteger(entry.context_length);
-          if (!context) this.warnLimit(`OpenRouter ${kind} model context limit is not published; using unknown context limits.`);
-          return { context, promptTokens: positiveInteger(entry.per_request_limits?.prompt_tokens) };
         } catch (error) {
           const warning = `OpenRouter ${kind} limit discovery failed; using unknown limits and adaptive batching where applicable.`;
-          this.warnLimit(warning);
+          await this.warnLimit(warning, onLimitWarning);
           return null;
         }
+        const context = positiveInteger(entry.context_length);
+        if (!context) await this.warnLimit(`OpenRouter ${kind} model context limit is not published; using unknown context limits.`, onLimitWarning);
+        return { context, promptTokens: positiveInteger(entry.per_request_limits?.prompt_tokens) };
       })();
       this.limitCache.set(cacheKey, discovery);
     }
@@ -202,10 +204,16 @@ class ModelClient {
     if (!texts.length) return [];
     const limits = await this.limits("embedding");
     if (this.settings.embeddingProvider !== "ollama") {
-      this.warnLimit("Remote embedding providers may truncate inputs without reporting it; exact token counts and routed-provider limits are unavailable.");
+      await this.warnLimit("Remote embedding providers may truncate inputs without reporting it; exact token counts and routed-provider limits are unavailable.");
     }
-    if (limits?.context && texts.some(text => estimatedTokens(text) >= limits.context)) {
-      this.warnLimit(`An embedding input's UTF-8 byte-based token estimate reaches the published ${limits.context}-token model context; this estimate is not exact and the routed provider may have a different limit.`);
+    for (const text of texts) {
+      const estimate = estimatedTokens(text);
+      if (limits?.promptTokens && estimate > limits.promptTokens) {
+        throw new Error(`Embedding input may exceed the published ${limits.promptTokens}-token per-request prompt limit; its UTF-8 byte-based estimate is ${estimate} bytes, not an exact token count.`);
+      }
+      if (limits?.context && estimate >= limits.context) {
+        throw new Error(`Embedding input may exceed the published ${limits.context}-token model context; its UTF-8 byte-based estimate is ${estimate} bytes, not an exact token count.`);
+      }
     }
     const vectors = [];
     for (let start = 0; start < texts.length;) {
@@ -261,24 +269,25 @@ class ModelClient {
     return vectors;
   }
 
-  async chat(messages, { searchVault = null, askUser = null } = {}) {
+  async chat(messages, { searchVault = null, askUser = null, onLimitWarning = null } = {}) {
     const s = this.settings;
     const maxTokens = Number.isSafeInteger(s.chatMaxTokens) && s.chatMaxTokens > 0 ? s.chatMaxTokens : 0;
-    const limits = await this.limits("chat");
+    const limits = await this.limits("chat", onLimitWarning);
     if (s.chatProvider !== "ollama") {
-      this.warnLimit("Remote chat providers may truncate inputs without reporting it; exact token counts and routed-provider limits are unavailable.");
-    }
-    if (limits?.context) {
-      const estimate = messages.reduce((sum, message) =>
-        sum + estimatedTokens(typeof message.content === "string" ? message.content : JSON.stringify(message.content ?? "")), 0);
-      if (estimate + maxTokens >= limits.context) {
-        this.warnLimit(`The chat input's UTF-8 byte-based token estimate plus requested reply reaches the published ${limits.context}-token model context; the estimate excludes message framing, is not exact, and the routed provider may have a different limit.`);
-      }
+      await this.warnLimit("Remote chat providers may truncate inputs without reporting it; exact token counts and routed-provider limits are unavailable.", onLimitWarning);
     }
     const conversation = messages.slice();
     const ollama = s.chatProvider === "ollama";
     let toolCount = 0;
     while (true) {
+      const estimate = conversation.reduce((sum, message) =>
+        sum + estimatedTokens(JSON.stringify(message ?? {})), 0);
+      if (limits?.promptTokens && estimate > limits.promptTokens) {
+        throw new Error(`Chat input may exceed the published ${limits.promptTokens}-token per-request prompt limit; its UTF-8 byte-based estimate is ${estimate} bytes, not an exact token count.`);
+      }
+      if (limits?.context && estimate + maxTokens >= limits.context) {
+        await this.warnLimit(`The chat input's UTF-8 byte-based token estimate plus requested reply reaches the published ${limits.context}-token model context; the estimate excludes message framing, is not exact, and the routed provider may have a different limit.`, onLimitWarning);
+      }
       const available = [...(searchVault ? [SEARCH_TOOL] : []), ...(askUser ? [ASK_USER_TOOL] : [])];
       const tools = available.length && toolCount < MAX_TOOL_CALLS ? available : undefined;
       const result = ollama

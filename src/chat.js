@@ -205,6 +205,13 @@ class ChatSession {
     this.emit();
     pending.resolve(approved);
   }
+  async reportLimitWarning(message) {
+    await this.exclusive(async () => {
+      this.transcript = [...this.transcript, { role: "notice", content: `Request limit: ${message}` }];
+      await this.persist();
+    });
+    this.emit();
+  }
   toggleSearchGuards() {
     this.ignoreSearchGuards = !this.ignoreSearchGuards;
     if (this.ignoreSearchGuards && this.pendingPermission) this.decideSearchPermission(true);
@@ -369,7 +376,8 @@ class ChatSession {
               this.toolActivity = `Searching vault: ${query}`;
               this.emit();
             } : null, job.toolsEnabled ? question => this.askQuestion(question, interactions) : null,
-            job.toolsEnabled ? query => this.requestSearchPermission(query) : null);
+            job.toolsEnabled ? query => this.requestSearchPermission(query) : null,
+            job.toolsEnabled ? message => this.reportLimitWarning(message) : null);
           await this.exclusive(async () => {
             this.history = [...compacted.history, { role: "user", content: job.question }, ...interactions, { role: "assistant", content: answer }];
             this.summary = compacted.summary;

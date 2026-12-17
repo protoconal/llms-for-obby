@@ -117,6 +117,56 @@ test("does not retry unrelated errors or an oversized single input", async t => 
   assert.equal(requests.length, 2);
 });
 
+test("known chat prompt limits stop an unsplittable request before provider submission", async t => {
+  quiet(t);
+  respond = options => options.method === "GET"
+    ? ok({ data: [{ id: settings.chatModel, context_length: 8192,
+      per_request_limits: { prompt_tokens: 8 } }] })
+    : ok({ choices: [{ message: { content: "unexpected" } }] });
+  const warnings = [];
+  const client = new ModelClient({ ...settings });
+  await assert.rejects(
+    client.chat([{ role: "user", content: "a request that is clearly too large" }],
+      { onLimitWarning: message => warnings.push(message) }),
+    /may exceed.*per-request prompt limit.*UTF-8 byte-based estimate.*not an exact token count/
+  );
+  assert.equal(requests.filter(request => request.method === "POST").length, 0);
+  assert.ok(warnings.every(message => !message.includes("a request that is clearly too large")));
+});
+
+test("known embedding prompt limits report a single unsplittable input", async t => {
+  quiet(t);
+  respond = options => options.method === "GET"
+    ? ok({ data: [{ id: settings.embeddingModel, context_length: 8192,
+      per_request_limits: { prompt_tokens: 4 } }] })
+    : ok({ data: [{ index: 0, embedding: [1] }] });
+  const client = new ModelClient({ ...settings });
+  await assert.rejects(client.embed(["too many bytes"]), /may exceed.*per-request prompt limit.*not an exact token count/);
+  assert.equal(requests.filter(request => request.method === "POST").length, 0);
+});
+
+test("chat waits for warning persistence and stops if it fails", async t => {
+  quiet(t);
+  respond = options => options.method === "GET"
+    ? ok({ data: [{ id: settings.chatModel }] })
+    : ok({ choices: [{ message: { content: "unexpected" } }] });
+  const client = new ModelClient({ ...settings });
+  await assert.rejects(client.chat([{ role: "user", content: "hello" }], {
+    onLimitWarning: async () => { throw Error("disk full"); }
+  }), /disk full/);
+  assert.equal(requests.filter(request => request.method === "POST").length, 0);
+});
+
+test("chat prompt-only limit does not count the reply allowance", async t => {
+  quiet(t);
+  respond = options => options.method === "GET"
+    ? ok({ data: [{ id: settings.chatModel, context_length: 8192, per_request_limits: { prompt_tokens: 100 } }] })
+    : ok({ choices: [{ message: { content: "ok" } }] });
+  const client = new ModelClient({ ...settings, chatMaxTokens: 200 });
+  assert.equal(await client.chat([{ role: "user", content: "hi" }]), "ok");
+  assert.equal(requests.filter(request => request.method === "POST").length, 1);
+});
+
 test("metadata estimates warn rather than rejecting potentially valid requests", async t => {
   quiet(t);
   respond = options => {

@@ -127,20 +127,20 @@
       {:else}
         <button onclick={() => session.retryStorage()}>Retry saving</button>
       {/if}
-      {#if state.pendingQuestion}
-        {#key state.pendingQuestion}
-          <QuestionPrompt question={state.pendingQuestion} onanswer={answer => session.answerQuestion(answer)} oncancel={() => session.cancelQuestion()} />
-        {/key}
-      {/if}
-      {#if state.pendingPermission}
-        <section class="queue" role="group" aria-label="Vault search permission">
-          <strong>Allow this vault search?</strong>
-          <div class="plain">{state.pendingPermission.query}</div>
-          <p class="muted">The query and matching excerpts may be sent to your configured providers.</p>
-          <button onclick={() => session.decideSearchPermission(true)}>Allow search</button>
-          <button onclick={() => session.decideSearchPermission(false)}>Deny</button>
-        </section>
-      {/if}
+    </section>
+  {/if}
+  {#if state.pendingQuestion}
+    {#key state.pendingQuestion}
+      <QuestionPrompt question={state.pendingQuestion} onanswer={answer => session.answerQuestion(answer)} oncancel={() => session.cancelQuestion()} />
+    {/key}
+  {/if}
+  {#if state.pendingPermission}
+    <section class="queue" role="group" aria-label="Vault search permission">
+      <strong>Allow this vault search?</strong>
+      <div class="plain">{state.pendingPermission.query}</div>
+      <p class="muted">The query and matching excerpts may be sent to your configured providers.</p>
+      <button onclick={() => session.decideSearchPermission(true)}>Allow search</button>
+      <button onclick={() => session.decideSearchPermission(false)}>Deny</button>
     </section>
   {/if}
   {#if state.queue.length}

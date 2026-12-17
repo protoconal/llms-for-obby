@@ -11,7 +11,8 @@
     "test:live": "node --test test/openrouter.live.js",
     "test:setup": "node scripts/setup-test-pipeline.js",
     "obsidian:e2e": "npm run build && npm run test:setup && xvfb-run -a -s '-screen 0 1280x800x24' node scripts/obsidian-e2e.mjs",
-    "test:e2e": "npm run obsidian:e2e -- --smoke"
+    "test:e2e": "npm run obsidian:e2e -- --smoke",
+    "lint": "eslint src test test-support scripts esbuild.config.mjs eslint.config.js"
   },
   "license": "Apache-2.0",
   "dependencies": {
@@ -19,8 +20,11 @@
     "sqlite-vec": "0.1.9"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "esbuild": "0.28.2",
     "esbuild-svelte": "^0.9.5",
+    "eslint": "^9.39.5",
+    "globals": "^17.15.0",
     "playwright-core": "1.58.0",
     "svelte": "^5.57.3"
   }

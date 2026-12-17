@@ -1,13 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const Module = require("node:module");
-const load = Module._load;
-Module._load = function (name, ...args) {
-  if (name === "obsidian") return { FuzzySuggestModal: class {} };
-  return load.call(this, name, ...args);
-};
-const { KnowledgeBase } = require("../src/knowledge");
-Module._load = load;
+const { createObsidianMock, requireWithMocks } = require("../test-support/obsidian-mock");
+
+const { KnowledgeBase } = requireWithMocks("src/knowledge", { obsidian: createObsidianMock() });
 
 test("attachment indexing updates only the selected note and persists it", async () => {
   const calls = [];

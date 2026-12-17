@@ -1,19 +1,14 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const Module = require("node:module");
+const { createObsidianMock, requireWithMocks } = require("../test-support/obsidian-mock");
 
 let respond;
 const requests = [];
-const load = Module._load;
-Module._load = function (name, ...args) {
-  if (name === "obsidian") return { requestUrl: async options => {
-    requests.push(options);
-    return respond(options);
-  } };
-  return load.call(this, name, ...args);
-};
-const { ModelClient } = require("../src/models");
-Module._load = load;
+const obsidian = createObsidianMock({ requestUrl: async options => {
+  requests.push(options);
+  return respond(options);
+} });
+const { ModelClient } = requireWithMocks("src/models", { obsidian });
 
 const settings = { chatProvider: "openai", chatUrl: "https://example.com/v1", chatModel: "model", chatKey: "",
   piiScanEnabled: false, toolPolicies: {

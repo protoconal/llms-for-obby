@@ -1,35 +1,10 @@
 const { PluginSettingTab, Setting, Notice } = require("obsidian");
-const { ModelClient, getToolDefinitions } = require("./models");
-const { ALL_VAULT_CONTENT, DEFAULT_PII_RULES, exportPiiRules, getToolPolicy, importPiiRules, validatePiiRules } = require("./tool-policy");
+const { ModelClient } = require("./models");
+const { getToolDefinitions } = require("./tools");
+const { DEFAULTS, TOOL_NAMES, parsePositiveNumber } = require("./settings-schema");
+const { ALL_VAULT_CONTENT, exportPiiRules, getToolPolicy, importPiiRules, validatePiiRules } = require("./tool-policy");
 const { mount, unmount } = require("svelte");
 const StoragePanel = require("./StoragePanel.svelte").default;
-
-const TOOL_NAMES = getToolDefinitions().map(tool => tool.function.name);
-const DEFAULTS = {
-  chatProvider: "ollama",
-  chatUrl: "http://127.0.0.1:11434",
-  chatModel: "llama3.2",
-  chatKey: "",
-  chatMaxTokens: 0,
-  chatContextTokens: 0,
-  maxToolCalls: 5,
-  bypassToolCallLimit: false,
-  toolPolicies: Object.fromEntries(TOOL_NAMES.map(name => [name, "ask"])),
-  piiScanEnabled: true,
-  piiRules: DEFAULT_PII_RULES.map(rule => ({ ...rule, targets: [...rule.targets] })),
-  embeddingProvider: "ollama",
-  embeddingUrl: "http://127.0.0.1:11434",
-  embeddingModel: "nomic-embed-text",
-  embeddingKey: "",
-  chromaUrl: "http://127.0.0.1:8000",
-  chromaTenant: "default_tenant",
-  chromaDatabase: "default_database",
-  collection: "obsidian-notes",
-  vectorStore: "local",
-  useRetrieval: true,
-  autoIndexHours: 1,
-  fullReindexDays: 7
-};
 
 const TABS = [
   ["chat", "Chat"],
@@ -71,8 +46,7 @@ class LLMSettings extends PluginSettingTab {
   number(el, name, description, key, integer = false) {
     const { plugin } = this;
     new Setting(el).setName(name).setDesc(description).addText(t => t.setValue(String(plugin.settings[key])).onChange(async value => {
-      const n = Number(value);
-      plugin.settings[key] = Number.isFinite(n) && n > 0 ? (integer ? Math.floor(n) : n) : 0;
+      plugin.settings[key] = parsePositiveNumber(value, integer);
       await plugin.saveSettings();
     }));
   }

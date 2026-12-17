@@ -13,6 +13,18 @@ Use Node.js 18 or newer and an extension-enabled `sqlite3` CLI on `PATH`.
 
 The source modules are in `src/`. `npm run build` runs esbuild with Svelte for the chat and settings panels and generates the git-ignored `main.js` and `re2.wasm` runtime files. `npm test` rebuilds the plugin before running the Node test suite.
 
+`npm run lint` runs ESLint over the sources, tests and scripts. Empty `catch` blocks must carry a comment explaining why the error is safe to ignore.
+
+## Source layout
+
+- `main.js` (built from `src/main.js`) wires the plugin; `settings.js` is the settings UI and `settings-schema.js` holds defaults and validation.
+- Models: `models.js` is a facade over `http.js` (requests, redaction), `limits.js` (published limits and budgets), `embeddings.js` (batching), `tools.js` (tool registry: schema, handler option and argument validation per tool) and `chat-loop.js` (tool-calling loop), with `tool-policy.js` for approvals and privacy rules.
+- Chat: `chat.js` re-exports `chat-session.js` (state and actions), `queue-runner.js` (queued jobs), `compaction.js`, `chat-views.js` and `model-recommendation.js`.
+- Retrieval: `knowledge.js` (chunking and indexing) with the `localstore.js`, `sqlitestore.js` and `chromastore.js` adapters; `collection-signature.js` is shared by the first two.
+- `constants.js` holds shared limits and `types.js` holds JSDoc typedefs for chunks, stores, jobs and `answer()` options.
+
+Tests share an `obsidian` mock and an in-memory vault through `test-support/` (kept outside `test/` so the test runner does not execute it).
+
 SQLite integration tests use the real database and sqlite-vec binary. Obsidian and HTTP services are mocked. Run a manual smoke test in Obsidian with the selected storage backend and model services.
 
 ## Manual smoke test

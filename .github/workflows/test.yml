@@ -16,6 +16,7 @@ jobs:
           cache: npm
       - run: sudo apt-get update && sudo apt-get install -y sqlite3
       - run: npm ci
+      - run: npm run lint
       # Live OpenRouter tests are skipped automatically when the secret is unavailable (e.g. fork PRs).
       - run: npm test
         env:

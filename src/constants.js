@@ -1,0 +1,10 @@
+// Shared limits. Changing CHUNK_SIZE alters stored chunk IDs, so bump CHUNK_VERSION in main.js with it.
+module.exports = {
+  CHUNK_SIZE: 1500,
+  EMBEDDING_BATCH_SIZE: 512,
+  READ_RANGE_CHARS: 4000,
+  WIKI_SOURCE_CHARS: 1500,
+  QUESTION_ANSWER_LIMIT: 4000,
+  INDEX_TICK_MS: 5 * 60 * 1000,
+  DEFAULT_MAX_TOOL_CALLS: 5
+};

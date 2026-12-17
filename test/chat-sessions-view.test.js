@@ -1,17 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const Module = require("node:module");
+const { createObsidianMock, requireWithMocks } = require("../test-support/obsidian-mock");
 
-const load = Module._load;
-Module._load = function (name, ...args) {
-  if (name === "obsidian") return {
-    Plugin: class {}, PluginSettingTab: class {}, ItemView: class {},
-    FuzzySuggestModal: class {}, Notice: class {}
-  };
-  return load.call(this, name, ...args);
-};
-const Plugin = require("../main.js");
-Module._load = load;
+const Plugin = requireWithMocks("main.js", { obsidian: createObsidianMock() });
 
 test("chat and sessions views share a manager and the sessions pane is reused", async () => {
   const plugin = new Plugin();

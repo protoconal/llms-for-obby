@@ -7,7 +7,7 @@
  * Usage: node scripts/convert-epub.js <input.epub> <output-dir>
  */
 
-const { basename, extname, join } = require("path");
+const { basename, join } = require("path");
 const { mkdir, copyFile } = require("fs/promises");
 
 async function convertEpub(epubPath, outputDir) {

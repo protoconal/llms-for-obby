@@ -1,9 +1,8 @@
 const { isArchivePath } = require("./archive");
 const { diagnostic, failureDetails } = require("./diagnostics");
 
-const EMBEDDING_BATCH_SIZE = 512;
+const { CHUNK_SIZE, EMBEDDING_BATCH_SIZE } = require("./constants");
 
-const CHUNK_SIZE = 1500;
 const MIN_CHUNK_SIZE = CHUNK_SIZE / 2;
 // Boundaries in order of preference: sentence or line end, then comma-like punctuation, then any whitespace.
 const BOUNDARIES = [
@@ -24,6 +23,7 @@ function lastBoundary(window, pattern) {
 }
 
 // Chunks hold at most CHUNK_SIZE characters, are contiguous, and are identified by `path:startOffset`.
+/** @returns {import("./types").Chunk[]} */
 function chunkNote(path, text) {
   const chunks = [];
   for (let start = 0; start < text.length;) {
@@ -43,6 +43,7 @@ function chunkNote(path, text) {
 }
 
 class KnowledgeBase {
+  /** @param {import("./types").VectorStore} store */
   constructor(vault, models, store, jobs = null) {
     this.vault = vault;
     this.models = models;
@@ -113,6 +114,7 @@ class KnowledgeBase {
       } catch (error) {
         if (state) state.files = originalFiles;
         for (const job of jobs) if (job.status === "saving") this.jobs.update(job, "failed", `Could not persist the index: ${error.message}`);
+        // eslint-disable-next-line no-unsafe-finally -- a failed persist supersedes any earlier indexing error
         throw error;
       }
     }

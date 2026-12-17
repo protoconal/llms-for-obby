@@ -2,20 +2,16 @@
 // The key has a $2.5/month budget, so every call uses a cheap model and a tiny token cap.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const Module = require("node:module");
+const { createObsidianMock, requireWithMocks } = require("../test-support/obsidian-mock");
 
 const key = process.env.OPENROUTER_API_KEY;
-const obsidian = {
-  Plugin: class {}, PluginSettingTab: class {}, ItemView: class {}, FuzzySuggestModal: class {}, Notice: class {}, Setting: class {},
+const obsidian = createObsidianMock({
   requestUrl: async ({ url, method, headers, body }) => {
     const response = await fetch(url, { method, headers, body });
     return { status: response.status, json: await response.json().catch(() => ({})) };
   }
-};
-const load = Module._load;
-Module._load = function (name, ...args) { return name === "obsidian" ? obsidian : load.call(this, name, ...args); };
-const { test: api } = require("../main.js");
-Module._load = load;
+});
+const { test: api } = requireWithMocks("main.js", { obsidian });
 const { DEFAULTS, ModelClient } = api;
 
 const settings = {

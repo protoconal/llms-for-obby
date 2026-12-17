@@ -6,7 +6,7 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
 const workflow = fs.readFileSync(path.join(__dirname, "../.github/workflows/bundle.yml"), "utf8");
-const script = workflow.match(/      - run: \|\n((?: {10}.+\n)+)        env:/)[1]
+const script = workflow.match(/ {6}- run: \|\n((?: {10}.+\n)+) {8}env:/)[1]
   .split("\n").map(line => line.slice(10)).join("\n");
 
 function runRelease(existing, fail = "") {

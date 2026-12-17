@@ -1,18 +1,14 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const Module = require("node:module");
+const { createObsidianMock, requireWithMocks } = require("../test-support/obsidian-mock");
 
 let respond;
 const requests = [];
-const originalLoad = Module._load;
-Module._load = function (name, ...args) {
-  return name === "obsidian" ? { requestUrl: async options => {
-    requests.push(options);
-    return respond(options);
-  } } : originalLoad.call(this, name, ...args);
-};
-const { ModelClient } = require("../src/models");
-Module._load = originalLoad;
+const obsidian = createObsidianMock({ requestUrl: async options => {
+  requests.push(options);
+  return respond(options);
+} });
+const { ModelClient } = requireWithMocks("src/models", { obsidian });
 
 const ok = json => ({ status: 200, json });
 const settings = {

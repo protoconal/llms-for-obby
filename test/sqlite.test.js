@@ -3,14 +3,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const Module = require("node:module");
-const load = Module._load;
-Module._load = function (name, ...args) {
-  if (name === "obsidian") return { Plugin: class {}, PluginSettingTab: class {}, ItemView: class {}, FuzzySuggestModal: class {}, Platform: { isDesktopApp: true } };
-  return load.call(this, name, ...args);
-};
-const Plugin = require("../main.js");
-Module._load = load;
+const { createObsidianMock, requireWithMocks } = require("../test-support/obsidian-mock");
+const Plugin = requireWithMocks("main.js", { obsidian: createObsidianMock({ Platform: { isDesktopApp: true } }) });
 const { SQLiteStore, KnowledgeBase, IndexJobs, DEFAULTS } = Plugin.test;
 
 test("SQLite vec persists, isolates collections, updates, searches and deletes", async t => {

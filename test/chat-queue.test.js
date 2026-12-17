@@ -1,20 +1,12 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const Module = require("node:module");
+const { createObsidianMock, requireWithMocks } = require("../test-support/obsidian-mock");
 
-const originalLoad = Module._load;
-Module._load = function (name, ...args) {
-  if (name === "obsidian") return { ItemView: class {}, Notice: class {}, FuzzySuggestModal: class {} };
-  if (name === "svelte") return {};
-  if (name.endsWith("ChatManagerPanel.svelte")) return { default: {} };
-  if (name.endsWith("ChatSessionsPanel.svelte")) return { default: {} };
-  return originalLoad.call(this, name, ...args);
-};
-const { ChatSession, compactConversation } = require("../src/chat");
-const { chatInputEstimate } = require("../src/models");
-const { ChatSessionManager } = require("../src/chat-session-manager");
-const { MESSAGE_LIMIT } = require("../src/chat-attachments");
-Module._load = originalLoad;
+const mocks = { obsidian: createObsidianMock(), svelte: {}, "ChatManagerPanel.svelte": { default: {} }, "ChatSessionsPanel.svelte": { default: {} } };
+const { ChatSession, compactConversation } = requireWithMocks("src/chat", mocks);
+const { chatInputEstimate } = requireWithMocks("src/models", mocks);
+const { ChatSessionManager } = requireWithMocks("src/chat-session-manager", mocks);
+const { MESSAGE_LIMIT } = requireWithMocks("src/chat-attachments", mocks);
 
 function setup(answer, files = new Map()) {
   const adapter = {
@@ -61,10 +53,10 @@ test("queue runs in order and captures full input, active file, skill and conver
   first.resolve("first answer");
   await until(() => calls.length === 2 && !session.busy);
   assert.equal(calls[0][0], "  first\n  ");
-  assert.equal(calls[0][5], "first.md");
-  assert.equal(calls[0][4].instructions, "original");
-  assert.equal(calls[1][5], "second.md");
-  assert.deepEqual(calls[1][1], [{ role: "user", content: "  first\n  " }, { role: "assistant", content: "first answer" }]);
+  assert.equal(calls[0][1].activeNotePath, "first.md");
+  assert.equal(calls[0][1].skill.instructions, "original");
+  assert.equal(calls[1][1].activeNotePath, "second.md");
+  assert.deepEqual(calls[1][1].history, [{ role: "user", content: "  first\n  " }, { role: "assistant", content: "first answer" }]);
   assert.deepEqual(session.queue, []);
 });
 
@@ -147,9 +139,9 @@ test("a response that cannot be saved pauses rather than sending the next job", 
 test("successful compaction preserves full transcript and reports summarized context", async () => {
   let received;
   const { session, files } = setup(async (...args) => {
-    received = args[1].slice(-4);
-    await args[12]({ promptTokens: 10, completionTokens: 3, totalTokens: 13, cost: 0.001 });
-    args[11]({ history: received, summary: "summary" });
+    received = args[1].history.slice(-4);
+    await args[1].onCompactionUsage({ promptTokens: 10, completionTokens: 3, totalTokens: 13, cost: 0.001 });
+    args[1].onCompaction({ history: received, summary: "summary" });
     return "ok";
   });
   await session.ready;
@@ -274,7 +266,7 @@ test("context toggles combine independently and are captured in queued jobs", as
 test("structured questions wait for an answer and preserve the exchange", async () => {
   let answer;
   const { session, files } = setup(async (...args) => {
-    answer = await args[7]({ question: "Choose?", type: "multiple", options: ["one", "two"] });
+    answer = await args[1].askUser({ question: "Choose?", type: "multiple", options: ["one", "two"] });
     return "done";
   });
   await session.send("question");
@@ -289,7 +281,7 @@ test("structured questions wait for an answer and preserve the exchange", async 
 });
 
 test("cancelling a structured question pauses the job", async () => {
-  const { session } = setup(async (...args) => args[7]({ question: "Proceed?", type: "boolean", options: [] }));
+  const { session } = setup(async (...args) => args[1].askUser({ question: "Proceed?", type: "boolean", options: [] }));
   await session.send("question");
   await until(() => !!session.pendingQuestion);
   session.cancelQuestion();
@@ -308,8 +300,8 @@ test("previously queued jobs retain their original no-tools behavior", async () 
   const restored = setup(async (...args) => { argumentsReceived = args; return "done"; }, first.files);
   await restored.session.ready;
   await until(() => argumentsReceived && !restored.session.busy);
-  assert.equal(argumentsReceived[6], null);
-  assert.equal(argumentsReceived[7], null);
+  assert.equal(argumentsReceived[1].onSearch, null);
+  assert.equal(argumentsReceived[1].askUser, null);
 });
 
 test("searches require a decision unless the session-only guard is bypassed", async () => {
@@ -335,7 +327,7 @@ test("searches require a decision unless the session-only guard is bypassed", as
 
 test("chat usage tracker accumulates and survives restart", async () => {
   const { session, files } = setup(async (...args) => {
-    await args[10]({
+    await args[1].onUsage({
       promptTokens: 12,
       completionTokens: 4,
       totalTokens: 16,
@@ -464,7 +456,7 @@ test("attached messages enable retrieval and pause until the attachment is index
   await until(() => !session.queue.length);
   assert.equal(attempts, 2);
   assert.match(calls[0][0], /Summarize this[\s\S]*LLM Chat Attachments\/paste.md/);
-  assert.equal(calls[0][3], "retrieval");
+  assert.equal(calls[0][1].contextMode, "retrieval");
 });
 
 test("large responses survive restart and retry indexing without regenerating the response", async () => {

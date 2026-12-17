@@ -18,7 +18,8 @@
       transcript: session.transcript, busy: session.busy, dirty: session.dirty, contextMode: session.contextMode,
       skillId: session.skillId, skills: session.skills, results: session.results, hasMessages: session.messages.length > 0,
       queue: session.queue.map(job => ({ ...job })), loading: session.loading, storageError: session.storageError,
-      loadFailed: session.loadFailed, toolActivity: session.toolActivity, pendingQuestion: session.pendingQuestion
+      loadFailed: session.loadFailed, toolActivity: session.toolActivity, pendingQuestion: session.pendingQuestion,
+      pendingPermission: session.pendingPermission, ignoreSearchGuards: session.ignoreSearchGuards
     };
   }
   $effect(() => session.subscribe(async () => {
@@ -127,7 +128,18 @@
         <button onclick={() => session.retryStorage()}>Retry saving</button>
       {/if}
       {#if state.pendingQuestion}
-        <QuestionPrompt question={state.pendingQuestion} onanswer={answer => session.answerQuestion(answer)} oncancel={() => session.cancelQuestion()} />
+        {#key state.pendingQuestion}
+          <QuestionPrompt question={state.pendingQuestion} onanswer={answer => session.answerQuestion(answer)} oncancel={() => session.cancelQuestion()} />
+        {/key}
+      {/if}
+      {#if state.pendingPermission}
+        <section class="queue" role="group" aria-label="Vault search permission">
+          <strong>Allow this vault search?</strong>
+          <div class="plain">{state.pendingPermission.query}</div>
+          <p class="muted">The query and matching excerpts may be sent to your configured providers.</p>
+          <button onclick={() => session.decideSearchPermission(true)}>Allow search</button>
+          <button onclick={() => session.decideSearchPermission(false)}>Deny</button>
+        </section>
       {/if}
     </section>
   {/if}
@@ -172,7 +184,10 @@
             onclick={() => session.toggleContext(value)}>{label}</button>
         {/each}
       </div>
-      {#if state.contextMode === "none"}<span class="muted">No vault context</span>{/if}
+      {#if state.contextMode === "none"}<span class="muted">No new vault context</span>{/if}
+      <button class="guard-toggle" class:bypassed={state.ignoreSearchGuards} aria-pressed={state.ignoreSearchGuards}
+        title="Automatically approve model-requested vault searches for this session only. Does not grant future write or command permissions."
+        onclick={() => session.toggleSearchGuards()}>{state.ignoreSearchGuards ? "Search guards bypassed" : "Ignore search guards"}</button>
       <select aria-label="Skill" value={state.skillId} onchange={e => session.setSkill(e.currentTarget.value)}>
         <option value="">No skill</option>
         {#each state.skills as skill (skill.id)}<option value={skill.id} title={skill.description}>{skill.name}</option>{/each}
@@ -251,6 +266,8 @@
   .segmented { display: inline-flex; background: var(--background-secondary); border-radius: 8px; padding: 2px; }
   .segmented button { background: transparent; box-shadow: none; border: none; height: auto; padding: 3px 9px; font-size: var(--font-ui-smaller); color: var(--text-muted); border-radius: 6px; cursor: pointer; }
   .segmented button.active { background: var(--color-green, #4caf50); color: var(--text-on-accent); box-shadow: var(--shadow-s); }
+  .guard-toggle { height: auto; padding: 3px 9px; font-size: var(--font-ui-smaller); }
+  .guard-toggle.bypassed { color: var(--text-error); border: 1px solid currentColor; }
   .chips select { font-size: var(--font-ui-smaller); height: auto; padding: 3px 24px 3px 8px; max-width: 140px; }
   .composer { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--background-modifier-border); border-radius: 12px; background: var(--background-primary); }
   .composer:focus-within { border-color: var(--interactive-accent); box-shadow: 0 0 0 2px var(--background-modifier-active-hover, transparent); }

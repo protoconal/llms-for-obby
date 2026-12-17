@@ -261,7 +261,7 @@ class ModelClient {
     return vectors;
   }
 
-  async chat(messages, { searchVault = null, askUser = null, onSearch = null } = {}) {
+  async chat(messages, { searchVault = null, askUser = null } = {}) {
     const s = this.settings;
     const maxTokens = Number.isSafeInteger(s.chatMaxTokens) && s.chatMaxTokens > 0 ? s.chatMaxTokens : 0;
     const limits = await this.limits("chat");
@@ -278,7 +278,6 @@ class ModelClient {
     const conversation = messages.slice();
     const ollama = s.chatProvider === "ollama";
     let toolCount = 0;
-    let searches = 0;
     while (true) {
       const available = [...(searchVault ? [SEARCH_TOOL] : []), ...(askUser ? [ASK_USER_TOOL] : [])];
       const tools = available.length && toolCount < MAX_TOOL_CALLS ? available : undefined;
@@ -298,7 +297,8 @@ class ModelClient {
         if (typeof message?.content !== "string" || !message.content.trim()) throw new Error("Chat endpoint returned no text.");
         return message.content;
       }
-      if (!tools || toolCount + calls.length > MAX_TOOL_CALLS) throw new Error("Chat exceeded the tool call limit.");
+      if (!tools) throw new Error("Chat endpoint requested an unavailable tool or exceeded the tool call limit.");
+      if (toolCount + calls.length > MAX_TOOL_CALLS) throw new Error("Chat exceeded the tool call limit.");
       if (message.role !== "assistant") throw new Error("Chat endpoint returned an invalid tool call message.");
       const ids = new Set();
       const tasks = calls.map(call => {
@@ -321,8 +321,6 @@ class ModelClient {
         const task = tasks[i];
         let content;
         if (task.name === SEARCH_TOOL.function.name) {
-          searches++;
-          if (onSearch) onSearch(task.args, searches);
           content = await searchVault(task.args);
           if (typeof content !== "string") throw new Error("Vault search returned invalid results.");
         } else {

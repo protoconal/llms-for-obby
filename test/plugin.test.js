@@ -628,7 +628,7 @@ test("combined context sends the active note first and allows follow-up vault se
     : { role: "assistant", content: "answer" } });
   const activity = [];
   assert.equal(await plugin.answer("initial", [], "", "both", null, undefined,
-    query => activity.push(query)), "answer");
+    query => activity.push(query), null, async () => true), "answer");
   assert.deepEqual(queries, ["initial", "follow-up"]);
   assert.deepEqual(activity, ["follow-up"]);
   const first = JSON.parse(requests[0].body);
@@ -637,6 +637,20 @@ test("combined context sends the active note first and allows follow-up vault se
   assert.equal(first.tools[0].function.name, "search_vault");
   const second = JSON.parse(requests[1].body);
   assert.match(second.messages.at(-1).content, /follow-up\.md\nexcerpt follow-up/);
+});
+
+test("denied follow-up searches do not query the vault and report denial to the model", async () => {
+  const plugin = new LLMPlugin();
+  plugin.settings = { ...DEFAULTS };
+  const queries = [];
+  plugin.knowledge = () => ({ search: async query => { queries.push(query); return []; } });
+  requests = [];
+  respond = () => response({ message: requests.length === 1
+    ? { role: "assistant", tool_calls: [{ function: { name: "search_vault", arguments: { query: "private" } } }] }
+    : { role: "assistant", content: "continued" } });
+  assert.equal(await plugin.answer("initial", [], "", "retrieval", null, undefined, null, null, async () => false), "continued");
+  assert.deepEqual(queries, ["initial"]);
+  assert.match(JSON.parse(requests[1].body).messages.at(-1).content, /user denied.*No search was performed/i);
 });
 
 test("text search button opens a result and context selection reaches chat", async () => {

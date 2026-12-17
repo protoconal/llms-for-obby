@@ -29,6 +29,7 @@ class ChatQueueStore {
             ["retrieval", "active", "none", "both"].includes(job.contextMode) &&
             (job.activeNotePath === null || typeof job.activeNotePath === "string") &&
             (job.skill === null || (job.skill && typeof job.skill === "object")) &&
+            (job.toolsEnabled === undefined || typeof job.toolsEnabled === "boolean") &&
             typeof job.started === "boolean" && typeof job.error === "string")) {
         throw new Error(`Chat queue snapshot ${path} is invalid. Restore it before continuing.`);
       }

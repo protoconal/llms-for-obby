@@ -119,3 +119,20 @@ test("invalid user questions are rejected before displaying a prompt", async t =
   await assert.rejects(new ModelClient(settings).chat([], { askUser: async () => { asked = true; } }), /invalid question choices/);
   assert.equal(asked, false);
 });
+
+test("OpenRouter keeps ZDR and requires tool-capable providers across tool rounds", async t => {
+  quiet(t);
+  let posts = 0;
+  respond = options => {
+    if (options.method === "GET") return { status: 200, json: { data: [{ id: "model", context_length: 8192 }] } };
+    posts++;
+    return posts === 1 ? ok({ role: "assistant", tool_calls: [call("a", "note")] })
+      : ok({ role: "assistant", content: "done" });
+  };
+  const client = new ModelClient({ ...settings, chatUrl: "https://openrouter.ai/api/v1" });
+  assert.equal(await client.chat([], { searchVault: async () => "excerpt" }), "done");
+  const bodies = requests.filter(request => request.method === "POST").map(request => JSON.parse(request.body));
+  assert.deepEqual(bodies.map(body => body.provider), [
+    { zdr: true, require_parameters: true }, { zdr: true, require_parameters: true }
+  ]);
+});

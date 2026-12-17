@@ -223,3 +223,39 @@ test("cancelling a structured question pauses the job", async () => {
   await until(() => session.queue[0]?.status === "failed");
   assert.match(session.queue[0].error, /cancelled/);
 });
+
+test("previously queued jobs retain their original no-tools behavior", async () => {
+  const first = setup(async () => "unused");
+  await first.session.ready;
+  await new Promise(resolve => setImmediate(resolve));
+  first.session.queue = [{ id: "old", question: "old question", contextMode: "retrieval",
+    activeNotePath: null, skill: null, status: "queued", error: "", started: false }];
+  await first.session.persist();
+  let argumentsReceived;
+  const restored = setup(async (...args) => { argumentsReceived = args; return "done"; }, first.files);
+  await restored.session.ready;
+  await until(() => argumentsReceived && !restored.session.busy);
+  assert.equal(argumentsReceived[6], null);
+  assert.equal(argumentsReceived[7], null);
+});
+
+test("searches require a decision unless the session-only guard is bypassed", async () => {
+  const { session, files } = setup(async () => "unused");
+  await session.ready;
+  const denied = session.requestSearchPermission("private query");
+  await until(() => !!session.pendingPermission);
+  session.decideSearchPermission(false);
+  assert.equal(await denied, false);
+  assert.match(session.transcript.at(-1).content, /search denied/);
+  session.toggleSearchGuards();
+  assert.equal(await session.requestSearchPermission("another query"), true);
+  assert.match(session.transcript.at(-1).content, /guard bypassed/);
+  const restored = setup(async () => "unused", files);
+  await restored.session.ready;
+  assert.equal(restored.session.ignoreSearchGuards, false);
+  session.toggleSearchGuards();
+  const pending = session.requestSearchPermission("third query");
+  await until(() => !!session.pendingPermission);
+  session.toggleSearchGuards();
+  assert.equal(await pending, true);
+});

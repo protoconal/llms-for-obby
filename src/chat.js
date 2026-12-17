@@ -48,6 +48,8 @@ class ChatSession {
     this.contextMode = "active";
     this.toolActivity = "";
     this.pendingQuestion = null;
+    this.pendingPermission = null;
+    this.ignoreSearchGuards = false;
     this.skillId = "";
     this.skills = [];
     this.results = null;
@@ -181,6 +183,33 @@ class ChatSession {
     this.emit();
     pending.reject(new Error("Question cancelled; the chat job is paused."));
   }
+  async requestSearchPermission(query) {
+    this.toolActivity = "";
+    const bypassed = this.ignoreSearchGuards;
+    const approved = bypassed || await new Promise(resolve => {
+      this.pendingPermission = { query, resolve };
+      this.emit();
+    });
+    await this.exclusive(async () => {
+      this.transcript = [...this.transcript, { role: "notice",
+        content: `Vault search ${bypassed ? "automatically approved (guard bypassed)" : approved ? "approved" : "denied"}: ${query}` }];
+      await this.persist();
+    });
+    this.emit();
+    return approved;
+  }
+  decideSearchPermission(approved) {
+    if (!this.pendingPermission || typeof approved !== "boolean") return;
+    const pending = this.pendingPermission;
+    this.pendingPermission = null;
+    this.emit();
+    pending.resolve(approved);
+  }
+  toggleSearchGuards() {
+    this.ignoreSearchGuards = !this.ignoreSearchGuards;
+    if (this.ignoreSearchGuards && this.pendingPermission) this.decideSearchPermission(true);
+    this.emit();
+  }
   setSkill(id) { this.skillId = id; this.emit(); }
   async loadSkills() {
     try { this.skills = await this.plugin.skills(); this.emit(); }
@@ -279,7 +308,7 @@ class ChatSession {
     const file = (contextMode === "active" || contextMode === "both") && this.plugin.app.workspace && this.plugin.app.workspace.getActiveFile();
     const job = { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, question, contextMode,
       skill: skill ? JSON.parse(JSON.stringify(skill)) : null, activeNotePath: file ? file.path : null,
-      status: "queued", error: "", started: false };
+      toolsEnabled: true, status: "queued", error: "", started: false };
     await this.ready;
     const accepted = await this.exclusive(async () => {
       if (this.storageError || this.loadFailed) return false;
@@ -336,10 +365,11 @@ class ChatSession {
             ? await compactConversation(this.models(), this.summary, this.history.map(message => ({ ...message })))
             : { history: this.history, summary: this.summary };
           const answer = await this.plugin.answer(job.question, compacted.history, compacted.summary,
-            job.contextMode, job.skill, job.activeNotePath, (query, count) => {
-              this.toolActivity = `Searching vault (${count}/5): ${query}`;
+            job.contextMode, job.skill, job.activeNotePath, job.toolsEnabled ? query => {
+              this.toolActivity = `Searching vault: ${query}`;
               this.emit();
-            }, question => this.askQuestion(question, interactions));
+            } : null, job.toolsEnabled ? question => this.askQuestion(question, interactions) : null,
+            job.toolsEnabled ? query => this.requestSearchPermission(query) : null);
           await this.exclusive(async () => {
             this.history = [...compacted.history, { role: "user", content: job.question }, ...interactions, { role: "assistant", content: answer }];
             this.summary = compacted.summary;

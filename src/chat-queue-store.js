@@ -16,12 +16,20 @@ class ChatQueueStore {
       let record;
       try { record = JSON.parse(await this.adapter.read(path)); }
       catch (_) { throw new Error(`Chat queue snapshot ${path} is unreadable. Restore it before continuing.`); }
+      const validMessages = (messages, roles) => Array.isArray(messages) && messages.every(message =>
+        message && roles.includes(message.role) && typeof message.content === "string");
       if (!record || record.version !== 1 || !Number.isSafeInteger(record.sequence) || record.sequence < 1 ||
-          !record.state || !Array.isArray(record.state.queue) || !Array.isArray(record.state.history) ||
-          !Array.isArray(record.state.messages) || !Array.isArray(record.state.transcript) ||
+          !record.state || !Array.isArray(record.state.queue) ||
+          !validMessages(record.state.history, ["user", "assistant"]) ||
+          !validMessages(record.state.messages, ["user", "assistant"]) ||
+          !validMessages(record.state.transcript, ["user", "assistant", "error", "notice"]) ||
           typeof record.state.summary !== "string" ||
           !record.state.queue.every(job => job && typeof job.id === "string" && typeof job.question === "string" &&
-            ["queued", "running", "failed"].includes(job.status))) {
+            ["queued", "running", "failed"].includes(job.status) &&
+            ["retrieval", "active", "none", "both"].includes(job.contextMode) &&
+            (job.activeNotePath === null || typeof job.activeNotePath === "string") &&
+            (job.skill === null || (job.skill && typeof job.skill === "object")) &&
+            typeof job.started === "boolean" && typeof job.error === "string")) {
         throw new Error(`Chat queue snapshot ${path} is invalid. Restore it before continuing.`);
       }
       records.push(record);

@@ -121,3 +121,105 @@ test("conversation and queued choices survive restart after a failed job", async
   assert.equal(restored.session.queue[0].question, "fail");
   assert.equal(restored.session.queue[0].status, "failed");
 });
+
+test("a response that cannot be saved pauses rather than sending the next job", async () => {
+  const first = deferred();
+  let calls = 0;
+  const { session, adapter } = setup(async () => { calls++; return first.promise; });
+  await session.send("one");
+  await until(() => calls === 1);
+  await session.send("two");
+  const write = adapter.write;
+  adapter.write = async () => { throw Error("disk full"); };
+  first.resolve("answer");
+  await until(() => !!session.storageError);
+  assert.equal(calls, 1);
+  assert.equal(session.queue[0].question, "two");
+  adapter.write = write;
+  await session.retryStorage();
+  await until(() => calls === 2 && !session.busy);
+});
+
+test("automatic compaction preserves full transcript and reports summarized context", async () => {
+  let received;
+  const { session, files } = setup(async (_question, history) => { received = history; return "ok"; });
+  await session.ready;
+  session.history = Array.from({ length: 12 }, (_, i) =>
+    ({ role: i % 2 ? "assistant" : "user", content: `message ${i}` }));
+  session.messages = session.history.map(message => ({ ...message }));
+  session.models = () => ({ chat: async () => "summary" });
+  await session.send("next");
+  await until(() => !!received && !session.busy);
+  assert.equal(received.length, 4);
+  assert.equal(session.history.length, 6);
+  assert.equal(session.messages.length, 14);
+  assert.ok(session.transcript.some(message => /summarized/.test(message.content)));
+  const restored = setup(async () => "unused", files);
+  await restored.session.ready;
+  assert.equal(restored.session.storageError, "");
+  assert.equal(restored.session.summary, "summary");
+});
+
+test("failed automatic compaction leaves conversation intact and pauses the job", async () => {
+  let answered = false;
+  const { session } = setup(async () => { answered = true; return "ok"; });
+  await session.ready;
+  session.history = Array.from({ length: 10 }, (_, i) =>
+    ({ role: i % 2 ? "assistant" : "user", content: `message ${i}` }));
+  session.summary = "previous";
+  session.models = () => ({ chat: async () => { throw Error("summarizer failed"); } });
+  await session.send("next");
+  await until(() => session.queue[0]?.status === "failed");
+  assert.equal(session.history.length, 10);
+  assert.equal(session.summary, "previous");
+  assert.equal(answered, false);
+  assert.match(session.queue[0].error, /summarizer failed/);
+});
+
+test("context toggles combine independently and are captured in queued jobs", async () => {
+  const first = deferred();
+  const calls = [];
+  const { session, files } = setup(async (...args) => { calls.push(args); return first.promise; });
+  assert.equal(session.contextMode, "active");
+  session.toggleContext("retrieval");
+  assert.equal(session.contextMode, "both");
+  await session.send("one");
+  await until(() => calls.length === 1);
+  session.toggleContext("active");
+  assert.equal(session.contextMode, "retrieval");
+  await session.send("two");
+  const restored = setup(async () => "unused", files);
+  await restored.session.ready;
+  assert.deepEqual(restored.session.queue.map(job => job.contextMode), ["both", "retrieval"]);
+  assert.equal(restored.session.queue[0].status, "failed");
+  first.resolve("done");
+  await until(() => !session.busy && !session.queue.length);
+  session.toggleContext("retrieval");
+  assert.equal(session.contextMode, "none");
+});
+
+test("structured questions wait for an answer and preserve the exchange", async () => {
+  let answer;
+  const { session, files } = setup(async (...args) => {
+    answer = await args[7]({ question: "Choose?", type: "multiple", options: ["one", "two"] });
+    return "done";
+  });
+  await session.send("question");
+  await until(() => !!session.pendingQuestion);
+  session.answerQuestion(["one", "two"]);
+  await until(() => !session.busy && session.messages.length === 4);
+  assert.deepEqual(answer, ["one", "two"]);
+  assert.deepEqual(session.history.map(message => message.content), ["question", "Choose?", '["one","two"]', "done"]);
+  const restored = setup(async () => "unused", files);
+  await restored.session.ready;
+  assert.deepEqual(restored.session.history, session.history);
+});
+
+test("cancelling a structured question pauses the job", async () => {
+  const { session } = setup(async (...args) => args[7]({ question: "Proceed?", type: "boolean", options: [] }));
+  await session.send("question");
+  await until(() => !!session.pendingQuestion);
+  session.cancelQuestion();
+  await until(() => session.queue[0]?.status === "failed");
+  assert.match(session.queue[0].error, /cancelled/);
+});

@@ -66,6 +66,20 @@ test("adaptive retries split only recognized request limits and retain order", a
   assert.equal(requests.length, 5);
 });
 
+test("retries OpenRouter aggregate token-size errors with smaller batches", async t => {
+  quiet(t);
+  respond = options => {
+    const { input } = JSON.parse(options.body);
+    if (input.length > 2) return { status: 400, text: JSON.stringify({ error: {
+      message: "Input total size exceeds maximum number of allowed tokens: got 156498, maximum is 120000."
+    } }) };
+    return ok({ data: input.map((text, index) => ({ index, embedding: [Number(text)] })) });
+  };
+  const client = new ModelClient({ ...settings, embeddingUrl: "https://example.com/v1" });
+  assert.deepEqual(await client.embed(["1", "2", "3", "4"]), [[1], [2], [3], [4]]);
+  assert.deepEqual(requests.map(r => JSON.parse(r.body).input.length), [4, 2, 2]);
+});
+
 test("discovery failures are surfaced, cached, and don't cause paid probes", async t => {
   quiet(t);
   respond = options => options.method === "GET"

@@ -45,7 +45,9 @@ class ChatSession {
     this.busy = false;
     this.archive = null;
     this.dirty = false;
-    this.contextMode = plugin.settings.useRetrieval ? "retrieval" : "none";
+    this.contextMode = "active";
+    this.toolActivity = "";
+    this.pendingQuestion = null;
     this.skillId = "";
     this.skills = [];
     this.results = null;
@@ -136,6 +138,49 @@ class ChatSession {
     this.processQueue();
   }
   setContext(mode) { this.contextMode = mode; this.emit(); }
+  toggleContext(kind) {
+    const active = this.contextMode === "active" || this.contextMode === "both";
+    const vault = this.contextMode === "retrieval" || this.contextMode === "both";
+    const nextActive = kind === "active" ? !active : active;
+    const nextVault = kind === "retrieval" ? !vault : vault;
+    this.setContext(nextActive ? (nextVault ? "both" : "active") : (nextVault ? "retrieval" : "none"));
+  }
+  async askQuestion(question, interactions) {
+    this.toolActivity = "";
+    const answer = await new Promise((resolve, reject) => {
+      this.pendingQuestion = { ...question, resolve, reject };
+      this.emit();
+    });
+    const formatted = Array.isArray(answer) ? JSON.stringify(answer) : String(answer);
+    const messages = [{ role: "assistant", content: question.question }, { role: "user", content: formatted }];
+    interactions.push(...messages);
+    await this.exclusive(async () => {
+      this.transcript = [...this.transcript, ...messages];
+      await this.persist();
+    });
+    this.emit();
+    return answer;
+  }
+  answerQuestion(answer) {
+    const pending = this.pendingQuestion;
+    if (!pending) return;
+    const valid = pending.type === "text" ? typeof answer === "string" && !!answer.trim() && answer.length <= 4000
+      : pending.type === "boolean" ? typeof answer === "boolean"
+        : pending.type === "single" ? pending.options.includes(answer)
+          : Array.isArray(answer) && answer.length > 0 && new Set(answer).size === answer.length &&
+            answer.every(option => pending.options.includes(option));
+    if (!valid) { new Notice("Please provide a valid answer."); return; }
+    this.pendingQuestion = null;
+    this.emit();
+    pending.resolve(answer);
+  }
+  cancelQuestion() {
+    if (!this.pendingQuestion) return;
+    const pending = this.pendingQuestion;
+    this.pendingQuestion = null;
+    this.emit();
+    pending.reject(new Error("Question cancelled; the chat job is paused."));
+  }
   setSkill(id) { this.skillId = id; this.emit(); }
   async loadSkills() {
     try { this.skills = await this.plugin.skills(); this.emit(); }
@@ -202,7 +247,7 @@ class ChatSession {
     }).open();
   }
   async search(query) {
-    if (this.busy || this.queue.length || this.storageError || this.loading) return;
+    if (this.busy) return;
     query = query.trim();
     if (!query) { new Notice("Enter text to search."); return; }
     this.setBusy(true);
@@ -231,7 +276,7 @@ class ChatSession {
     if (typeof question !== "string" || !question.trim()) return false;
     const contextMode = this.contextMode;
     const skill = this.skills.find(s => s.id === this.skillId) || null;
-    const file = contextMode === "active" && this.plugin.app.workspace && this.plugin.app.workspace.getActiveFile();
+    const file = (contextMode === "active" || contextMode === "both") && this.plugin.app.workspace && this.plugin.app.workspace.getActiveFile();
     const job = { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, question, contextMode,
       skill: skill ? JSON.parse(JSON.stringify(skill)) : null, activeNotePath: file ? file.path : null,
       status: "queued", error: "", started: false };
@@ -285,14 +330,23 @@ class ChatSession {
         this.emit();
         if (this.storageError) break;
         try {
-          const compacted = { history: this.history, summary: this.summary };
+          const interactions = [];
+          const wasCompacted = this.history.length >= 10;
+          const compacted = wasCompacted
+            ? await compactConversation(this.models(), this.summary, this.history.map(message => ({ ...message })))
+            : { history: this.history, summary: this.summary };
           const answer = await this.plugin.answer(job.question, compacted.history, compacted.summary,
-            job.contextMode, job.skill, job.activeNotePath);
+            job.contextMode, job.skill, job.activeNotePath, (query, count) => {
+              this.toolActivity = `Searching vault (${count}/5): ${query}`;
+              this.emit();
+            }, question => this.askQuestion(question, interactions));
           await this.exclusive(async () => {
-            this.history = [...compacted.history, { role: "user", content: job.question }, { role: "assistant", content: answer }];
+            this.history = [...compacted.history, { role: "user", content: job.question }, ...interactions, { role: "assistant", content: answer }];
             this.summary = compacted.summary;
-            this.messages = [...this.messages, { role: "user", content: job.question }, { role: "assistant", content: answer }];
-            this.transcript = [...this.transcript, { role: "assistant", content: answer }];
+            this.messages = [...this.messages, { role: "user", content: job.question }, ...interactions, { role: "assistant", content: answer }];
+            this.transcript = [...this.transcript,
+              ...(wasCompacted ? [{ role: "notice", content: "Earlier conversation was summarized for context; the full transcript is retained." }] : []),
+              { role: "assistant", content: answer }];
             this.dirty = true;
             this.queue.shift();
             try { await this.persist(); } catch (_) {}
@@ -309,12 +363,15 @@ class ChatSession {
           });
         }
         this.busy = false;
+        this.toolActivity = "";
         this.emit();
       }
     } finally {
       this.busy = false;
+      this.toolActivity = "";
       this.processing = false;
       this.emit();
+      if (!this.storageError && this.queue[0]?.status === "queued") this.processQueue();
     }
   }
 }

@@ -120,7 +120,7 @@ class LLMSettings extends PluginSettingTab {
     this.testConnection(el, "chat");
     new Setting(el).setName("Behavior").setHeading();
     this.number(el, "Max reply tokens", "Caps chat reply length; 0 leaves it to the provider.", "chatMaxTokens", true);
-    new Setting(el).setName("Use retrieval in chat").setDesc("Embed each question and send matching excerpts to the chat endpoint.")
+    new Setting(el).setName("Enable scheduled indexing").setDesc("Allow scheduled indexing after a manual index. Chat context is controlled by its toggles.")
       .addToggle(t => t.setValue(plugin.settings.useRetrieval).onChange(async value => {
         plugin.settings.useRetrieval = value; await plugin.saveSettings();
       }));

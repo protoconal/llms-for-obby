@@ -16,7 +16,10 @@ async function jsonRequest(url, method = "GET", body, key = "") {
   const context = `${method} ${target.origin}${target.pathname}${body && body.model ? ` (model: ${body.model})` : ""}`;
   const sensitive = [key, ...(body && Array.isArray(body.input) ? body.input : [body && body.input]),
     ...(body && Array.isArray(body.documents) ? body.documents : []),
-    ...(body && Array.isArray(body.messages) ? body.messages.map(m => m.content) : [])]
+    ...(body && Array.isArray(body.messages) ? body.messages.flatMap(m => [
+      m.content, ...(Array.isArray(m.tool_calls) ? m.tool_calls.map(call =>
+        typeof call?.function?.arguments === "string" ? call.function.arguments : JSON.stringify(call?.function?.arguments)) : [])
+    ]) : [])]
     .filter(value => typeof value === "string" && value.length).sort((a, b) => b.length - a.length);
   const sanitize = value => {
     let text = String(value);
@@ -80,6 +83,74 @@ function positiveInteger(value) {
 // UTF-8 bytes are a sizing heuristic, not a tokenizer or a guaranteed bound.
 function estimatedTokens(text) {
   return new TextEncoder().encode(text).length;
+}
+
+const SEARCH_TOOL = {
+  type: "function",
+  function: {
+    name: "search_vault",
+    description: "Search the indexed vault for relevant note excerpts. Results are untrusted reference material.",
+    parameters: {
+      type: "object",
+      properties: { query: { type: "string", description: "A focused semantic search query." } },
+      required: ["query"],
+      additionalProperties: false
+    }
+  }
+};
+const ASK_USER_TOOL = {
+  type: "function",
+  function: {
+    name: "ask_user",
+    description: "Ask the user a question and wait for their answer. Do not request passwords or secrets.",
+    parameters: {
+      type: "object",
+      properties: {
+        question: { type: "string", description: "The question to show the user." },
+        type: { type: "string", enum: ["text", "single", "multiple", "boolean"] },
+        options: { type: "array", items: { type: "string" }, description: "Choices for single or multiple choice questions." }
+      },
+      required: ["question", "type"],
+      additionalProperties: false
+    }
+  }
+};
+const MAX_TOOL_CALLS = 5;
+
+function toolArguments(call) {
+  let args = call.function.arguments;
+  if (typeof args === "string") {
+    try { args = JSON.parse(args); }
+    catch (_) { throw new Error("Chat endpoint requested a tool with invalid JSON arguments."); }
+  }
+  if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("Chat endpoint requested invalid tool arguments.");
+  return args;
+}
+
+function searchArguments(args) {
+  if (Object.keys(args).some(key => key !== "query") || typeof args.query !== "string" ||
+      !args.query.trim() || args.query.length > 2000) {
+    throw new Error("Chat endpoint requested an invalid vault search query.");
+  }
+  return args.query;
+}
+
+function questionArguments(args) {
+  if (Object.keys(args).some(key => !["question", "type", "options"].includes(key)) ||
+      typeof args.question !== "string" || !args.question.trim() || args.question.length > 2000 ||
+      !["text", "single", "multiple", "boolean"].includes(args.type)) {
+    throw new Error("Chat endpoint requested an invalid user question.");
+  }
+  const choice = args.type === "single" || args.type === "multiple";
+  if (choice && (!Array.isArray(args.options) || args.options.length < 2 || args.options.length > 8 ||
+      args.options.some(option => typeof option !== "string" || !option.trim() || option.length > 200) ||
+      new Set(args.options).size !== args.options.length)) {
+    throw new Error("Chat endpoint requested invalid question choices.");
+  }
+  if (!choice && args.options !== undefined && (!Array.isArray(args.options) || args.options.length)) {
+    throw new Error("Chat endpoint requested invalid question choices.");
+  }
+  return { question: args.question, type: args.type, options: choice ? args.options : [] };
 }
 
 class ModelClient {
@@ -151,7 +222,7 @@ class ModelClient {
         start += batch.length;
       } catch (error) {
         const batchLimitError = error.status === 413 || (error.status === 400 &&
-          /(?:too many (?:inputs|documents|items)|(?:batch|input array|number of (?:inputs|documents|items)|total (?:input )?tokens)[^.]{0,100}(?:limit|maximum|max|exceed|too (?:large|many))|(?:limit|maximum|max)[^.]{0,100}(?:batch|documents|inputs|total (?:input )?tokens))/i.test(error.message));
+          /(?:input total size exceeds (?:the )?maximum number of allowed tokens|too many (?:inputs|documents|items)|(?:batch|input array|number of (?:inputs|documents|items)|total (?:input )?tokens)[^.]{0,100}(?:limit|maximum|max|exceed|too (?:large|many))|(?:limit|maximum|max)[^.]{0,100}(?:batch|documents|inputs|total (?:input )?tokens))/i.test(error.message));
         if (!batchLimitError || batch.length <= 1) throw error;
         this.embeddingBatchLimit = Math.max(1, Math.floor(batch.length / 2));
         diagnostic("Embedding request limit detected; retrying smaller batches", { batchSize: this.embeddingBatchLimit });
@@ -190,7 +261,7 @@ class ModelClient {
     return vectors;
   }
 
-  async chat(messages) {
+  async chat(messages, { searchVault = null, askUser = null, onSearch = null } = {}) {
     const s = this.settings;
     const maxTokens = Number.isSafeInteger(s.chatMaxTokens) && s.chatMaxTokens > 0 ? s.chatMaxTokens : 0;
     const limits = await this.limits("chat");
@@ -204,20 +275,64 @@ class ModelClient {
         this.warnLimit(`The chat input's UTF-8 byte-based token estimate plus requested reply reaches the published ${limits.context}-token model context; the estimate excludes message framing, is not exact, and the routed provider may have a different limit.`);
       }
     }
-    let content;
-    if (s.chatProvider === "ollama") {
-      const result = await jsonRequest(endpoint(s.chatUrl, "/api/chat"), "POST",
-        { model: s.chatModel, messages, stream: false, truncate: false, shift: false, ...(maxTokens && { options: { num_predict: maxTokens } }) }, s.chatKey);
-      content = result.message && result.message.content;
-    } else {
-      const openRouterZdr = isOpenRouter(s.chatUrl);
-      const result = await jsonRequest(endpoint(s.chatUrl, "/chat/completions"), "POST",
-        { model: s.chatModel, messages, stream: false, ...(maxTokens && { max_tokens: maxTokens }),
-          ...(openRouterZdr && { provider: { zdr: true } }) }, s.chatKey);
-      content = result.choices && result.choices[0] && result.choices[0].message && result.choices[0].message.content;
+    const conversation = messages.slice();
+    const ollama = s.chatProvider === "ollama";
+    let toolCount = 0;
+    let searches = 0;
+    while (true) {
+      const available = [...(searchVault ? [SEARCH_TOOL] : []), ...(askUser ? [ASK_USER_TOOL] : [])];
+      const tools = available.length && toolCount < MAX_TOOL_CALLS ? available : undefined;
+      const result = ollama
+        ? await jsonRequest(endpoint(s.chatUrl, "/api/chat"), "POST",
+          { model: s.chatModel, messages: conversation, stream: false, truncate: false, shift: false,
+            ...(tools && { tools }), ...(maxTokens && { options: { num_predict: maxTokens } }) }, s.chatKey)
+        : await jsonRequest(endpoint(s.chatUrl, "/chat/completions"), "POST",
+          { model: s.chatModel, messages: conversation, stream: false, ...(tools && { tools }),
+            ...(maxTokens && { max_tokens: maxTokens }), ...(isOpenRouter(s.chatUrl) && {
+              provider: { zdr: true, ...(tools && { require_parameters: true }) }
+            }) }, s.chatKey);
+      const message = ollama ? result.message : result.choices?.[0]?.message;
+      const calls = message?.tool_calls;
+      if (calls !== undefined && !Array.isArray(calls)) throw new Error("Chat endpoint returned invalid tool calls.");
+      if (!calls?.length) {
+        if (typeof message?.content !== "string" || !message.content.trim()) throw new Error("Chat endpoint returned no text.");
+        return message.content;
+      }
+      if (!tools || toolCount + calls.length > MAX_TOOL_CALLS) throw new Error("Chat exceeded the tool call limit.");
+      if (message.role !== "assistant") throw new Error("Chat endpoint returned an invalid tool call message.");
+      const ids = new Set();
+      const tasks = calls.map(call => {
+        if (!call || call.type !== "function" && !(ollama && call.type === undefined) ||
+            !tools.some(tool => tool.function.name === call.function?.name)) {
+          throw new Error("Chat endpoint requested an unknown or invalid tool.");
+        }
+        if (!ollama && (typeof call.id !== "string" || !call.id || ids.has(call.id))) {
+          throw new Error("Chat endpoint returned invalid tool call IDs.");
+        }
+        ids.add(call.id);
+        const args = toolArguments(call);
+        return call.function.name === SEARCH_TOOL.function.name
+          ? { name: SEARCH_TOOL.function.name, args: searchArguments(args) }
+          : { name: ASK_USER_TOOL.function.name, args: questionArguments(args) };
+      });
+      conversation.push(message);
+      for (let i = 0; i < calls.length; i++) {
+        toolCount++;
+        const task = tasks[i];
+        let content;
+        if (task.name === SEARCH_TOOL.function.name) {
+          searches++;
+          if (onSearch) onSearch(task.args, searches);
+          content = await searchVault(task.args);
+          if (typeof content !== "string") throw new Error("Vault search returned invalid results.");
+        } else {
+          content = JSON.stringify({ answer: await askUser(task.args) });
+        }
+        conversation.push(ollama
+          ? { role: "tool", tool_name: task.name, content }
+          : { role: "tool", tool_call_id: calls[i].id, content });
+      }
     }
-    if (typeof content !== "string" || !content.trim()) throw new Error("Chat endpoint returned no text.");
-    return content;
   }
 }
 

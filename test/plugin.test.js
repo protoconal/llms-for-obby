@@ -33,6 +33,13 @@ Setting.instances = [];
 const obsidian = {
   Plugin, PluginSettingTab, ItemView, FuzzySuggestModal, Notice, Setting,
   requestUrl: async options => {
+    if (options.method === "GET" && /^https:\/\/openrouter\.ai\/api\/v1\/(?:embeddings\/)?models\/?$/.test(options.url)) {
+      return { status: 200, json: { data: [
+        { id: "llama3.2", context_length: 131072 },
+        { id: "perplexity/pplx-embed-v2-context-9b", context_length: 8192 },
+        { id: "openai/text-embedding-3-small", context_length: 8192 }
+      ] } };
+    }
     requests.push(options);
     return respond(options);
   }
@@ -45,9 +52,30 @@ const LLMPlugin = require("../main.js");
 Module._load = load;
 const { DEFAULTS, LLMSettings, loadSkills, endpoint, ModelClient, ChromaStore, KnowledgeBase, IndexJobs, chunkNote, recommendModel, compactConversation, searchNotes, parseArchive } = LLMPlugin.test;
 const response = json => ({ status: 200, json });
+async function until(predicate) {
+  for (let i = 0; i < 100; i++) {
+    if (predicate()) return;
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.fail("Timed out waiting for operation");
+}
+async function waitForQueue(session) {
+  await until(() => !session.processing && !session.busy &&
+    (!session.queue.length || session.queue[0].status === "failed" || !!session.storageError));
+}
 function mockVault() {
   const files = new Map();
+  const data = new Map();
   return {
+    configDir: ".obsidian",
+    adapter: {
+      exists: async path => data.has(path),
+      read: async path => {
+        if (!data.has(path)) throw Error("File not found");
+        return data.get(path);
+      },
+      write: async (path, content) => { data.set(path, content); }
+    },
     getFiles: () => [...files.values()].filter(f => f.extension),
     getAbstractFileByPath: path => files.get(path),
     createFolder: async path => { files.set(path, { path }); },
@@ -164,6 +192,7 @@ test("connection tests use sample input, report dimensions and restore buttons o
   const pending = embedding.button.click();
   assert.equal(embedding.button.disabled, true);
   assert.equal(embedding.button.text, "Testing...");
+  await until(() => typeof finish === "function");
   respond = () => response({ data: [{ embedding: [3, 4] }] });
   finish(response({ data: [{ embedding: [1, 2] }] }));
   await pending;
@@ -357,12 +386,15 @@ test("plugin bootstraps commands and chat session can send and clear a message",
   await plugin.onload();
   assert.deepEqual(commands, ["open-chat", "open-index-jobs", "index-vault", "full-reindex-vault", "run-skill", "generate-wiki"]);
   const view = factory({}).session;
+  assert.equal(view.contextMode, "active");
+  view.setContext("none");
   respond = () => response({ message: { content: "hello" } });
   requests = [];
   assert.equal(await view.send("hi"), true);
+  await waitForQueue(view);
   assert.deepEqual(view.transcript.map(m => m.content), ["hi", "hello"]);
   assert.equal(requests.length, 1);
-  view.clear();
+  await view.clear();
   assert.deepEqual(view.transcript, []);
   assert.deepEqual(view.history, []);
 });
@@ -398,13 +430,15 @@ test("automatic compaction keeps original conversation and input when summarizat
   plugin.app = { vault: mockVault() };
   await plugin.onload();
   const view = factory({}).session;
+  view.setContext("none");
   view.history = Array.from({ length: 10 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: String(i) }));
   view.summary = "previous";
   respond = () => ({ status: 503, json: {} });
-  assert.equal(await view.send("next question"), false);
+  assert.equal(await view.send("next question"), true);
+  await waitForQueue(view);
   assert.equal(view.history.length, 10);
   assert.equal(view.summary, "previous");
-  assert.match(view.transcript.at(-1).content, /503/);
+  assert.match(view.queue[0].error, /503/);
   assert.equal(view.busy, false);
 });
 
@@ -419,15 +453,17 @@ test("chat automatically compacts and sends the summary on the next question", a
   plugin.app = { vault: mockVault() };
   await plugin.onload();
   const view = factory({}).session;
+  view.setContext("none");
   view.history = Array.from({ length: 10 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: String(i) }));
   requests = [];
   respond = () => response({ message: { content: requests.length === 1 ? "summary" : "answer" } });
   await view.send("next");
+  await waitForQueue(view);
   assert.equal(requests.length, 2);
   assert.match(JSON.parse(requests[1].body).messages[1].content, /summary/);
   assert.equal(view.history.length, 6);
   assert.equal(view.summary, "summary");
-  view.clear();
+  await view.clear();
   assert.equal(view.summary, "");
   assert.deepEqual(view.history, []);
 });
@@ -455,17 +491,19 @@ test("archive persists the full transcript and compacted context and restores it
   plugin.app = { vault: mockVault() };
   await plugin.onload();
   const view = factory({}).session;
+  view.setContext("none");
   respond = () => response({ message: { content: "reply" } });
   for (let i = 0; i < 6; i++) {
     await view.send(`question ${i}`);
   }
+  await waitForQueue(view);
   const files = plugin.app.vault.getFiles();
   assert.equal(files.length, 1);
   const saved = JSON.parse(files[0].content);
   assert.equal(saved.messages.length, 12);
   assert.equal(saved.history.length, 6);
   assert.equal(saved.summary, "reply");
-  view.clear();
+  await view.clear();
   assert.equal(view.messages.length, 0);
   view.restore();
   await FuzzySuggestModal.current.onChooseItem(files[0]);
@@ -474,6 +512,7 @@ test("archive persists the full transcript and compacted context and restores it
   assert.equal(view.summary, saved.summary);
   assert.equal(view.transcript.length, 12);
   await view.send("continued");
+  await waitForQueue(view);
   assert.equal(JSON.parse(files[0].content).messages.length, 14);
 });
 
@@ -488,19 +527,22 @@ test("archive save conflict preserves unsaved chat and blocks clear", async () =
   plugin.app = { vault: mockVault() };
   await plugin.onload();
   const view = factory({}).session;
+  view.setContext("none");
   respond = () => response({ message: { content: "reply" } });
   await view.send("first");
+  await waitForQueue(view);
   const file = plugin.app.vault.getFiles()[0];
   file.content = "edited elsewhere";
   await view.send("second");
+  await waitForQueue(view);
   assert.equal(file.content, "edited elsewhere");
   assert.equal(view.dirty, true);
-  view.clear();
+  await view.clear();
   assert.equal(view.messages.length, 4);
   await view.saveCopy();
   assert.equal(plugin.app.vault.getFiles().length, 2);
   assert.equal(view.dirty, false);
-  view.clear();
+  await view.clear();
   assert.equal(view.messages.length, 0);
 });
 
@@ -547,7 +589,11 @@ test("chat context mode can send the full active note or no vault context", asyn
   const plugin = new LLMPlugin();
   plugin.settings = { ...DEFAULTS, useRetrieval: false };
   const file = { path: "long.md", extension: "md" };
-  plugin.app = { workspace: { getActiveFile: () => file }, vault: { cachedRead: async () => "full note ".repeat(200) } };
+  const queuedFile = { path: "queued.md", extension: "md" };
+  plugin.app = { workspace: { getActiveFile: () => file }, vault: {
+    getAbstractFileByPath: path => path === queuedFile.path ? queuedFile : null,
+    cachedRead: async note => note === queuedFile ? "queued note" : "full note ".repeat(200)
+  } };
   requests = [];
   respond = () => response({ message: { content: "ok" } });
   await plugin.answer("question", [], "", "active");
@@ -555,6 +601,9 @@ test("chat context mode can send the full active note or no vault context", asyn
   assert.match(messages[1].content, /long\.md/);
   assert.ok(messages[1].content.includes("full note ".repeat(200)));
   assert.equal(requests.length, 1);
+  await plugin.answer("question", [], "", "active", null, "queued.md");
+  assert.match(JSON.parse(requests[1].body).messages[1].content, /queued\.md\nqueued note/);
+  await assert.rejects(plugin.answer("question", [], "", "active", null, "missing.md"), /non-archive/);
   requests = [];
   await plugin.answer("question", [], "", "none");
   assert.equal(JSON.parse(requests[0].body).messages.length, 2);
@@ -563,11 +612,40 @@ test("chat context mode can send the full active note or no vault context", asyn
   await assert.rejects(plugin.answer("question", [], "", "bad-mode"), /Unknown/);
 });
 
+test("combined context sends the active note first and allows follow-up vault searches", async () => {
+  const plugin = new LLMPlugin();
+  plugin.settings = { ...DEFAULTS };
+  const file = { path: "focused.md", extension: "md" };
+  plugin.app = { workspace: { getActiveFile: () => file }, vault: { cachedRead: async () => "focused text" } };
+  const queries = [];
+  plugin.knowledge = () => ({ search: async query => {
+    queries.push(query);
+    return [{ path: `${query}.md`, text: `excerpt ${query}` }];
+  } });
+  requests = [];
+  respond = () => response({ message: requests.length === 1
+    ? { role: "assistant", tool_calls: [{ function: { name: "search_vault", arguments: { query: "follow-up" } } }] }
+    : { role: "assistant", content: "answer" } });
+  const activity = [];
+  assert.equal(await plugin.answer("initial", [], "", "both", null, undefined,
+    query => activity.push(query)), "answer");
+  assert.deepEqual(queries, ["initial", "follow-up"]);
+  assert.deepEqual(activity, ["follow-up"]);
+  const first = JSON.parse(requests[0].body);
+  assert.ok(first.messages.findIndex(m => m.content?.includes("focused text")) <
+    first.messages.findIndex(m => m.content?.includes("excerpt initial")));
+  assert.equal(first.tools[0].function.name, "search_vault");
+  const second = JSON.parse(requests[1].body);
+  assert.match(second.messages.at(-1).content, /follow-up\.md\nexcerpt follow-up/);
+});
+
 test("text search button opens a result and context selection reaches chat", async () => {
   const plugin = new LLMPlugin();
   let factory, opened;
   const vault = mockVault();
   const note = { path: "note.md", extension: "md" };
+  const getFile = vault.getAbstractFileByPath;
+  vault.getAbstractFileByPath = path => path === note.path ? note : getFile(path);
   vault.getMarkdownFiles = () => [note];
   vault.cachedRead = async () => "find this phrase";
   plugin.loadData = async () => ({ useRetrieval: false });
@@ -586,6 +664,7 @@ test("text search button opens a result and context selection reaches chat", asy
   requests = [];
   respond = () => response({ message: { content: "answer" } });
   await view.send("question");
+  await waitForQueue(view);
   assert.match(JSON.parse(requests[0].body).messages[1].content, /find this phrase/);
 });
 

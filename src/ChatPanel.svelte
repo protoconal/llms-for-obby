@@ -1,6 +1,7 @@
 <script>
   import { MarkdownRenderer } from "obsidian";
   import { tick } from "svelte";
+  import QuestionPrompt from "./QuestionPrompt.svelte";
 
   let { session, app, owner, recommendModel } = $props();
 
@@ -17,7 +18,7 @@
       transcript: session.transcript, busy: session.busy, dirty: session.dirty, contextMode: session.contextMode,
       skillId: session.skillId, skills: session.skills, results: session.results, hasMessages: session.messages.length > 0,
       queue: session.queue.map(job => ({ ...job })), loading: session.loading, storageError: session.storageError,
-      loadFailed: session.loadFailed
+      loadFailed: session.loadFailed, toolActivity: session.toolActivity, pendingQuestion: session.pendingQuestion
     };
   }
   $effect(() => session.subscribe(async () => {
@@ -58,7 +59,8 @@
     catch (_) { /* clipboard unavailable */ }
   }
   function menu(action) { menuOpen = false; action(); }
-  const contexts = [["retrieval", "Vault embeddings"], ["active", "Active note"], ["none", "No context"]];
+  const contexts = [["active", "Active note"], ["retrieval", "Vault embeddings"]];
+  function enabled(kind) { return state.contextMode === kind || state.contextMode === "both"; }
 </script>
 
 <svelte:window onclick={() => (menuOpen = false)} />
@@ -111,6 +113,7 @@
     {#if state.busy}
       <div class="row assistant"><div class="bubble assistant typing" aria-label="Thinking"><span></span><span></span><span></span></div></div>
     {/if}
+    {#if state.toolActivity}<div class="row notice"><div class="bubble notice">{state.toolActivity}</div></div>{/if}
   </div>
 
   {#if state.storageError}
@@ -122,6 +125,9 @@
         <button onclick={() => session.retryStorage()}>Retry loading</button>
       {:else}
         <button onclick={() => session.retryStorage()}>Retry saving</button>
+      {/if}
+      {#if state.pendingQuestion}
+        <QuestionPrompt question={state.pendingQuestion} onanswer={answer => session.answerQuestion(answer)} oncancel={() => session.cancelQuestion()} />
       {/if}
     </section>
   {/if}
@@ -160,12 +166,13 @@
 
   <footer>
     <div class="chips">
-      <div class="segmented" role="radiogroup" aria-label="Chat context">
+      <div class="segmented" role="group" aria-label="Chat context">
         {#each contexts as [value, label]}
-          <button role="radio" aria-checked={state.contextMode === value} class:active={state.contextMode === value}
-            onclick={() => session.setContext(value)}>{label}</button>
+          <button aria-pressed={enabled(value)} class:active={enabled(value)}
+            onclick={() => session.toggleContext(value)}>{label}</button>
         {/each}
       </div>
+      {#if state.contextMode === "none"}<span class="muted">No vault context</span>{/if}
       <select aria-label="Skill" value={state.skillId} onchange={e => session.setSkill(e.currentTarget.value)}>
         <option value="">No skill</option>
         {#each state.skills as skill (skill.id)}<option value={skill.id} title={skill.description}>{skill.name}</option>{/each}
@@ -209,10 +216,12 @@
   .row { display: flex; flex-direction: column; gap: 2px; max-width: 100%; }
   .row.user { align-items: flex-end; }
   .row.assistant, .row.error { align-items: flex-start; }
+  .row.notice { align-items: center; }
   .bubble { max-width: 94%; padding: 8px 12px; border-radius: 14px; line-height: 1.5; user-select: text; overflow-wrap: anywhere; }
   .bubble.user { background: var(--interactive-accent); color: var(--text-on-accent); border-bottom-right-radius: 4px; }
   .bubble.assistant { background: var(--background-secondary); border-bottom-left-radius: 4px; }
   .bubble.error { background: var(--background-modifier-error); color: var(--text-on-accent); border-bottom-left-radius: 4px; }
+  .bubble.notice { color: var(--text-muted); font-size: var(--font-ui-small); }
   .plain { white-space: pre-wrap; }
   .md > :global(:first-child) { margin-top: 0; }
   .md > :global(:last-child) { margin-bottom: 0; }
@@ -241,7 +250,7 @@
   .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .segmented { display: inline-flex; background: var(--background-secondary); border-radius: 8px; padding: 2px; }
   .segmented button { background: transparent; box-shadow: none; border: none; height: auto; padding: 3px 9px; font-size: var(--font-ui-smaller); color: var(--text-muted); border-radius: 6px; cursor: pointer; }
-  .segmented button.active { background: var(--background-primary); color: var(--text-normal); box-shadow: var(--shadow-s); }
+  .segmented button.active { background: var(--color-green, #4caf50); color: var(--text-on-accent); box-shadow: var(--shadow-s); }
   .chips select { font-size: var(--font-ui-smaller); height: auto; padding: 3px 24px 3px 8px; max-width: 140px; }
   .composer { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--background-modifier-border); border-radius: 12px; background: var(--background-primary); }
   .composer:focus-within { border-color: var(--interactive-accent); box-shadow: 0 0 0 2px var(--background-modifier-active-hover, transparent); }

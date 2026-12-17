@@ -179,6 +179,19 @@ test("metadata estimates warn rather than rejecting potentially valid requests",
   assert.deepEqual(JSON.parse(requests[1].body).provider, { zdr: true });
 });
 
+test("chat compaction budget uses known limits or an explicit context setting", async t => {
+  quiet(t);
+  respond = () => ok({ data: [{ id: settings.chatModel, context_length: 1000,
+    per_request_limits: { prompt_tokens: 600 } }] });
+  const known = new ModelClient({ ...settings, chatMaxTokens: 100 });
+  assert.equal(await known.chatBudget(), 600);
+  const smaller = new ModelClient({ ...settings, chatMaxTokens: 100, chatContextTokens: 500 });
+  assert.equal(await smaller.chatBudget(), 325);
+  const unknown = new ModelClient({ ...settings, chatUrl: "https://example.com/v1" });
+  assert.equal(await unknown.chatBudget(), null);
+  assert.match(unknown.limitWarnings.join(" "), /automatic compaction is disabled/);
+});
+
 test("Ollama requests disable truncation, and malformed indices fail", async t => {
   quiet(t);
   respond = options => options.url.endsWith("/api/embed")

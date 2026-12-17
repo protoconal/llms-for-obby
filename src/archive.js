@@ -19,6 +19,18 @@ function parseArchive(content) {
 
 class ChatArchives {
   constructor(vault) { this.vault = vault; }
+  async create(content, extension) {
+    if (!this.vault.getAbstractFileByPath(ARCHIVE_FOLDER)) await this.vault.createFolder(ARCHIVE_FOLDER);
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    let path = `${ARCHIVE_FOLDER}/${stamp}.${extension}`, suffix = 1;
+    while (this.vault.getAbstractFileByPath(path)) path = `${ARCHIVE_FOLDER}/${stamp}-${suffix++}.${extension}`;
+    return this.vault.create(path, content);
+  }
+  async exportMarkdown(messages) {
+    const content = "# Chat conversation\n\n" + messages.map(message =>
+      `## ${message.role === "user" ? "User" : "Assistant"}\n\n${message.content}`).join("\n\n") + "\n";
+    return this.create(content, "md");
+  }
   list() {
     return this.vault.getFiles().filter(file => isArchivePath(file.path) && file.extension === "json")
       .sort((a, b) => b.path.localeCompare(a.path));
@@ -41,11 +53,7 @@ class ChatArchives {
       });
       return { file: previous.file, content };
     }
-    if (!this.vault.getAbstractFileByPath(ARCHIVE_FOLDER)) await this.vault.createFolder(ARCHIVE_FOLDER);
-    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-    let path = `${ARCHIVE_FOLDER}/${stamp}.json`, suffix = 1;
-    while (this.vault.getAbstractFileByPath(path)) path = `${ARCHIVE_FOLDER}/${stamp}-${suffix++}.json`;
-    const file = await this.vault.create(path, content);
+    const file = await this.create(content, "json");
     return { file, content };
   }
 }

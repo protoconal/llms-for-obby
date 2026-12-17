@@ -6,10 +6,14 @@ const originalLoad = Module._load;
 Module._load = function (name, ...args) {
   if (name === "obsidian") return { ItemView: class {}, Notice: class {}, FuzzySuggestModal: class {} };
   if (name === "svelte") return {};
-  if (name.endsWith("ChatPanel.svelte")) return { default: {} };
+  if (name.endsWith("ChatManagerPanel.svelte")) return { default: {} };
+  if (name.endsWith("ChatSessionsPanel.svelte")) return { default: {} };
   return originalLoad.call(this, name, ...args);
 };
-const { ChatSession } = require("../src/chat");
+const { ChatSession, compactConversation } = require("../src/chat");
+const { chatInputEstimate } = require("../src/models");
+const { ChatSessionManager } = require("../src/chat-session-manager");
+const { MESSAGE_LIMIT } = require("../src/chat-attachments");
 Module._load = originalLoad;
 
 function setup(answer, files = new Map()) {
@@ -140,19 +144,26 @@ test("a response that cannot be saved pauses rather than sending the next job", 
   await until(() => calls === 2 && !session.busy);
 });
 
-test("automatic compaction preserves full transcript and reports summarized context", async () => {
+test("successful compaction preserves full transcript and reports summarized context", async () => {
   let received;
-  const { session, files } = setup(async (_question, history) => { received = history; return "ok"; });
+  const { session, files } = setup(async (...args) => {
+    received = args[1].slice(-4);
+    await args[12]({ promptTokens: 10, completionTokens: 3, totalTokens: 13, cost: 0.001 });
+    args[11]({ history: received, summary: "summary" });
+    return "ok";
+  });
   await session.ready;
   session.history = Array.from({ length: 12 }, (_, i) =>
     ({ role: i % 2 ? "assistant" : "user", content: `message ${i}` }));
   session.messages = session.history.map(message => ({ ...message }));
-  session.models = () => ({ chat: async () => "summary" });
   await session.send("next");
   await until(() => !!received && !session.busy);
   assert.equal(received.length, 4);
   assert.equal(session.history.length, 6);
   assert.equal(session.messages.length, 14);
+  assert.equal(session.usage.totalTokens, 13);
+  assert.equal(session.usage.reportedCost, 0.001);
+  assert.equal(session.usage.lastPromptTokens, null);
   assert.ok(session.transcript.some(message => /summarized/.test(message.content)));
   const restored = setup(async () => "unused", files);
   await restored.session.ready;
@@ -160,20 +171,64 @@ test("automatic compaction preserves full transcript and reports summarized cont
   assert.equal(restored.session.summary, "summary");
 });
 
-test("failed automatic compaction leaves conversation intact and pauses the job", async () => {
-  let answered = false;
-  const { session } = setup(async () => { answered = true; return "ok"; });
+test("failed compaction leaves conversation intact and pauses the job", async () => {
+  const { session } = setup(async () => { throw Error("summarizer failed"); });
   await session.ready;
   session.history = Array.from({ length: 10 }, (_, i) =>
     ({ role: i % 2 ? "assistant" : "user", content: `message ${i}` }));
   session.summary = "previous";
-  session.models = () => ({ chat: async () => { throw Error("summarizer failed"); } });
   await session.send("next");
   await until(() => session.queue[0]?.status === "failed");
   assert.equal(session.history.length, 10);
   assert.equal(session.summary, "previous");
-  assert.equal(answered, false);
   assert.match(session.queue[0].error, /summarizer failed/);
+});
+
+test("budget compaction summarizes whole older exchanges and retains recent messages", async () => {
+  const history = Array.from({ length: 12 }, (_, i) =>
+    ({ role: i % 2 ? "assistant" : "user", content: `${i}: ${"x".repeat(120)}` }));
+  const calls = [];
+  const models = { chat: async messages => {
+    calls.push(JSON.parse(messages[1].content));
+    return "summary";
+  } };
+  const buildMessages = (recent, summary) => [
+    { role: "system", content: summary }, ...recent, { role: "user", content: "next" }
+  ];
+  const exactBudget = chatInputEstimate(buildMessages(history, ""));
+  await compactConversation(models, "", history, { budget: exactBudget, buildMessages });
+  assert.equal(calls.length, 0);
+  await compactConversation(models, "", history, { budget: exactBudget - 1, buildMessages });
+  assert.ok(calls.length > 0);
+  calls.length = 0;
+  const compacted = await compactConversation(models, "", history, { budget: 800, buildMessages });
+  assert.ok(calls.length >= 2);
+  assert.ok(calls.every(call => call.messages[0].role === "user" && call.messages.at(-1).role === "assistant"));
+  assert.deepEqual(compacted.history, history.slice(-4));
+  assert.ok(chatInputEstimate(buildMessages(compacted.history, compacted.summary)) <= 800);
+  assert.equal(history.length, 12);
+});
+
+test("unknown budgets do not trigger automatic compaction and oversized recent input is reported", async () => {
+  const history = [{ role: "user", content: "old" }, { role: "assistant", content: "reply" }];
+  const models = { chat: async () => { throw Error("unexpected inference"); } };
+  const buildMessages = recent => [{ role: "system", content: "x".repeat(1000) }, ...recent];
+  assert.deepEqual(await compactConversation(models, "", history, { budget: null, buildMessages }),
+    { summary: "", history });
+  await assert.rejects(compactConversation(models, "", history, { budget: 500, buildMessages }),
+    /most recent conversation retained.*No content was omitted/);
+});
+
+test("failed incremental summary does not mutate the source conversation", async () => {
+  const history = Array.from({ length: 8 }, (_, i) =>
+    ({ role: i % 2 ? "assistant" : "user", content: "x".repeat(120) }));
+  const original = JSON.stringify(history);
+  let calls = 0;
+  const models = { chat: async () => { if (++calls === 2) throw Error("offline"); return "summary"; } };
+  await assert.rejects(compactConversation(models, "earlier", history, {
+    budget: 800, buildMessages: (recent, summary) => [{ role: "system", content: summary }, ...recent]
+  }), /offline/);
+  assert.equal(JSON.stringify(history), original);
 });
 
 test("context toggles combine independently and are captured in queued jobs", async () => {
@@ -258,4 +313,173 @@ test("searches require a decision unless the session-only guard is bypassed", as
   await until(() => !!session.pendingPermission);
   session.toggleSearchGuards();
   assert.equal(await pending, true);
+});
+
+test("chat usage tracker accumulates and survives restart", async () => {
+  const { session, files } = setup(async (...args) => {
+    await args[10]({
+      promptTokens: 12,
+      completionTokens: 4,
+      totalTokens: 16,
+      cost: 0.00125,
+      contextEstimate: 120,
+      contextLimit: 8192
+    });
+    return "done";
+  });
+  await session.ready;
+  await session.send("question");
+  await until(() => session.usage.requests === 1 && !session.busy);
+  assert.equal(session.usage.promptTokens, 12);
+  assert.equal(session.usage.completionTokens, 4);
+  assert.equal(session.usage.totalTokens, 16);
+  assert.equal(session.usage.reportedCost, 0.00125);
+  assert.equal(session.usage.contextEstimate, 120);
+  assert.equal(session.usage.contextLimit, 8192);
+  assert.equal(session.usage.lastPromptTokens, 12);
+
+  const restored = setup(async () => "unused", files);
+  await restored.session.ready;
+  assert.deepEqual(restored.session.usage, session.usage);
+  await restored.session.reportUsage({ promptTokens: null, contextEstimate: 240, contextLimit: null });
+  assert.equal(restored.session.usage.lastPromptTokens, null);
+  assert.equal(restored.session.usage.contextEstimate, 240);
+  assert.equal(restored.session.usage.contextLimit, null);
+});
+
+test("chat sessions preserve legacy data and run independently while switching", async () => {
+  const pending = deferred();
+  const first = setup(async question => question === "first" ? pending.promise : "reply");
+  await first.session.ready;
+  await first.session.reportUsage({ promptTokens: 7, contextEstimate: 30, contextLimit: null });
+  const { plugin, files } = first;
+  plugin.app.vault.adapter.remove = async path => { files.delete(path); };
+  const makeManager = () => new ChatSessionManager(plugin.app.vault, "llms", id => {
+    const session = new ChatSession(plugin, () => ({}), id);
+    session.trySave = async () => {};
+    return session;
+  });
+  const manager = makeManager();
+  await manager.ready;
+  assert.equal(manager.error, "");
+  const original = manager.current;
+  await original.ready;
+  assert.equal(original.usage.promptTokens, 7);
+  await original.send("first");
+  await until(() => original.busy);
+  await manager.create();
+  const secondId = manager.currentId;
+  const second = manager.current;
+  await second.ready;
+  assert.notEqual(second, original);
+  await second.send("second");
+  await until(() => second.messages.length === 2 && !second.busy);
+  assert.equal(original.busy, true);
+  assert.equal(second.usage.promptTokens, 0);
+  await assert.rejects(manager.remove("default"), /active, queued/);
+  await manager.rename(secondId, "Research");
+  await manager.switchTo("default");
+  pending.resolve("first reply");
+  await until(() => !original.busy && original.messages.length === 2);
+  const restored = makeManager();
+  await restored.ready;
+  await Promise.all([...restored.sessions.values()].map(session => session.ready));
+  assert.equal(restored.currentId, "default");
+  assert.equal(restored.items.find(item => item.id === secondId).name, "Research");
+  assert.equal(restored.sessions.get(secondId).messages[0].content, "second");
+  assert.equal(restored.current.usage.promptTokens, 7);
+  await restored.remove(secondId);
+  assert.equal(restored.items.length, 1);
+  assert.ok(![...files.keys()].some(path => path.includes(`chat-queue-${secondId}-`)));
+});
+
+test("session changes are not applied if the session list cannot be saved", async () => {
+  const { plugin, adapter } = setup(async () => "unused");
+  const manager = new ChatSessionManager(plugin.app.vault, "llms", id => new ChatSession(plugin, () => ({}), id));
+  await manager.ready;
+  const write = adapter.write;
+  adapter.write = async () => { throw Error("disk full"); };
+  await assert.rejects(manager.create(), /disk full/);
+  assert.deepEqual(manager.items, [{ id: "default", name: "Chat 1" }]);
+  assert.equal(manager.currentId, "default");
+  adapter.write = write;
+});
+
+test("an unreadable session list blocks changes until storage is repaired", async () => {
+  const { plugin, files } = setup(async () => "unused");
+  const path = ".obsidian/plugins/llms/chat-sessions-1.json";
+  files.set(path, "{");
+  const manager = new ChatSessionManager(plugin.app.vault, "llms", id => new ChatSession(plugin, () => ({}), id));
+  await manager.ready;
+  assert.match(manager.error, /unreadable/);
+  await assert.rejects(manager.create(), /unreadable/);
+  assert.equal(manager.items.length, 0);
+  files.delete(path);
+  await manager.retry();
+  assert.equal(manager.error, "");
+  assert.equal(manager.currentId, "default");
+});
+
+test("message limit accepts 25,000 characters and rejects longer text", async () => {
+  const { session } = setup(async () => "answer");
+  await session.ready;
+  assert.equal(await session.send("x".repeat(MESSAGE_LIMIT)), true);
+  await until(() => !session.queue.length);
+  assert.equal(await session.send("x".repeat(MESSAGE_LIMIT + 1)), false);
+});
+
+test("attached messages enable retrieval and pause until the attachment is indexed", async () => {
+  const calls = [];
+  const { session, plugin } = setup(async (...args) => { calls.push(args); return "answer"; });
+  let attempts = 0;
+  plugin.indexChatAttachment = async path => {
+    assert.equal(path, "LLM Chat Attachments/paste.md");
+    if (++attempts === 1) throw Error("embedding offline");
+  };
+  await session.ready;
+  session.setContext("none");
+  assert.equal(await session.send("Summarize this", ["LLM Chat Attachments/paste.md"]), true);
+  await until(() => session.queue[0]?.status === "failed");
+  assert.match(session.queue[0].error, /embedding offline/);
+  assert.equal(calls.length, 0);
+  await session.retryJob(session.queue[0].id);
+  await until(() => !session.queue.length);
+  assert.equal(attempts, 2);
+  assert.match(calls[0][0], /Summarize this[\s\S]*LLM Chat Attachments\/paste.md/);
+  assert.equal(calls[0][3], "retrieval");
+});
+
+test("large responses survive restart and retry indexing without regenerating the response", async () => {
+  let answers = 0;
+  const { session, plugin, files } = setup(async () => { answers++; return "x".repeat(MESSAGE_LIMIT + 1); });
+  const notes = new Map();
+  plugin.app.vault.getAbstractFileByPath = path => notes.get(path) || null;
+  plugin.app.vault.createFolder = async path => { notes.set(path, { path }); };
+  plugin.app.vault.create = async (path, content) => {
+    const file = { path, content, extension: "md" };
+    notes.set(path, file);
+    return file;
+  };
+  plugin.app.vault.cachedRead = async file => file.content;
+  let attempts = 0;
+  plugin.indexChatAttachment = async () => { if (++attempts === 1) throw Error("embedding offline"); };
+  await session.ready;
+  session.setContext("none");
+  assert.equal(await session.send("question"), true);
+  await until(() => session.queue[0]?.status === "failed");
+  assert.equal(answers, 1);
+  assert.equal(session.queue[0].pendingResult.answer.length, MESSAGE_LIMIT + 1);
+  const restored = setup(async () => { answers++; return "duplicate"; }, files);
+  restored.plugin.app.vault.getAbstractFileByPath = plugin.app.vault.getAbstractFileByPath;
+  restored.plugin.app.vault.createFolder = plugin.app.vault.createFolder;
+  restored.plugin.app.vault.create = plugin.app.vault.create;
+  restored.plugin.app.vault.cachedRead = plugin.app.vault.cachedRead;
+  restored.plugin.indexChatAttachment = plugin.indexChatAttachment;
+  await restored.session.ready;
+  await restored.session.retryJob(restored.session.queue[0].id);
+  await until(() => !restored.session.queue.length);
+  assert.equal(answers, 1);
+  assert.equal(attempts, 2);
+  assert.match(restored.session.transcript.at(-1).content, /Response saved and indexed: \[\[LLM Chat Attachments\//);
+  assert.equal([...notes.values()].filter(file => file.extension === "md").length, 1);
 });

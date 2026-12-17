@@ -19,6 +19,30 @@ class KnowledgeBase {
     this.store = store;
     this.jobs = jobs;
   }
+  async indexFile(file, existing) {
+    const chunks = chunkNote(file.path, await this.vault.cachedRead(file));
+    const vectors = [];
+    for (let start = 0; start < chunks.length; start += EMBEDDING_BATCH_SIZE) {
+      const batch = chunks.slice(start, start + EMBEDDING_BATCH_SIZE);
+      diagnostic("Embedding batch started", { batch: Math.floor(start / EMBEDDING_BATCH_SIZE) + 1,
+        batchSize: batch.length, totalChunks: chunks.length });
+      try {
+        vectors.push(...await this.models.embed(batch.map(c => c.text)));
+      } catch (error) {
+        diagnostic("Embedding batch failed", { batch: Math.floor(start / EMBEDDING_BATCH_SIZE) + 1,
+          batchSize: batch.length, totalChunks: chunks.length, ...failureDetails(error) }, true);
+        throw error;
+      }
+    }
+    await this.store.upsert(chunks, vectors);
+    const newIds = new Set(chunks.map(c => c.id));
+    await this.store.delete(existing.filter(e => e.path === file.path && !newIds.has(e.id)).map(e => e.id));
+  }
+  async indexAttachment(file) {
+    if (!file || file.extension !== "md" || isArchivePath(file.path)) throw new Error("Attachment note is unavailable.");
+    await this.indexFile(file, await this.store.list());
+    if (typeof this.store.flush === "function") await this.store.flush();
+  }
   // With `state` ({ files: { path: [mtime, size] } }) only files whose TFile.stat changed are
   // re-embedded, unless `full`; a fingerprint is recorded only after that file is fully stored.
   async index({ state = null, full = false } = {}) {
@@ -41,23 +65,7 @@ class KnowledgeBase {
         const file = changed[index];
         activeJob = jobs[index];
         if (activeJob) this.jobs.update(activeJob, "running");
-        const chunks = chunkNote(file.path, await this.vault.cachedRead(file));
-        const vectors = [];
-        for (let start = 0; start < chunks.length; start += EMBEDDING_BATCH_SIZE) {
-          const batch = chunks.slice(start, start + EMBEDDING_BATCH_SIZE);
-          diagnostic("Embedding batch started", { batch: Math.floor(start / EMBEDDING_BATCH_SIZE) + 1,
-            batchSize: batch.length, totalChunks: chunks.length });
-          try {
-            vectors.push(...await this.models.embed(batch.map(c => c.text)));
-          } catch (error) {
-            diagnostic("Embedding batch failed", { batch: Math.floor(start / EMBEDDING_BATCH_SIZE) + 1,
-              batchSize: batch.length, totalChunks: chunks.length, ...failureDetails(error) }, true);
-            throw error;
-          }
-        }
-        await this.store.upsert(chunks, vectors);
-        const newIds = new Set(chunks.map(c => c.id));
-        await this.store.delete(existing.filter(e => e.path === file.path && !newIds.has(e.id)).map(e => e.id));
+        await this.indexFile(file, existing);
         if (state) { const p = print(file); if (p) state.files[file.path] = p; else delete state.files[file.path]; }
         if (activeJob) this.jobs.update(activeJob, "saving");
         activeJob = null;

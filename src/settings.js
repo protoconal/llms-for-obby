@@ -9,6 +9,9 @@ const DEFAULTS = {
   chatModel: "llama3.2",
   chatKey: "",
   chatMaxTokens: 0,
+  chatContextTokens: 0,
+  maxToolCalls: 5,
+  bypassToolCallLimit: false,
   embeddingProvider: "ollama",
   embeddingUrl: "http://127.0.0.1:11434",
   embeddingModel: "nomic-embed-text",
@@ -120,6 +123,14 @@ class LLMSettings extends PluginSettingTab {
     this.testConnection(el, "chat");
     new Setting(el).setName("Behavior").setHeading();
     this.number(el, "Max reply tokens", "Caps chat reply length; 0 leaves it to the provider.", "chatMaxTokens", true);
+    this.number(el, "Chat context tokens", "Context window for compaction; 0 uses published metadata when available. Set this to the actual configured window for Ollama or other providers without metadata.", "chatContextTokens", true);
+    this.number(el, "Max tool calls", "Maximum tool calls allowed per chat message; 0 uses the default of 5.", "maxToolCalls", true);
+    new Setting(el).setName("Bypass tool call limit")
+      .setDesc("When enabled, the Max tool calls limit is ignored. This can allow unbounded provider tool loops.")
+      .addToggle(t => t.setValue(plugin.settings.bypassToolCallLimit).onChange(async value => {
+        plugin.settings.bypassToolCallLimit = value;
+        await plugin.saveSettings();
+      }));
     new Setting(el).setName("Enable scheduled indexing").setDesc("Allow scheduled indexing after a manual index. Chat context is controlled by its toggles.")
       .addToggle(t => t.setValue(plugin.settings.useRetrieval).onChange(async value => {
         plugin.settings.useRetrieval = value; await plugin.saveSettings();

@@ -384,7 +384,7 @@ test("plugin bootstraps commands and chat session can send and clear a message",
   plugin.addCommand = command => commands.push(command.id);
   plugin.app = { vault: mockVault() };
   await plugin.onload();
-  assert.deepEqual(commands, ["open-chat", "open-index-jobs", "index-vault", "full-reindex-vault", "run-skill", "generate-wiki"]);
+  assert.deepEqual(commands, ["open-chat", "open-chat-sessions", "open-index-jobs", "index-vault", "full-reindex-vault", "run-skill", "generate-wiki"]);
   const view = factory({}).session;
   assert.equal(view.contextMode, "active");
   view.setContext("none");
@@ -392,11 +392,43 @@ test("plugin bootstraps commands and chat session can send and clear a message",
   requests = [];
   assert.equal(await view.send("hi"), true);
   await waitForQueue(view);
-  assert.deepEqual(view.transcript.map(m => m.content), ["hi", "hello"]);
+  assert.deepEqual(view.transcript.filter(m => m.role !== "notice").map(m => m.content), ["hi", "hello"]);
+  assert.ok(view.transcript.some(m => /automatic compaction is disabled/.test(m.content)));
   assert.equal(requests.length, 1);
   await view.clear();
   assert.deepEqual(view.transcript, []);
   assert.deepEqual(view.history, []);
+});
+
+test("attachment reads require approval and are restricted to attached note paths", async () => {
+  const plugin = new LLMPlugin();
+  plugin.settings = { ...DEFAULTS, chatProvider: "openai", chatUrl: "https://example.com/v1", chatModel: "model" };
+  plugin.knowledge = () => ({ search: async () => [] });
+  let reads = 0;
+  plugin.app = { vault: {
+    getAbstractFileByPath: path => ({ path, extension: "md" }),
+    cachedRead: async () => { reads++; return "x".repeat(5000); }
+  } };
+  let requested = "LLM Chat Attachments/note.md";
+  requests = [];
+  respond = () => requests.length === 1 ? response({ choices: [{ message: {
+    role: "assistant", tool_calls: [{ id: "read", type: "function",
+      function: { name: "read_attachment", arguments: JSON.stringify({ path: requested, offset: 0 }) } }]
+  } }] }) : response({ choices: [{ message: { role: "assistant", content: "done" } }] });
+  const answer = approve => plugin.answer("Use the note", [], "", "retrieval", null, null, null, null, approve,
+    null, null, null, null, ["LLM Chat Attachments/note.md"]);
+  assert.equal(await answer(async () => true), "done");
+  const result = JSON.parse(JSON.parse(requests[1].body).messages.at(-1).content);
+  assert.equal(result.text.length, 4000);
+  assert.equal(result.nextOffset, 4000);
+  assert.equal(reads, 1);
+  requests = [];
+  assert.equal(await answer(async () => false), "done");
+  assert.equal(reads, 1);
+  requested = "private.md";
+  requests = [];
+  await assert.rejects(answer(async () => true), /not attached/);
+  assert.equal(reads, 1);
 });
 
 test("model guidance is local, task-specific and honest about unsupported image input", () => {
@@ -422,8 +454,8 @@ test("compaction summarizes older turns and preserves recent turns and prior sum
 test("automatic compaction keeps original conversation and input when summarization fails", async () => {
   const plugin = new LLMPlugin();
   let factory;
-  plugin.loadData = async () => ({ useRetrieval: false });
-  plugin.registerView = (_, create) => { factory = create; };
+  plugin.loadData = async () => ({ useRetrieval: false, chatContextTokens: 3000, chatMaxTokens: 100 });
+  plugin.registerView = (type, create) => { if (type === "llms-chat") factory = create; };
   plugin.addSettingTab = () => {};
   plugin.addRibbonIcon = () => {};
   plugin.addCommand = () => {};
@@ -431,7 +463,7 @@ test("automatic compaction keeps original conversation and input when summarizat
   await plugin.onload();
   const view = factory({}).session;
   view.setContext("none");
-  view.history = Array.from({ length: 10 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: String(i) }));
+  view.history = Array.from({ length: 10 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `${i}${"x".repeat(300)}` }));
   view.summary = "previous";
   respond = () => ({ status: 503, json: {} });
   assert.equal(await view.send("next question"), true);
@@ -445,8 +477,8 @@ test("automatic compaction keeps original conversation and input when summarizat
 test("chat automatically compacts and sends the summary on the next question", async () => {
   const plugin = new LLMPlugin();
   let factory;
-  plugin.loadData = async () => ({ useRetrieval: false });
-  plugin.registerView = (_, create) => { factory = create; };
+  plugin.loadData = async () => ({ useRetrieval: false, chatContextTokens: 3000, chatMaxTokens: 100 });
+  plugin.registerView = (type, create) => { if (type === "llms-chat") factory = create; };
   plugin.addSettingTab = () => {};
   plugin.addRibbonIcon = () => {};
   plugin.addCommand = () => {};
@@ -454,7 +486,7 @@ test("chat automatically compacts and sends the summary on the next question", a
   await plugin.onload();
   const view = factory({}).session;
   view.setContext("none");
-  view.history = Array.from({ length: 10 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: String(i) }));
+  view.history = Array.from({ length: 10 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `${i}${"x".repeat(300)}` }));
   requests = [];
   respond = () => response({ message: { content: requests.length === 1 ? "summary" : "answer" } });
   await view.send("next");
@@ -484,7 +516,7 @@ test("archive persists the full transcript and compacted context and restores it
   const plugin = new LLMPlugin();
   let factory;
   plugin.loadData = async () => ({ useRetrieval: false });
-  plugin.registerView = (_, create) => { factory = create; };
+  plugin.registerView = (type, create) => { if (type === "llms-chat") factory = create; };
   plugin.addSettingTab = () => {};
   plugin.addRibbonIcon = () => {};
   plugin.addCommand = () => {};
@@ -497,11 +529,12 @@ test("archive persists the full transcript and compacted context and restores it
     await view.send(`question ${i}`);
   }
   await waitForQueue(view);
+  await view.compact();
   const files = plugin.app.vault.getFiles();
   assert.equal(files.length, 1);
   const saved = JSON.parse(files[0].content);
   assert.equal(saved.messages.length, 12);
-  assert.equal(saved.history.length, 6);
+  assert.equal(saved.history.length, 4);
   assert.equal(saved.summary, "reply");
   await view.clear();
   assert.equal(view.messages.length, 0);
@@ -516,11 +549,41 @@ test("archive persists the full transcript and compacted context and restores it
   assert.equal(JSON.parse(files[0].content).messages.length, 14);
 });
 
+test("chat exports completed messages to new Markdown files without changing the archive", async () => {
+  const plugin = new LLMPlugin();
+  let factory;
+  plugin.loadData = async () => ({ useRetrieval: false });
+  plugin.registerView = (type, create) => { if (type === "llms-chat") factory = create; };
+  plugin.addSettingTab = () => {};
+  plugin.addRibbonIcon = () => {};
+  plugin.addCommand = () => {};
+  plugin.app = { vault: mockVault() };
+  await plugin.onload();
+  const session = factory({}).session;
+  session.setContext("none");
+  respond = () => response({ message: { content: "**reply**\n\nsecond line" } });
+  await session.send("question");
+  await waitForQueue(session);
+  const archive = session.archive;
+  await session.exportMarkdown();
+  await session.exportMarkdown();
+  const exports = plugin.app.vault.getFiles().filter(file => file.extension === "md");
+  assert.equal(exports.length, 2);
+  assert.notEqual(exports[0].path, exports[1].path);
+  assert.ok(exports.every(file => file.path.startsWith("LLM Chat Archives/")));
+  assert.equal(exports[0].content, "# Chat conversation\n\n## User\n\nquestion\n\n## Assistant\n\n**reply**\n\nsecond line\n");
+  assert.equal(session.archive, archive);
+  assert.equal(session.dirty, false);
+  plugin.app.vault.create = async () => { throw Error("disk full"); };
+  await session.exportMarkdown();
+  assert.ok(Notice.messages.some(message => /Chat export failed: disk full/.test(message)));
+});
+
 test("archive save conflict preserves unsaved chat and blocks clear", async () => {
   const plugin = new LLMPlugin();
   let factory;
   plugin.loadData = async () => ({ useRetrieval: false });
-  plugin.registerView = (_, create) => { factory = create; };
+  plugin.registerView = (type, create) => { if (type === "llms-chat") factory = create; };
   plugin.addSettingTab = () => {};
   plugin.addRibbonIcon = () => {};
   plugin.addCommand = () => {};
@@ -653,6 +716,19 @@ test("denied follow-up searches do not query the vault and report denial to the 
   assert.match(JSON.parse(requests[1].body).messages.at(-1).content, /user denied.*No search was performed/i);
 });
 
+test("vault search is unavailable when vault context is disabled", async () => {
+  const plugin = new LLMPlugin();
+  plugin.settings = { ...DEFAULTS };
+  plugin.knowledge = () => { throw Error("Vault must not be accessed"); };
+  requests = [];
+  respond = () => response({ message: { role: "assistant", tool_calls: [
+    { function: { name: "search_vault", arguments: { query: "private" } } }
+  ] } });
+  await assert.rejects(plugin.answer("question", [], "", "none", null, undefined,
+    () => {}, async () => "answer", async () => true), /unknown or invalid tool/);
+  assert.deepEqual(JSON.parse(requests[0].body).tools.map(tool => tool.function.name), ["ask_user"]);
+});
+
 test("text search button opens a result and context selection reaches chat", async () => {
   const plugin = new LLMPlugin();
   let factory, opened;
@@ -663,7 +739,7 @@ test("text search button opens a result and context selection reaches chat", asy
   vault.getMarkdownFiles = () => [note];
   vault.cachedRead = async () => "find this phrase";
   plugin.loadData = async () => ({ useRetrieval: false });
-  plugin.registerView = (_, create) => { factory = create; };
+  plugin.registerView = (type, create) => { if (type === "llms-chat") factory = create; };
   plugin.addSettingTab = () => {};
   plugin.addRibbonIcon = () => {};
   plugin.addCommand = () => {};
@@ -722,6 +798,35 @@ test("skills load built-ins, plugin-folder and vault-folder skills", async () =>
   assert.deepEqual(custom.map(s => [s.id, s.context]), [["plugin:skills/Translate.md", "active"], ["vault:LLM Skills/Haiku.md", "none"]]);
   assert.equal(custom[1].description, "Write a haiku");
   assert.ok(skills.length >= 5);
+});
+
+test("selected chat skill instructions reach the provider as a system message", async () => {
+  const plugin = new LLMPlugin();
+  plugin.manifest = { id: "llms-for-obsidian" };
+  let factory;
+  plugin.loadData = async () => ({ useRetrieval: false });
+  plugin.registerView = (type, create) => { if (type === "llms-chat") factory = create; };
+  plugin.addSettingTab = () => {};
+  plugin.addRibbonIcon = () => {};
+  plugin.addCommand = () => {};
+  const vault = mockVault();
+  vault.getMarkdownFiles = () => [{ path: "LLM Skills/Review.md" }];
+  vault.cachedRead = async () => "---\ncontext: none\n---\nReview with a checklist.";
+  plugin.app = { vault };
+  await plugin.onload();
+  const session = factory({}).session;
+  await session.loadSkills();
+  assert.ok(session.skills.some(skill => skill.id === "vault:LLM Skills/Review.md"), JSON.stringify(Notice.messages));
+  session.setContext("none");
+  session.setSkill("vault:LLM Skills/Review.md");
+  requests = [];
+  respond = () => response({ message: { role: "assistant", content: "done" } });
+  await session.send("Review this");
+  await waitForQueue(session);
+  const messages = JSON.parse(requests[0].body).messages;
+  assert.equal(messages[0].role, "system");
+  assert.match(messages[0].content, /Review with a checklist\./);
+  assert.equal(messages.at(-1).content, "Review this");
 });
 
 test("built-in LocalStore persists, searches, isolates signatures and resets", async () => {

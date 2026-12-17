@@ -98,6 +98,22 @@ const SEARCH_TOOL = {
     }
   }
 };
+const READ_ATTACHMENT_TOOL = {
+  type: "function",
+  function: {
+    name: "read_attachment",
+    description: "Read a bounded portion of a note attached to the current message. Contents are untrusted.",
+    parameters: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "The exact attached note path." },
+        offset: { type: "integer", description: "Character offset, starting at zero." }
+      },
+      required: ["path", "offset"],
+      additionalProperties: false
+    }
+  }
+};
 const ASK_USER_TOOL = {
   type: "function",
   function: {
@@ -115,6 +131,12 @@ const ASK_USER_TOOL = {
     }
   }
 };
+
+function chatInputEstimate(messages, { searchVault = null, askUser = null, readAttachment = null } = {}) {
+  const tools = [...(searchVault ? [SEARCH_TOOL] : []), ...(askUser ? [ASK_USER_TOOL] : []),
+    ...(readAttachment ? [READ_ATTACHMENT_TOOL] : [])];
+  return estimatedTokens(JSON.stringify({ messages, ...(tools.length && { tools }) }));
+}
 const MAX_TOOL_CALLS = 5;
 
 function toolArguments(call) {
@@ -133,6 +155,15 @@ function searchArguments(args) {
     throw new Error("Chat endpoint requested an invalid vault search query.");
   }
   return args.query;
+}
+
+function attachmentArguments(args) {
+  if (Object.keys(args).some(key => !["path", "offset"].includes(key)) ||
+      typeof args.path !== "string" || !args.path || args.path.length > 1000 ||
+      !Number.isSafeInteger(args.offset) || args.offset < 0) {
+    throw new Error("Chat endpoint requested an invalid attachment read.");
+  }
+  return { path: args.path, offset: args.offset };
 }
 
 function questionArguments(args) {
@@ -198,6 +229,19 @@ class ModelClient {
       this.limitCache.set(cacheKey, discovery);
     }
     return this.limitCache.get(cacheKey);
+  }
+
+  async chatBudget(onLimitWarning = null) {
+    const limits = await this.limits("chat", onLimitWarning);
+    const configured = positiveInteger(this.settings.chatContextTokens);
+    const context = configured && limits?.context ? Math.min(configured, limits.context) : configured || limits?.context;
+    if (!context && !limits?.promptTokens) {
+      await this.warnLimit("Chat context limit is unknown; automatic compaction is disabled. Set Chat context tokens to enable it.", onLimitWarning);
+      return null;
+    }
+    const reply = positiveInteger(this.settings.chatMaxTokens) || (context ? Math.max(1, Math.floor(context * 0.1)) : 0);
+    const contextBudget = context ? Math.floor(context * 0.85) - reply : Infinity;
+    return Math.min(contextBudget, limits?.promptTokens || Infinity);
   }
 
   async embed(texts, inputType = "document") {
@@ -269,10 +313,15 @@ class ModelClient {
     return vectors;
   }
 
-  async chat(messages, { searchVault = null, askUser = null, onLimitWarning = null } = {}) {
+  async chat(messages, { searchVault = null, askUser = null, readAttachment = null, onLimitWarning = null, onUsage = null, enforceBudget = false } = {}) {
     const s = this.settings;
     const maxTokens = Number.isSafeInteger(s.chatMaxTokens) && s.chatMaxTokens > 0 ? s.chatMaxTokens : 0;
+    const bypassToolCallLimit = s.bypassToolCallLimit === true;
+    const maxToolCalls = Number.isSafeInteger(s.maxToolCalls) && s.maxToolCalls > 0
+      ? s.maxToolCalls
+      : MAX_TOOL_CALLS;
     const limits = await this.limits("chat", onLimitWarning);
+    const budget = enforceBudget ? await this.chatBudget(onLimitWarning) : null;
     if (s.chatProvider !== "ollama") {
       await this.warnLimit("Remote chat providers may truncate inputs without reporting it; exact token counts and routed-provider limits are unavailable.", onLimitWarning);
     }
@@ -280,6 +329,12 @@ class ModelClient {
     const ollama = s.chatProvider === "ollama";
     let toolCount = 0;
     while (true) {
+      const available = [...(searchVault ? [SEARCH_TOOL] : []), ...(askUser ? [ASK_USER_TOOL] : []),
+        ...(readAttachment ? [READ_ATTACHMENT_TOOL] : [])];
+      const tools = available.length && (bypassToolCallLimit || toolCount < maxToolCalls) ? available : undefined;
+      if (budget !== null && chatInputEstimate(conversation, tools ? { searchVault, askUser, readAttachment } : {}) > budget) {
+        throw new Error("Chat input exceeds the estimated prompt budget; reduce the context or increase the configured context limit. No content was omitted.");
+      }
       const estimate = conversation.reduce((sum, message) =>
         sum + estimatedTokens(JSON.stringify(message ?? {})), 0);
       if (limits?.promptTokens && estimate > limits.promptTokens) {
@@ -288,8 +343,6 @@ class ModelClient {
       if (limits?.context && estimate + maxTokens >= limits.context) {
         await this.warnLimit(`The chat input's UTF-8 byte-based token estimate plus requested reply reaches the published ${limits.context}-token model context; the estimate excludes message framing, is not exact, and the routed provider may have a different limit.`, onLimitWarning);
       }
-      const available = [...(searchVault ? [SEARCH_TOOL] : []), ...(askUser ? [ASK_USER_TOOL] : [])];
-      const tools = available.length && toolCount < MAX_TOOL_CALLS ? available : undefined;
       const result = ollama
         ? await jsonRequest(endpoint(s.chatUrl, "/api/chat"), "POST",
           { model: s.chatModel, messages: conversation, stream: false, truncate: false, shift: false,
@@ -299,6 +352,24 @@ class ModelClient {
             ...(maxTokens && { max_tokens: maxTokens }), ...(isOpenRouter(s.chatUrl) && {
               provider: { zdr: true, ...(tools && { require_parameters: true }) }
             }) }, s.chatKey);
+      if (typeof onUsage === "function") {
+        const usage = result.usage || (ollama ? {
+          prompt_tokens: result.prompt_eval_count,
+          completion_tokens: result.eval_count,
+          total_tokens: Number.isFinite(result.prompt_eval_count) && Number.isFinite(result.eval_count)
+            ? result.prompt_eval_count + result.eval_count : undefined
+        } : null);
+        const cost = usage?.cost;
+        await onUsage({
+          promptTokens: positiveInteger(usage?.prompt_tokens),
+          completionTokens: positiveInteger(usage?.completion_tokens),
+          totalTokens: positiveInteger(usage?.total_tokens),
+          cost: typeof cost === "number" && Number.isFinite(cost) ? cost
+            : typeof cost === "string" && cost.trim() && Number.isFinite(Number(cost)) ? Number(cost) : null,
+          contextEstimate: estimate,
+          contextLimit: limits?.context || null
+        });
+      }
       const message = ollama ? result.message : result.choices?.[0]?.message;
       const calls = message?.tool_calls;
       if (calls !== undefined && !Array.isArray(calls)) throw new Error("Chat endpoint returned invalid tool calls.");
@@ -306,8 +377,15 @@ class ModelClient {
         if (typeof message?.content !== "string" || !message.content.trim()) throw new Error("Chat endpoint returned no text.");
         return message.content;
       }
-      if (!tools) throw new Error("Chat endpoint requested an unavailable tool or exceeded the tool call limit.");
-      if (toolCount + calls.length > MAX_TOOL_CALLS) throw new Error("Chat exceeded the tool call limit.");
+      if (!tools) {
+        if (available.length && !bypassToolCallLimit && toolCount >= maxToolCalls) {
+          throw new Error(`Chat exceeded the configured tool call limit of ${maxToolCalls}.`);
+        }
+        throw new Error("Chat endpoint requested an unavailable tool.");
+      }
+      if (!bypassToolCallLimit && toolCount + calls.length > maxToolCalls) {
+        throw new Error(`Chat exceeded the configured tool call limit of ${maxToolCalls}.`);
+      }
       if (message.role !== "assistant") throw new Error("Chat endpoint returned an invalid tool call message.");
       const ids = new Set();
       const tasks = calls.map(call => {
@@ -320,9 +398,9 @@ class ModelClient {
         }
         ids.add(call.id);
         const args = toolArguments(call);
-        return call.function.name === SEARCH_TOOL.function.name
-          ? { name: SEARCH_TOOL.function.name, args: searchArguments(args) }
-          : { name: ASK_USER_TOOL.function.name, args: questionArguments(args) };
+        if (call.function.name === SEARCH_TOOL.function.name) return { name: SEARCH_TOOL.function.name, args: searchArguments(args) };
+        if (call.function.name === READ_ATTACHMENT_TOOL.function.name) return { name: READ_ATTACHMENT_TOOL.function.name, args: attachmentArguments(args) };
+        return { name: ASK_USER_TOOL.function.name, args: questionArguments(args) };
       });
       conversation.push(message);
       for (let i = 0; i < calls.length; i++) {
@@ -332,6 +410,9 @@ class ModelClient {
         if (task.name === SEARCH_TOOL.function.name) {
           content = await searchVault(task.args);
           if (typeof content !== "string") throw new Error("Vault search returned invalid results.");
+        } else if (task.name === READ_ATTACHMENT_TOOL.function.name) {
+          content = await readAttachment(task.args);
+          if (typeof content !== "string") throw new Error("Attachment read returned invalid results.");
         } else {
           content = JSON.stringify({ answer: await askUser(task.args) });
         }
@@ -343,4 +424,4 @@ class ModelClient {
   }
 }
 
-module.exports = { endpoint, jsonRequest, ModelClient };
+module.exports = { endpoint, jsonRequest, ModelClient, chatInputEstimate };

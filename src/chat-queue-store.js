@@ -1,8 +1,9 @@
 // Alternating snapshots leave the last successful write intact if a write is interrupted.
 class ChatQueueStore {
-  constructor(vault, pluginId) {
+  constructor(vault, pluginId, sessionId = "default") {
     this.adapter = vault.adapter;
-    this.base = `${vault.configDir || ".obsidian"}/plugins/${pluginId || "llms-for-obsidian"}/chat-queue`;
+    const suffix = sessionId === "default" ? "" : `-${sessionId}`;
+    this.base = `${vault.configDir || ".obsidian"}/plugins/${pluginId || "llms-for-obsidian"}/chat-queue${suffix}`;
     this.sequence = 0;
   }
   async load() {
@@ -24,12 +25,19 @@ class ChatQueueStore {
           !validMessages(record.state.messages, ["user", "assistant"]) ||
           !validMessages(record.state.transcript, ["user", "assistant", "error", "notice"]) ||
           typeof record.state.summary !== "string" ||
+          (record.state.usage !== undefined && (!record.state.usage || typeof record.state.usage !== "object")) ||
           !record.state.queue.every(job => job && typeof job.id === "string" && typeof job.question === "string" &&
             ["queued", "running", "failed"].includes(job.status) &&
             ["retrieval", "active", "none", "both"].includes(job.contextMode) &&
             (job.activeNotePath === null || typeof job.activeNotePath === "string") &&
             (job.skill === null || (job.skill && typeof job.skill === "object")) &&
             (job.toolsEnabled === undefined || typeof job.toolsEnabled === "boolean") &&
+            (job.attachments === undefined || (Array.isArray(job.attachments) && job.attachments.every(path => typeof path === "string"))) &&
+            (job.pendingResult === undefined || (job.pendingResult && typeof job.pendingResult.answer === "string" &&
+              typeof job.pendingResult.summary === "string" &&
+              validMessages(job.pendingResult.history, ["user", "assistant"]) &&
+              validMessages(job.pendingResult.interactions, ["user", "assistant"]) &&
+              typeof job.pendingResult.wasCompacted === "boolean")) &&
             typeof job.started === "boolean" && typeof job.error === "string")) {
         throw new Error(`Chat queue snapshot ${path} is invalid. Restore it before continuing.`);
       }

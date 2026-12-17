@@ -2,16 +2,22 @@
   import { MarkdownRenderer } from "obsidian";
   import { tick } from "svelte";
   import QuestionPrompt from "./QuestionPrompt.svelte";
+  import { MESSAGE_LIMIT } from "./chat-attachments";
 
-  let { session, app, owner, recommendModel } = $props();
+  let { session, app, owner, recommendModel, draft = $bindable(""), attachments = $bindable([]) } = $props();
+  const tooltipId = $props.id();
 
+  const encoder = new TextEncoder();
   let state = $state(snapshot());
-  let draft = $state("");
   let menuOpen = $state(false);
   let scroller;
   let input;
   let copied = $state(-1);
   let submitting = $state(false);
+  let toolActivityMode = $state("collapsed");
+  function utf8Bytes(text) {
+    return encoder.encode(text).length;
+  }
 
   function snapshot() {
     return {
@@ -19,7 +25,10 @@
       skillId: session.skillId, skills: session.skills, results: session.results, hasMessages: session.messages.length > 0,
       queue: session.queue.map(job => ({ ...job })), loading: session.loading, storageError: session.storageError,
       loadFailed: session.loadFailed, toolActivity: session.toolActivity, pendingQuestion: session.pendingQuestion,
-      pendingPermission: session.pendingPermission, ignoreSearchGuards: session.ignoreSearchGuards
+      pendingPermission: session.pendingPermission, ignoreSearchGuards: session.ignoreSearchGuards,
+      usage: { ...session.usage },
+      conversationBytes: utf8Bytes(session.summary || "") + session.history.reduce(
+        (total, message) => total + utf8Bytes(typeof message.content === "string" ? message.content : ""), 0)
     };
   }
   $effect(() => session.subscribe(async () => {
@@ -34,12 +43,38 @@
   });
 
   const advice = $derived(draft.trim() ? recommendModel(draft) : "");
+  const liveContextBytes = $derived(state.conversationBytes + utf8Bytes(draft));
+
+  async function saveAttachment(attachment) {
+    attachment.saving = true;
+    attachment.error = "";
+    try {
+      attachment.path = await session.createAttachment(attachment.text);
+      attachment.text = "";
+    } catch (error) {
+      attachment.error = error.message;
+    } finally { attachment.saving = false; }
+  }
+  function onPaste(event) {
+    const text = event.clipboardData?.getData("text/plain");
+    if (!text || draft.length - (input.selectionEnd - input.selectionStart) + text.length <= MESSAGE_LIMIT) return;
+    event.preventDefault();
+    const attachment = $state({ text, path: "", error: "", saving: true });
+    attachments = [...attachments, attachment];
+    saveAttachment(attachment);
+  }
 
   async function submit() {
     const text = draft;
-    if (!text.trim() || submitting || state.loading || state.storageError) return;
+    const selected = attachments.slice();
+    if ((!text.trim() && !selected.length) || selected.some(item => !item.path) || submitting || state.loading || state.storageError) return;
     submitting = true;
-    try { if (await session.send(text) && draft === text) draft = ""; }
+    try {
+      if (await session.send(text, selected.map(item => item.path))) {
+        if (draft === text) draft = "";
+        attachments = attachments.filter(item => !selected.includes(item));
+      }
+    }
     finally { submitting = false; }
   }
   function onKey(event) {
@@ -62,6 +97,28 @@
   function menu(action) { menuOpen = false; action(); }
   const contexts = [["active", "Active note"], ["retrieval", "Vault embeddings"]];
   function enabled(kind) { return state.contextMode === kind || state.contextMode === "both"; }
+  function cycleToolActivity() {
+    toolActivityMode = toolActivityMode === "visible" ? "collapsed"
+      : toolActivityMode === "collapsed" ? "hidden" : "visible";
+  }
+  function toolActivityLabel() {
+    return toolActivityMode === "visible" ? "Tool calls: visible"
+      : toolActivityMode === "collapsed" ? "Tool calls: collapsed" : "Tool calls: hidden";
+  }
+  function contextLabel(usage) {
+    if (!usage.requests) return "No completed chat request";
+    if (usage.lastPromptTokens !== null) {
+      return `${usage.lastPromptTokens} prompt tokens reported${usage.contextLimit ? ` <br> ${usage.contextLimit} published token limit` : ""}`;
+    }
+    return `${usage.contextEstimate} prompt bytes (estimate)${usage.contextLimit ? ` · ${usage.contextLimit} published token limit` : ""}`;
+  }
+  function costLabel(usage) {
+    if (usage.reportedCost === null) return "Cost unavailable";
+    return `$${usage.reportedCost.toFixed(6)} reported`;
+  }
+  function costBadge(usage) {
+    return usage.reportedCost === null ? "$:—" : `$:${usage.reportedCost.toFixed(2)}`;
+  }
 </script>
 
 <svelte:window onclick={() => (menuOpen = false)} />
@@ -73,14 +130,20 @@
       <strong>LLM Chat</strong>
       {#if state.dirty}<span class="badge" title="Unsaved changes">unsaved</span>{/if}
     </div>
+    <button class="tool-activity-mode" title="Change tool call display" onclick={cycleToolActivity}>{toolActivityLabel()}</button>
     <div class="menu-wrap">
       <button class="icon" aria-label="Conversation actions" aria-haspopup="menu" aria-expanded={menuOpen}
-        onclick={e => { e.stopPropagation(); menuOpen = !menuOpen; }}>⋯</button>
+        onclick={e => { e.stopPropagation(); menuOpen = !menuOpen; }}>
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <path d="M4 6h16M4 12h16M4 18h16" />
+        </svg>
+      </button>
       {#if menuOpen}
         <div class="menu" role="menu" tabindex="-1" onclick={e => e.stopPropagation()} onkeydown={e => e.key === "Escape" && (menuOpen = false)}>
           <button role="menuitem" disabled={state.busy || state.queue.length || state.loading || state.storageError} onclick={() => menu(() => session.compact())}>Compact conversation</button>
           <button role="menuitem" disabled={state.busy || state.queue.length || state.loading || state.storageError || !state.hasMessages} onclick={() => menu(() => session.save())}>Save archive</button>
           <button role="menuitem" disabled={state.busy || state.queue.length || state.loading || state.storageError || !state.hasMessages} onclick={() => menu(() => session.saveCopy())}>Save as new copy</button>
+          <button role="menuitem" disabled={state.busy || state.queue.length || state.loading || state.storageError || !state.hasMessages} onclick={() => menu(() => session.exportMarkdown())}>Export chat to Markdown</button>
           <button role="menuitem" disabled={state.busy || state.queue.length || state.loading || state.storageError} onclick={() => menu(() => session.restore())}>Restore archive…</button>
           <hr />
           <button role="menuitem" class="danger" disabled={state.busy || state.queue.length || state.loading || state.storageError} onclick={() => menu(() => session.clear())}>Clear conversation</button>
@@ -114,7 +177,11 @@
     {#if state.busy}
       <div class="row assistant"><div class="bubble assistant typing" aria-label="Thinking"><span></span><span></span><span></span></div></div>
     {/if}
-    {#if state.toolActivity}<div class="row notice"><div class="bubble notice">{state.toolActivity}</div></div>{/if}
+    {#if state.toolActivity && toolActivityMode === "visible"}
+      <div class="row notice"><div class="bubble notice">{state.toolActivity}</div></div>
+    {:else if state.toolActivity && toolActivityMode === "collapsed"}
+      <details class="tool-activity"><summary>Tool activity</summary><div>{state.toolActivity}</div></details>
+    {/if}
   </div>
 
   {#if state.storageError}
@@ -136,7 +203,7 @@
   {/if}
   {#if state.pendingPermission}
     <section class="queue" role="group" aria-label="Vault search permission">
-      <strong>Allow this vault search?</strong>
+      <strong>Allow this vault search or attachment read?</strong>
       <div class="plain">{state.pendingPermission.query}</div>
       <p class="muted">The query and matching excerpts may be sent to your configured providers.</p>
       <button onclick={() => session.decideSearchPermission(true)}>Allow search</button>
@@ -177,6 +244,26 @@
   {/if}
 
   <footer>
+    <section class="usage-tracker" aria-label="Chat context and usage">
+      <div class="stat">
+        <button class="stat-button" aria-describedby="{tooltipId}-context">Context · {liveContextBytes} bytes</button>
+        <div class="stat-tooltip" id="{tooltipId}-context" role="tooltip">
+          <strong>Live local text estimate: {liveContextBytes} UTF-8 bytes</strong>
+          <span>Draft, current history message text, and summary only. Excludes selected vault context, retrieval, system instructions, tool schemas, message framing, and queued messages. Automatic compaction may change the history sent.</span>
+          <strong>Last chat request</strong>
+          <span>{contextLabel(state.usage)}</span>
+          <strong>Usage</strong>
+          <span>{state.usage.totalTokens ? `${state.usage.totalTokens} reported tokens` : "Provider usage unavailable"} · {state.usage.requests} request{state.usage.requests === 1 ? "" : "s"}</span>
+        </div>
+      </div>
+      <div class="stat">
+        <button class="stat-button cost" aria-label="Chat cost: {costLabel(state.usage)}" aria-describedby="{tooltipId}-cost">{costBadge(state.usage)}</button>
+        <div class="stat-tooltip" id="{tooltipId}-cost" role="tooltip">
+          <strong>Reported Chat Costs</strong>
+          <span>{costLabel(state.usage)}. <br>Includes chat and compaction requests only.</span>
+        </div>
+      </div>
+    </section>
     <div class="chips">
       <div class="segmented" role="group" aria-label="Chat context">
         {#each contexts as [value, label]}
@@ -194,10 +281,27 @@
       </select>
     </div>
     <div class="composer">
-      <textarea rows="1" aria-label="Chat message" placeholder="Message your vault…" bind:value={draft} onkeydown={onKey} bind:this={input}></textarea>
+      {#each attachments as attachment, index}
+        <div class="attachment">
+          {#if attachment.path}
+            <span>{attachment.path}</span>
+          {:else if attachment.saving}
+            <span>Saving pasted text as a Markdown note…</span>
+          {:else}
+            <span role="alert">Could not save paste: {attachment.error}. The paste is retained only while this panel stays open.</span>
+            <button type="button" onclick={() => saveAttachment(attachment)}>Retry</button>
+          {/if}
+          <button type="button" aria-label="Remove attachment {index + 1}" onclick={() => attachments = attachments.filter(item => item !== attachment)}>Remove</button>
+        </div>
+      {/each}
+      {#if attachments.length}
+        <span class="attachment-notice">Attachments will be indexed with your configured embedding provider before sending. Retrieval is enabled for this message.</span>
+      {/if}
+      <textarea rows="1" aria-label="Chat message" placeholder="Message your vault…" maxlength={MESSAGE_LIMIT} bind:value={draft} onpaste={onPaste} onkeydown={onKey} bind:this={input}></textarea>
       <div class="actions">
+        <span class="character-count">{draft.length} / {MESSAGE_LIMIT}</span>
         <button class="ghost" disabled={state.busy || !draft.trim()} title="Search note text for this phrase" onclick={() => session.search(draft)}>Search notes</button>
-        <button class="send" disabled={submitting || state.loading || state.storageError || !draft.trim()} onclick={submit}>{state.busy || state.queue.length ? "Queue" : "Send"}</button>
+        <button class="send" disabled={submitting || state.loading || state.storageError || (!draft.trim() && !attachments.length) || attachments.some(item => !item.path)} onclick={submit}>{state.busy || state.queue.length ? "Queue" : "Send"}</button>
       </div>
     </div>
     {#if advice}<p class="advice">{advice}</p>{/if}
@@ -222,6 +326,13 @@
   .menu button:disabled { opacity: 0.45; cursor: default; }
   .menu .danger { color: var(--text-error); }
   .menu hr { margin: 4px 0; border: none; border-top: 1px solid var(--background-modifier-border); }
+
+  .tool-activity-mode { background: transparent; box-shadow: none; border: none; height: auto; padding: 4px 6px;
+    color: var(--text-muted); font-size: var(--font-ui-smaller); cursor: pointer; }
+  .tool-activity { align-self: center; max-width: 94%; color: var(--text-muted); font-size: var(--font-ui-small);
+    border: 1px solid var(--background-modifier-border); border-radius: 8px; padding: 5px 8px; }
+  .tool-activity summary { cursor: pointer; }
+  .tool-activity div { padding-top: 4px; }
 
   .transcript { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 12px 4px; }
   .empty { margin: auto; text-align: center; max-width: 260px; color: var(--text-muted); }
@@ -262,6 +373,18 @@
   .queue-error, .storage-error { color: var(--text-error); }
 
   footer { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--background-modifier-border); }
+  .usage-tracker { position: relative; display: flex; align-items: center; gap: 6px; }
+  .stat-button { height: 28px; padding: 0 10px; border: 1px solid var(--background-modifier-border); border-radius: 999px;
+    background: var(--background-secondary); box-shadow: none; color: var(--text-muted); font-size: var(--font-ui-smaller); }
+  .stat-button:hover, .stat-button:focus-visible { color: var(--text-normal); border-color: var(--interactive-accent); }
+  .stat-button.cost { min-width: 28px; color: var(--text-accent); font-variant-numeric: tabular-nums; }
+  .stat-tooltip { display: none; position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 20; width: min(320px, 100%);
+    box-sizing: border-box; flex-direction: column; gap: 4px; padding: 10px; border: 1px solid var(--background-modifier-border);
+    border-radius: 8px; background: var(--background-primary); box-shadow: var(--shadow-s); color: var(--text-muted);
+    font-size: var(--font-ui-smaller); line-height: 1.4; overflow-wrap: anywhere; }
+  .stat-tooltip strong { color: var(--text-normal); }
+  .stat:hover .stat-tooltip, .stat:focus-within .stat-tooltip { display: flex; }
+  .usage-tracker:has(.stat:hover) .stat:not(:hover) .stat-tooltip { display: none; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .segmented { display: inline-flex; background: var(--background-secondary); border-radius: 8px; padding: 2px; }
   .segmented button { background: transparent; box-shadow: none; border: none; height: auto; padding: 3px 9px; font-size: var(--font-ui-smaller); color: var(--text-muted); border-radius: 6px; cursor: pointer; }
@@ -274,6 +397,11 @@
   textarea { width: 100%; resize: none; border: none; background: transparent; box-shadow: none; padding: 2px 4px; max-height: 200px; }
   textarea:focus { box-shadow: none; }
   .actions { display: flex; justify-content: flex-end; gap: 6px; }
+  .character-count { margin-right: auto; align-self: center; color: var(--text-muted); font-size: var(--font-ui-smaller); }
+  .attachment { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--font-ui-smaller); }
+  .attachment span { flex: 1; overflow-wrap: anywhere; }
+  .attachment button { height: auto; padding: 3px 6px; }
+  .attachment-notice { color: var(--text-muted); font-size: var(--font-ui-smaller); }
   .ghost { background: transparent; box-shadow: none; color: var(--text-muted); }
   .send { background: var(--interactive-accent); color: var(--text-on-accent); }
   .send:disabled { opacity: 0.5; }

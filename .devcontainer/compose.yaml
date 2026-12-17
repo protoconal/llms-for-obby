@@ -1,0 +1,8 @@
+services:
+  devcontainer:
+    build:
+      context: .
+      dockerfile: .devcontainer/Dockerfile
+    volumes:
+      - .:/workspaces/llms-for-obsidian:cached
+    command: sleep infinity

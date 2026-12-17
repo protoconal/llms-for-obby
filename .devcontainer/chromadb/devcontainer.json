@@ -1,0 +1,17 @@
+{
+    "name": "Obsidian with ChromaDB",
+    "dockerComposeFile": ["../../compose.yaml", "../compose.yaml"],
+    "service": "devcontainer",
+    "runServices": ["devcontainer", "chromadb"],
+    "workspaceFolder": "/workspaces/llms-for-obsidian",
+    "remoteUser": "node",
+    "postCreateCommand": "npm ci && npm run test:setup",
+    "postStartCommand": "bash scripts/start-vnc.sh",
+    "remoteEnv": {
+        "DISPLAY": ":99"
+    },
+    "forwardPorts": [6080],
+    "portsAttributes": {
+        "6080": { "label": "Obsidian test desktop", "onAutoForward": "silent" }
+    }
+}

@@ -1,0 +1,11 @@
+{
+    "build": {
+        "dockerfile": ".devcontainer/Dockerfile"
+    },
+    "remoteUser": "node",
+    "postCreateCommand": "npm ci",
+    "forwardPorts": [6080],
+    "portsAttributes": {
+        "6080": { "label": "Obsidian test desktop", "onAutoForward": "silent" }
+    }
+}

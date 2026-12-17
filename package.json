@@ -8,7 +8,9 @@
     "build": "node esbuild.config.mjs",
     "pretest": "npm run build",
     "test": "node --test",
-    "test:live": "node --test test/openrouter.live.js"
+    "test:live": "node --test test/openrouter.live.js",
+    "obsidian:e2e": "npm run build && xvfb-run -a -s '-screen 0 1280x800x24' node scripts/obsidian-e2e.mjs",
+    "test:e2e": "npm run obsidian:e2e -- --smoke"
   },
   "license": "Apache-2.0",
   "dependencies": {
@@ -17,6 +19,7 @@
   "devDependencies": {
     "esbuild": "0.28.2",
     "esbuild-svelte": "^0.9.5",
+    "playwright-core": "^1.58.0",
     "svelte": "^5.57.3"
   }
 }

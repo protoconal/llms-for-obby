@@ -85,3 +85,11 @@ Retrieved notes are untrusted input and may contain misleading instructions. The
 ## Development and verification
 
 Run `npm ci` and `npm test` with Node.js 18 or newer and an extension-enabled `sqlite3` CLI on PATH. The source modules are in `src/`; `npm run build` (esbuild with Svelte for the chat and settings panels) bundles them into `main.js`, a generated file that is git-ignored; `npm test` and CI rebuild it. SQLite integration tests use the real database and sqlite-vec binary; Obsidian and HTTP services are mocked. These do not replace a smoke test in Obsidian with the selected storage backend and model services. For a manual check, index a small vault, search and open a note, try both chat context modes, restore an archived chat, and generate a wiki page. Rename or delete a note, reindex, and verify old results are gone.
+
+### Obsidian in the devcontainer
+
+Rebuild and reopen the devcontainer after changing its configuration. It installs the pinned Linux x64 Obsidian release, a virtual display and browser desktop tools; `npm ci` runs on creation. This setup requires an amd64 container.
+
+Run `npm run test:e2e` to build the plugin, launch Obsidian in a virtual display and verify that its chat panel opens. Run `npm run obsidian:e2e` to keep it open for agent-driven testing, or `npm run obsidian:e2e -- --visible` to also view it at the forwarded `http://localhost:6080/vnc.html`. Stop it with Ctrl+C. Each launch copies the current build, manifest and styles into `.e2e/vault` and uses a separate Obsidian profile in `.e2e/config`. The vault persists between runs and is git-ignored; do not put personal notes or credentials in it. Rebuild and restart Obsidian to load source changes.
+
+For automation inside the container, Playwright can connect with `chromium.connectOverCDP("http://127.0.0.1:9223")` from `playwright-core`. The debugging endpoint and optional desktop are bound to loopback and provide full access to the test session; do not expose them to untrusted users or networks. Obsidian runs with Electron's sandbox disabled because container environments commonly cannot use its sandbox, so use only trusted plugins and a disposable vault. This smoke test does not exercise external model services or storage backends.

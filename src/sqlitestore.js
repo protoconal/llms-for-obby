@@ -25,7 +25,9 @@ class SQLiteStore {
   cliPath() {
     const path = require("node:path"), fs = require("node:fs");
     const bundled = path.join(path.dirname(this.databasePath), "bin", process.platform === "win32" ? "sqlite3.exe" : "sqlite3");
-    return fs.existsSync(bundled) ? bundled : "sqlite3";
+    const cli = fs.existsSync(bundled) ? bundled : "sqlite3";
+    // Normalize paths to forward slashes for cross-platform consistency
+    return cli.replace(/\\/g, "/");
   }
   // Resolve sqlite-vec from the plugin folder (where node_modules is installed), then fall back to normal resolution.
   extensionPath() {
@@ -41,7 +43,8 @@ class SQLiteStore {
       }
     }
     if (/[\r\n]/.test(extension)) throw new Error("Invalid sqlite-vec installation path.");
-    return extension;
+    // Normalize paths to forward slashes for cross-platform consistency
+    return extension.replace(/\\/g, "/");
   }
   server() {
     return sqliteManager.acquire({ cli: this.cliPath(), extension: this.extensionPath(), databasePath: this.databasePath });

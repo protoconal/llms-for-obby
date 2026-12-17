@@ -3,3 +3,5 @@ node_modules/
 coverage/
 main.js
 .e2e/
+test-data/
+

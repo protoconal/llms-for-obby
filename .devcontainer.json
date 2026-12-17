@@ -3,7 +3,11 @@
         "dockerfile": ".devcontainer/Dockerfile"
     },
     "remoteUser": "node",
-    "postCreateCommand": "npm ci",
+    "postCreateCommand": "npm ci && npm run test:setup",
+    "postStartCommand": "bash scripts/start-vnc.sh",
+    "remoteEnv": {
+        "DISPLAY": ":99"
+    },
     "forwardPorts": [6080],
     "portsAttributes": {
         "6080": { "label": "Obsidian test desktop", "onAutoForward": "silent" }

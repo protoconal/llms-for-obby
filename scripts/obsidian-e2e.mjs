@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { mkdir, copyFile, writeFile, access } from "node:fs/promises";
+import { mkdir, copyFile, writeFile, access, readFile, unlink } from "node:fs/promises";
+import net from "node:net";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
@@ -12,6 +13,7 @@ const config = path.join(state, "config");
 const visible = process.argv.includes("--visible");
 const smoke = process.argv.includes("--smoke");
 const children = [];
+let stopping = false;
 
 function start(command, args, options = {}) {
   const child = spawn(command, args, { stdio: "inherit", ...options });
@@ -25,8 +27,57 @@ function start(command, args, options = {}) {
 }
 
 function cleanup() {
+  stopping = true;
   for (const child of children) {
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+  }
+}
+
+async function checkPort(port) {
+  await new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", () => server.close(resolve));
+  });
+}
+
+async function checkDesktopSocket() {
+  await new Promise((resolve, reject) => {
+    const socket = new WebSocket("ws://127.0.0.1:6080/websockify");
+    const timer = setTimeout(() => {
+      socket.close();
+      reject(new Error("Timed out connecting to the desktop"));
+    }, 1000);
+    socket.addEventListener("message", () => {
+      clearTimeout(timer);
+      socket.close();
+      resolve();
+    }, { once: true });
+    socket.addEventListener("error", () => {
+      clearTimeout(timer);
+      reject(new Error("Could not connect to the desktop"));
+    }, { once: true });
+    socket.addEventListener("close", () => {
+      clearTimeout(timer);
+      reject(new Error("Desktop connection closed before receiving a greeting"));
+    }, { once: true });
+  });
+}
+
+async function waitForDesktop(vnc, web) {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    if (vnc.exitCode !== null || vnc.signalCode !== null || web.exitCode !== null || web.signalCode !== null) {
+      throw new Error("The browser desktop server exited unexpectedly.");
+    }
+    try {
+      const response = await fetch("http://127.0.0.1:6080/vnc.html", { signal: AbortSignal.timeout(1000) });
+      if (!response.ok) throw new Error(`Desktop returned HTTP ${response.status}`);
+      await checkDesktopSocket();
+      return;
+    } catch (error) {
+      if (attempt === 49) throw new Error(`Browser desktop did not become ready: ${error.message}`);
+      await delay(200);
+    }
   }
 }
 
@@ -34,7 +85,11 @@ async function connect(app) {
   for (let attempt = 0; attempt < 120; attempt++) {
     if (app.exitCode !== null || app.signalCode !== null) throw new Error("Obsidian exited before becoming ready.");
     try {
-      return await chromium.connectOverCDP("http://127.0.0.1:9223", { timeout: 1000 });
+      const port = (await readFile(path.join(config, "obsidian", "DevToolsActivePort"), "utf8")).split("\n")[0];
+      if (!/^\d+$/.test(port)) throw new Error("Invalid debugging port");
+      const endpoint = `http://127.0.0.1:${port}`;
+      const browser = await chromium.connectOverCDP(endpoint, { timeout: 1000 });
+      return { browser, endpoint };
     } catch (error) {
       if (attempt === 119) throw new Error(`Obsidian debugging endpoint did not become ready: ${error.message}`);
       await delay(500);
@@ -50,6 +105,9 @@ async function main() {
   await writeFile(path.join(config, "obsidian", "obsidian.json"), JSON.stringify({
     vaults: { e2e: { path: vault, ts: Date.now(), open: true } }
   }));
+  try { await unlink(path.join(config, "obsidian", "DevToolsActivePort")); } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
   const note = path.join(vault, "E2E test note.md");
   try { await access(note); } catch (error) {
     if (error.code !== "ENOENT") throw error;
@@ -57,15 +115,27 @@ async function main() {
   }
 
   if (visible) {
+    await checkPort(5900);
+    await checkPort(6080);
     start("fluxbox", []);
-    start("x11vnc", ["-display", process.env.DISPLAY, "-localhost", "-forever", "-shared", "-rfbport", "5900"]);
-    start("websockify", ["--web", "/usr/share/novnc", "127.0.0.1:6080", "127.0.0.1:5900"]);
+    const vnc = start("x11vnc", ["-display", process.env.DISPLAY, "-localhost", "-forever", "-shared", "-rfbport", "5900"]);
+    const web = start("websockify", ["--web", "/usr/share/novnc", "127.0.0.1:6080", "127.0.0.1:5900"]);
+    for (const child of [vnc, web]) {
+      child.once("exit", () => {
+        if (!stopping) {
+          console.error("Browser desktop server exited unexpectedly.");
+          process.exitCode = 1;
+          cleanup();
+        }
+      });
+    }
+    await waitForDesktop(vnc, web);
     console.log("Test desktop: http://localhost:6080/vnc.html");
   }
-  const app = start("obsidian", ["--no-sandbox", "--disable-gpu", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=9223"], {
+  const app = start("obsidian", ["--no-sandbox", "--disable-gpu", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0"], {
     env: { ...process.env, XDG_CONFIG_HOME: config }
   });
-  const browser = await connect(app);
+  const { browser, endpoint } = await connect(app);
   const context = browser.contexts()[0];
   if (!context) throw new Error("Obsidian did not expose a browser context.");
   let page;
@@ -75,14 +145,24 @@ async function main() {
     await delay(500);
   }
   if (!page) throw new Error("Obsidian vault window did not appear.");
-  await page.locator('[aria-label="Open LLM chat"]').first().click({ timeout: 30000 });
-  await page.getByText("Search vault text", { exact: true }).waitFor({ timeout: 30000 });
+  try {
+    const ribbon = page.locator('[aria-label="Open LLM chat"]').first();
+    const trust = page.getByRole("button", { name: "Trust author and enable plugins" });
+    await ribbon.or(trust).first().waitFor({ timeout: 30000 });
+    if (await trust.isVisible()) await trust.click();
+    await ribbon.click({ timeout: 30000 });
+    await page.getByRole("button", { name: "Search notes", exact: true }).waitFor({ timeout: 30000 });
+  } catch (error) {
+    await page.screenshot({ path: path.join(state, "failure.png") });
+    console.error("Obsidian window text:", (await page.locator("body").innerText()).slice(0, 2000));
+    throw error;
+  }
   console.log("Obsidian plugin chat opened successfully.");
   if (smoke) {
     await browser.close();
     return;
   }
-  console.log("Agent CDP endpoint: http://127.0.0.1:9223 (inside the container). Press Ctrl+C to stop.");
+  console.log(`Agent CDP endpoint: ${endpoint} (inside the container). Press Ctrl+C to stop.`);
   await new Promise(resolve => app.once("exit", resolve));
   await browser.close();
 }

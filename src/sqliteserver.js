@@ -24,8 +24,9 @@ class SQLiteServer {
   }
   start() {
     if (this.child) return;
-    const quoted = this.extension.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-    const child = spawn(this.cli, ["-batch", "-bail", "-json", "-cmd", ".timeout 5000", "-cmd", `.load "${quoted}"`, this.databasePath], { windowsHide: true });
+    // Properly escape the extension path for use in sqlite3 .load command
+    const escapedPath = this.extension.replace(/"/g, '""');
+    const child = spawn(this.cli, ["-batch", "-bail", "-json", "-cmd", ".timeout 5000", "-cmd", `.load "${escapedPath}"`, this.databasePath], { windowsHide: true });
     this.child = child;
     this.startedAt = Date.now();
     this.stderr = "";

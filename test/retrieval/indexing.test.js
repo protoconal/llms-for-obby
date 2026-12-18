@@ -1,0 +1,309 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { response, mockVault, LLMPlugin, h, obsidian, api: { DEFAULTS, ChromaStore, KnowledgeBase, IndexJobs, chunkNote } } = require("../../test-support/plugin-harness");
+const { requireWithMocks } = require("../../test-support/obsidian-mock");
+
+test("Chroma v2 adapter creates, lists, upserts, searches and deletes", async () => {
+  h.requests = [];
+  h.respond = options => {
+    if (options.url.endsWith("/collections")) return response({ id: "collection-id" });
+    if (options.url.endsWith("/get")) return response({ ids: ["a"], metadatas: [{ path: "a.md" }] });
+    if (options.url.endsWith("/query")) return response({ documents: [["text"]], metadatas: [[{ path: "a.md" }]] });
+    return response({});
+  };
+  const store = new ChromaStore({ ...DEFAULTS });
+  assert.deepEqual(await store.list(), [{ id: "a", path: "a.md" }]);
+  await store.upsert([{ id: "a", path: "a.md", text: "text" }], [[1]]);
+  assert.deepEqual(await store.search([1]), [{ path: "a.md", text: "text" }]);
+  await store.delete(["a"]);
+  assert.equal(h.requests.filter(r => r.url.endsWith("/collections")).length, 1);
+  assert.match(h.requests[0].url, /\/api\/v2\/tenants\/default_tenant\/databases\/default_database\/collections$/);
+  assert.deepEqual(JSON.parse(h.requests[2].body).embeddings, [[1]]);
+  assert.deepEqual(JSON.parse(h.requests[4].body).ids, ["a"]);
+});
+
+test("index updates chunks, removes stale and deleted notes, and searches", async () => {
+  const entries = [{ id: "a.md:0", path: "a.md" }, { id: "a.md:1500", path: "a.md" },
+    { id: "deleted.md:0", path: "deleted.md" }, { id: "foreign" }];
+  const calls = [];
+  const vault = { getMarkdownFiles: () => [{ path: "a.md" }, { path: "empty.md" }],
+    cachedRead: async f => f.path === "a.md" ? "updated" : "" };
+  const models = { embed: async texts => texts.map(() => [1, 2]) };
+  const store = {
+    list: async () => entries,
+    upsert: async (chunks, vectors) => calls.push({ chunks, vectors }),
+    delete: async ids => calls.push({ ids }),
+    search: async vector => [{ text: String(vector), path: "a.md" }]
+  };
+  const kb = new KnowledgeBase(vault, models, store);
+  assert.equal(await kb.index(), 2);
+  assert.deepEqual(calls[0], { chunks: [{ id: "a.md:0", path: "a.md", text: "updated" }], vectors: [[1, 2]] });
+  assert.deepEqual(calls.flatMap(c => c.ids || []), ["a.md:1500", "deleted.md:0"]);
+  assert.deepEqual(await kb.search("question"), [{ text: "1,2", path: "a.md" }]);
+  assert.equal(chunkNote("long.md", "x".repeat(1501)).length, 2);
+});
+
+test("chunkNote splits on sentences, then commas, then words, then characters", () => {
+  const sentence = "S".repeat(998) + ". ";
+  const sentences = chunkNote("s.md", sentence.repeat(3));
+  assert.deepEqual(sentences.map(c => c.text), [sentence, sentence, sentence]);
+
+  const clause = "c".repeat(998) + ", ";
+  assert.deepEqual(chunkNote("c.md", clause.repeat(3)).map(c => c.text), [clause, clause, clause]);
+
+  const words = chunkNote("w.md", "word ".repeat(700));
+  assert.ok(words.length > 1);
+  assert.ok(words.every(c => c.text.length <= 1500 && c.text.endsWith(" ")));
+
+  const hard = chunkNote("h.md", "x".repeat(3100));
+  assert.deepEqual(hard.map(c => c.id), ["h.md:0", "h.md:1500", "h.md:3000"]);
+
+  const emoji = chunkNote("e.md", "x".repeat(1499) + "😀".repeat(10));
+  assert.equal(emoji.map(c => c.text).join(""), "x".repeat(1499) + "😀".repeat(10));
+  assert.ok(emoji.every(c => !/[\uD800-\uDBFF]$/.test(c.text) && !/^[\uDC00-\uDFFF]/.test(c.text)));
+});
+
+test("failed embedding does not delete existing chunks", async () => {
+  const deleted = [];
+  const kb = new KnowledgeBase({ getMarkdownFiles: () => [{ path: "a.md" }], cachedRead: async () => "text" },
+    { embed: async () => { throw new Error("offline"); } },
+    { list: async () => [{ id: "a.md:0", path: "a.md" }], delete: async ids => deleted.push(ids) });
+  await assert.rejects(kb.index(), /offline/);
+  assert.deepEqual(deleted, []);
+});
+
+test("index batches long notes and preserves chunk order", async () => {
+  for (const count of [512, 755]) {
+    const text = Array.from({ length: count }, (_, i) => String(i).padEnd(1500, "x")).join("");
+    const batches = [];
+    let stored;
+    const kb = new KnowledgeBase({ getMarkdownFiles: () => [{ path: "long.md" }], cachedRead: async () => text },
+      { embed: async texts => { batches.push(texts.length); return texts.map(t => [parseInt(t, 10)]); } },
+      { list: async () => [], upsert: async (chunks, vectors) => { stored = { chunks, vectors }; }, delete: async () => {} });
+    await kb.index();
+    assert.deepEqual(batches, count === 512 ? [512] : [512, 243]);
+    assert.equal(stored.chunks.length, count);
+    assert.deepEqual(stored.vectors.map(v => v[0]), Array.from({ length: count }, (_, i) => i));
+  }
+});
+
+test("a later embedding batch failure leaves the existing note and fingerprint unchanged", async () => {
+  const state = { files: { "long.md": [1, 1] } };
+  const changes = [];
+  let calls = 0;
+  const kb = new KnowledgeBase(
+    { getMarkdownFiles: () => [{ path: "long.md", stat: { mtime: 2, size: 2 } }], cachedRead: async () => "x".repeat(1500 * 513) },
+    { embed: async texts => { if (++calls === 2) throw Error("offline"); return texts.map(() => [1]); } },
+    { list: async () => [{ id: "long.md:0", path: "long.md" }],
+      upsert: async () => changes.push("upsert"), delete: async () => changes.push("delete") });
+  await assert.rejects(kb.index({ state }), /offline/);
+  assert.equal(calls, 2);
+  assert.deepEqual(changes, []);
+  assert.deepEqual(state.files["long.md"], [1, 1]);
+});
+
+test("embedding diagnostics report batch failures without logging note text", async t => {
+  const logs = [];
+  t.mock.method(console, "info", message => logs.push(message));
+  t.mock.method(console, "error", message => logs.push(message));
+  const secretText = "sensitive note contents";
+  const kb = new KnowledgeBase(
+    { getMarkdownFiles: () => [{ path: "private-name.md" }], cachedRead: async () => secretText },
+    { embed: async () => { throw Error(`HTTP 400: ${secretText}`); } },
+    { list: async () => [], upsert: async () => {}, delete: async () => {} });
+  await assert.rejects(kb.index(), /HTTP 400/);
+  assert.ok(logs.some(line => line.includes("Embedding batch started") && line.includes('"batchSize":1')));
+  assert.ok(logs.some(line => line.includes("Embedding batch failed") && line.includes('"httpStatus":400')));
+  assert.ok(logs.every(line => !line.includes(secretText) && !line.includes("private-name.md")));
+});
+
+test("index jobs track completed, failed and unstarted notes", async () => {
+  const jobs = new IndexJobs();
+  const states = [];
+  jobs.subscribe(job => { if (job) states.push([job.path, job.status]); });
+  const files = ["a.md", "b.md", "c.md"].map(path => ({ path }));
+  const kb = new KnowledgeBase({ getMarkdownFiles: () => files, cachedRead: async file => file.path },
+    { embed: async texts => { if (texts[0] === "b.md") throw Error("offline"); return [[1]]; } },
+    { list: async () => [], upsert: async () => {}, delete: async () => {} }, jobs);
+  await assert.rejects(kb.index(), /offline/);
+  assert.deepEqual(jobs.items.map(job => job.status), ["completed", "failed", "not started"]);
+  assert.match(jobs.items[1].error, /offline/);
+  assert.deepEqual(states, [["a.md", "running"], ["a.md", "saving"],
+    ["b.md", "running"], ["b.md", "failed"], ["c.md", "not started"], ["a.md", "completed"]]);
+});
+
+test("index jobs retain the actual destination until the next run", async () => {
+  const plugin = new LLMPlugin();
+  plugin.settings = { ...DEFAULTS, vectorStore: "chroma", chromaUrl: "http://chromadb:8000",
+    chromaTenant: "tenant", chromaDatabase: "database", collection: "first" };
+  plugin.indexJobs = new IndexJobs();
+  const vault = mockVault();
+  vault.getMarkdownFiles = () => [{ path: "a.md", stat: { mtime: 1, size: 4 } }];
+  vault.cachedRead = async () => "text";
+  plugin.app = { vault };
+  plugin.manifest = { id: "llms-for-obsidian" };
+  h.respond = options => {
+    if (options.url.endsWith("/collections")) return response({ id: "collection-id" });
+    if (options.url.endsWith("/get")) return response({ ids: [], metadatas: [] });
+    if (options.url.endsWith("/api/embed")) {
+      plugin.settings.vectorStore = "local";
+      plugin.settings.collection = "second";
+      return response({ embeddings: [[1]] });
+    }
+    if (options.url.endsWith("/upsert")) return response({});
+    throw new Error(`Unexpected request: ${options.url}`);
+  };
+  await plugin.runIndex();
+  assert.equal(plugin.indexJobs.items[0].status, "completed");
+  assert.equal(plugin.indexJobs.destination,
+    "ChromaDB (http://chromadb:8000, tenant: tenant, database: database, collection: first)");
+
+  await plugin.runIndex();
+  assert.equal(plugin.indexJobs.items[0].status, "completed");
+  assert.equal(plugin.indexJobs.destination,
+    "Built-in (.obsidian/plugins/llms-for-obsidian/vectors.json, collection: second)");
+
+  await plugin.runIndex();
+  assert.equal(plugin.indexJobs.items.length, 0);
+  assert.match(plugin.indexJobs.destination, /Built-in .*collection: second/);
+});
+
+test("jobs view displays the destination even when no notes changed", async () => {
+  const { JobsView } = requireWithMocks("src/retrieval/jobs", { obsidian });
+  const jobs = new IndexJobs();
+  jobs.begin([], "SQLite (/vault/vectors.sqlite3, collection: notes)");
+  const text = [];
+  const view = new JobsView(null, jobs);
+  view.contentEl = {
+    empty() { text.length = 0; },
+    createEl(tag, options) { text.push(options.text); }
+  };
+  await view.onOpen();
+  assert.ok(text.includes("Destination: SQLite (/vault/vectors.sqlite3, collection: notes)"));
+  assert.ok(text.includes("No embedding jobs in the current run."));
+  await view.onClose();
+});
+
+test("scheduled indexing skips matching files and continues without opening approvals", async () => {
+  const plugin = new LLMPlugin();
+  plugin.settings = { ...DEFAULTS, vectorStore: "local", embeddingProvider: "openai",
+    embeddingUrl: "https://embed.example.com/v1", piiScanEnabled: false,
+    piiRules: [{ id: "secret", name: "Secret", pattern: "SECRET", targets: ["all_vault_content"] }] };
+  plugin.indexJobs = new IndexJobs();
+  const vault = mockVault();
+  vault.getMarkdownFiles = () => ["sensitive.md", "plain.md"].map(path => ({ path, stat: { mtime: 1, size: 1 } }));
+  vault.cachedRead = async file => file.path === "sensitive.md" ? "SECRET" : "ordinary";
+  plugin.app = { vault };
+  plugin.manifest = { id: "llms-for-obsidian" };
+  plugin.openJobs = () => { throw new Error("scheduled indexing should not open a view"); };
+  h.requests = [];
+  h.respond = options => {
+    if (options.url.endsWith("/embeddings")) return response({ data: [{ index: 0, embedding: [1] }] });
+    throw new Error(`Unexpected request: ${options.url}`);
+  };
+  await plugin.runIndex({ auto: true });
+  assert.deepEqual(plugin.indexJobs.items.map(item => item.status), ["skipped", "completed"]);
+  const requests = h.requests.filter(request => request.url.endsWith("/embeddings"));
+  assert.equal(requests.length, 1);
+  assert.deepEqual(JSON.parse(requests[0].body).input, ["ordinary"]);
+  assert.equal(plugin.indexState.files["sensitive.md"], undefined);
+});
+
+test("unloading during view activation denies an embedding approval", async () => {
+  const plugin = new LLMPlugin();
+  plugin.indexJobs = new IndexJobs();
+  let finishOpening;
+  plugin.openJobs = () => new Promise(resolve => { finishOpening = resolve; });
+  const approval = plugin.requestEmbeddingApproval({ source: { type: "query" }, rules: [] });
+  plugin.onunload();
+  plugin.indexJobs.views = 1;
+  finishOpening();
+  assert.equal(await approval, false);
+  assert.equal(plugin.indexJobs.pendingApprovals.length, 0);
+});
+
+test("index flush failure invalidates completed jobs and restores fingerprints", async () => {
+  const jobs = new IndexJobs();
+  const state = { files: { "a.md": [1, 1], "removed.md": [1, 1] } };
+  const kb = new KnowledgeBase({ getMarkdownFiles: () => [{ path: "a.md", stat: { mtime: 2, size: 2 } }],
+    cachedRead: async () => "updated" }, { embed: async () => [[1]] },
+  { list: async () => [], upsert: async () => {}, delete: async () => {}, flush: async () => { throw Error("disk full"); } }, jobs);
+  await assert.rejects(kb.index({ state }), /disk full/);
+  assert.deepEqual(state.files, { "a.md": [1, 1], "removed.md": [1, 1] });
+  assert.equal(jobs.items[0].status, "failed");
+  assert.match(jobs.items[0].error, /disk full/);
+});
+
+test("archive paths are excluded and previously indexed chat chunks are removed", async () => {
+  const deleted = [], embedded = [], read = [];
+  const files = [{ path: "LLM Chat Archives/old.md" }, { path: "LLM Chat Archives/nested/a.md" },
+    { path: "LLM Chat Archives elsewhere.md" }, { path: "note.md" }];
+  const vault = { getMarkdownFiles: () => files, cachedRead: async f => { read.push(f.path); return "note"; } };
+  const store = {
+    list: async () => [{ id: "archive", path: "LLM Chat Archives/old.md" }],
+    delete: async ids => deleted.push(...ids),
+    upsert: async () => {},
+    search: async () => [{ path: "LLM Chat Archives/old.md", text: "private" }, { path: "note.md", text: "note" }]
+  };
+  const kb = new KnowledgeBase(vault, { embed: async texts => { embedded.push(...texts); return texts.map(() => [1]); } }, store);
+  assert.equal(await kb.index(), 2);
+  assert.deepEqual(read, ["LLM Chat Archives elsewhere.md", "note.md"]);
+  assert.ok(deleted.includes("archive"));
+  assert.deepEqual(await kb.search("question"), [{ path: "note.md", text: "note" }]);
+});
+
+test("incremental index re-embeds only files whose stat changed and drops removed paths", async () => {
+  const embedded = [], deleted = [];
+  let files = [{ path: "a.md", stat: { mtime: 1, size: 5 } }, { path: "b.md", stat: { mtime: 1, size: 5 } }];
+  const vault = { getMarkdownFiles: () => files, cachedRead: async f => "text " + f.path };
+  const models = { embed: async texts => { embedded.push(...texts); return texts.map(() => [1]); } };
+  let listed = 0;
+  const store = { list: async () => { listed++; return [{ id: "gone.md:0", path: "gone.md" }]; }, upsert: async () => {}, delete: async ids => deleted.push(...ids), search: async () => [] };
+  const kb = new KnowledgeBase(vault, models, store);
+  const state = { files: { "gone.md": [1, 1] } };
+  await kb.index({ state });
+  assert.equal(kb.changed, 2);
+  assert.deepEqual(state.files, { "a.md": [1, 5], "b.md": [1, 5] });
+  assert.deepEqual(deleted, ["gone.md:0"]);
+  embedded.length = 0; listed = 0;
+  await kb.index({ state });
+  assert.equal(kb.changed, 0);
+  assert.equal(listed, 0);
+  files = [{ path: "a.md", stat: { mtime: 2, size: 5 } }, files[1]];
+  await kb.index({ state });
+  assert.deepEqual(embedded, ["text a.md"]);
+  embedded.length = 0;
+  await kb.index({ state, full: true });
+  assert.equal(embedded.length, 2);
+});
+
+test("built-in LocalStore persists, searches, isolates signatures and resets", async () => {
+  const { LocalStore } = LLMPlugin.test;
+  const files = {};
+  const adapter = { read: async p => { if (!(p in files)) throw new Error("ENOENT"); return files[p]; }, write: async (p, d) => { files[p] = d; } };
+  const s = { ...LLMPlugin.test.DEFAULTS, collection: "c1" };
+  const store = new LocalStore(s, adapter, "a/vectors.json");
+  await store.upsert([{ id: "x:0", path: "x.md", text: "x" }, { id: "y:0", path: "y.md", text: "y" }], [[1, 0], [0, 1]]);
+  await store.flush();
+  assert.deepEqual(await store.search([0.9, 0.1], 1), [{ path: "x.md", text: "x" }]);
+  assert.ok(JSON.parse(files["a/vectors.json"]).collections.c1);
+  await store.delete(["x:0"]);
+  assert.deepEqual(await store.list(), [{ id: "y:0", path: "y.md" }]);
+  await assert.rejects(new LocalStore({ ...s, embeddingModel: "other" }, adapter, "a/vectors.json").list(), /different embedding/);
+  await store.reset();
+  assert.deepEqual(await store.list(), []);
+});
+
+test("LocalStore search returns the best matches in order, breaks ties by id and sees replaced chunks", async () => {
+  const { LocalStore } = LLMPlugin.test;
+  const data = new Map();
+  const adapter = { read: async p => { if (!data.has(p)) throw Error("missing"); return data.get(p); }, write: async (p, c) => data.set(p, c) };
+  const store = new LocalStore({ ...DEFAULTS, collection: "topk" }, adapter, ".obsidian/topk-vectors.json");
+  const chunk = (id, path) => ({ id, path, text: id });
+  await store.upsert([chunk("b", "b.md"), chunk("a", "a.md"), chunk("far", "far.md"), chunk("mid", "mid.md")],
+    [[1, 0], [1, 0], [0, 1], [1, 1]]);
+  assert.deepEqual((await store.search([1, 0], 3)).map(r => r.path), ["a.md", "b.md", "mid.md"]);
+  assert.deepEqual(await store.search([1, 0], 0), []);
+  await store.upsert([chunk("far", "far.md")], [[1, 0]]);
+  assert.deepEqual((await store.search([1, 0], 4)).map(r => r.path), ["a.md", "b.md", "far.md", "mid.md"]);
+});

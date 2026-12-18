@@ -3,6 +3,7 @@
         "dockerfile": ".devcontainer/Dockerfile"
     },
     "remoteUser": "node",
+    "init": true,
     "postCreateCommand": "npm ci && npm run test:setup",
     "postStartCommand": "bash scripts/start-vnc.sh",
     "remoteEnv": {

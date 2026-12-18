@@ -29,7 +29,7 @@ SQLite needs the SQLite command-line executable and the pinned sqlite-vec 0.1.9 
 
 Alternatively, download a platform release zip that includes the pinned sqlite-vec 0.1.9 packages and unzip it into `<vault>/.obsidian/plugins/`.
 
-SQLite stores note text and embeddings unencrypted in `vectors.sqlite3`. Back it up while Obsidian is closed; deleting the plugin folder removes the index. SQLite rejects reuse of a collection with a different embedding provider, URL, model or vector dimension. Create a new collection and reindex instead.
+SQLite stores note text and embeddings unencrypted in `vectors.sqlite3`. New embeddings are stored as float32 BLOBs; rows written by earlier versions as JSON text remain searchable and are converted when their note is re-indexed. Back it up while Obsidian is closed; deleting the plugin folder removes the index. SQLite rejects reuse of a collection with a different embedding provider, URL, model or vector dimension. Create a new collection and reindex instead.
 
 The plugin keeps one sqlite3 background process per database. It stops when the plugin unloads or Obsidian exits. You can stop it immediately in Settings -> Storage -> SQLite background server -> **Kill server**.
 

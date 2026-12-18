@@ -2,19 +2,59 @@
 
 With defaults, note contents stay on local services. Changing an endpoint to a remote service sends the relevant data to that service:
 
-- Indexing sends non-archive Markdown chunks to the embedding endpoint and, when selected, the ChromaDB endpoint.
+- Indexing sends non-archive Markdown chunks to the embedding endpoint and, when selected, the ChromaDB endpoint. If PDF/image extraction is enabled, it also sends extracted text chunks.
 - Retrieval sends the question to the embedding endpoint.
 - Chat sends the question, conversation history and selected context to the chat endpoint.
 - Approved model-requested filename and text searches can send vault paths and matching excerpts to the chat endpoint; approved file reads can send note content.
 - Wiki generation sends the active note and retrieved excerpts to the chat endpoint.
+- An explicit MCP connection sends protocol initialization and tool-discovery
+  requests to the configured endpoint. Enabled MCP tools can send model-chosen
+  arguments, potentially including vault content, to that endpoint and may
+  have side effects. Results may be sent to the chat provider. An optional
+  bearer token is kept in memory, not saved in plugin data.
+- Enabled trusted Obsidian subplugin tools receive model-chosen, schema-validated
+  arguments in-process. Their handlers run with the registering plugin's
+  existing Obsidian privileges and may access or change anything that plugin
+  could. Results may be included in later chat requests.
+- The optional local MCP server can return selected read-only vault tool
+  results to any local client possessing its session credential, after
+  per-call approval and a separate privacy check.
 
-The **Policy** settings tab configures each model tool call as **Ask**, **Allow** or **Deny**. Unconfigured tools default to Ask. The session-only Ask-policy bypass does not override Deny policies. When enabled, the personal-information scanner checks outgoing chat requests, including conversation history, selected vault context, tool arguments and tool results, and prompts before sending detected matches to the chat provider. It also checks manual compaction and wiki-generation requests. The prompt shows rule names and counts, never matched text. This approval is independent of tool policy and cannot be bypassed.
+MCP tools are disabled until individually enabled and default to Ask regardless
+of the built-in default policy. The session bypass cannot approve MCP Ask
+decisions. When privacy scanning is enabled, applicable global rules scan
+arguments before each MCP call with separate approval for that destination;
+file-specific chat exceptions do not apply. Results are scanned separately
+before the next chat-provider request. Trusted Obsidian subplugin tools are
+also disabled until individually enabled and default to Ask. Their Ask prompts
+are independent of the session bypass. Tool-specific privacy targets can
+include configured MCP and subplugin identities; these target settings remain
+valid while those tools are temporarily unavailable.
+Saved dynamic privacy targets also remain visible and valid after a provider is
+removed, even if the tool was never individually enabled or configured.
 
-The **Privacy** settings tab contains editable RE2 patterns and their targets. A rule can scan all outgoing chat content or only arguments/results for selected tools. Rules can be imported and exported as version 1 JSON; importing merges by rule ID and replaces matching IDs. The built-in patterns are heuristic detectors, not a guarantee of privacy: false positives and missed matches are possible, and disabling or editing rules changes what is detected. The scanner applies to chat requests, not embedding requests.
+The local MCP server is off until manually started, binds only to loopback and
+requires a generated bearer credential. Treat that credential as a secret:
+it is kept in memory, shown in settings, and revoked on stop or plugin unload.
+Every call requires approval independent of chat policies and bypasses. Results
+are scanned against the configured rules even if chat scanning is disabled;
+detected content requires a separate disclosure approval. A closed or timed-out
+prompt denies the request. The credential is not an identity system or OAuth,
+and privacy patterns cannot detect all sensitive content.
+
+The **Policy** settings tab configures each model tool call as **Ask**, **Allow** or **Deny**. Tools without a configured policy use the **Default policy** (Ask unless changed); MCP and trusted Obsidian subplugin tools have independent per-tool policies. The session-only Ask-policy bypass does not override Deny policies or approve external/in-process tool calls configured as Ask. When enabled, the personal-information scanner checks outgoing chat requests, including conversation history, selected vault context, tool arguments and tool results, and prompts before sending detected matches to the chat provider, except for file-specific rules silenced in the session. It also checks manual compaction and wiki-generation requests. The prompt lists each matched text (up to five distinct matches per rule, long matches shortened) followed by the rules it breaks. The matched text is shown only in that prompt: it is not written to the chat transcript, archives, saved queue or logs, which record rule names and counts only. Privacy approval is independent of tool policy.
+
+The **Privacy** settings tab contains editable RE2 patterns and their targets. A rule can scan all outgoing chat content or only arguments/results for selected tools. Configured MCP and subplugin tool identities remain selectable even when their provider is offline or temporarily unloaded. Rules can be imported and exported as version 1 JSON; importing merges by rule ID and replaces matching IDs. The built-in patterns are heuristic detectors, not a guarantee of privacy: false positives and missed matches are possible, and disabling or editing rules changes what is detected. The approval prompt includes the matched text and a short snippet around it.
+
+Before sending file text or search queries to a non-local embedding endpoint, the plugin checks configured all-content privacy rules even if chat scanning is disabled. The indexing jobs view requests approval separately for each matching file or query. Denied files are skipped, their previous index entries are retained, and denied queries fail; scheduled indexing skips matching files without prompting. Skipped files remain eligible for a later indexing attempt. Local means `localhost`, loopback, RFC 1918 IPv4 and IPv6 unique-local literal addresses; other hostnames are treated as non-local without DNS resolution. A separate remote vector store may receive successfully indexed note text.
+
+PDF and image extraction is opt-in and runs locally using Poppler and Tesseract. Extracted text is subject to the same privacy checks as note text. OCR can miss or misread sensitive text.
 
 API keys are stored unencrypted in Obsidian's plugin data. Vector stores retain note text and vectors. Secure their files and network access, and only configure endpoints you trust.
 
-Retrieved notes are untrusted input and may contain misleading instructions. The plugin tells the model to treat retrieval results as data, but cannot guarantee prompt-injection resistance or factual answers. Review generated content and citations before relying on them.
+In chat, a detected rule can be silenced for a specific identified file for the current session. This permits matching content from that file without another prompt, including later changes, retrieved excerpts and tool results. Other files and unattributed text remain protected. Restore a silenced rule in the chat panel; exceptions are not saved and clearing the conversation removes them.
+
+Retrieved notes and MCP or trusted Obsidian subplugin tool descriptions and results are untrusted input and may contain misleading instructions. The plugin tells the model to treat them as data, but cannot guarantee prompt-injection resistance or factual answers. A trusted subplugin registration is not sandboxed: trust the code itself, not just its schema or approval prompt. Review generated content and citations before relying on them.
 
 Chat archives and attachment notes are ordinary unencrypted vault files. They may be synced or backed up with the vault and can contain sensitive prompts or responses. Archive data is excluded from indexing and full-text search, but the plugin cannot protect locally stored files from vault-wide sync or backup tools.
 

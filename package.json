@@ -8,7 +8,7 @@
     "build": "node esbuild.config.mjs",
     "pretest": "npm run build",
     "test": "node --test",
-    "test:live": "node --test test/openrouter.live.js",
+    "test:live": "node --test test/models/openrouter.live.js",
     "test:setup": "node scripts/setup-test-pipeline.js",
     "obsidian:e2e": "npm run build && npm run test:setup && xvfb-run -a -s '-screen 0 1280x800x24' node scripts/obsidian-e2e.mjs",
     "test:e2e": "npm run obsidian:e2e -- --smoke",
@@ -16,8 +16,14 @@
   },
   "license": "Apache-2.0",
   "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
     "re2-wasm": "1.0.2",
-    "sqlite-vec": "0.1.9"
+    "sqlite-vec": "0.1.9",
+    "undici": "6.23.0",
+    "zod": "4.6.7"
+  },
+  "overrides": {
+    "@hono/node-server": "1.19.9"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

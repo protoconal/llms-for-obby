@@ -2,7 +2,10 @@ services:
   devcontainer:
     build:
       context: .
+      # The shared Dockerfile installs Poppler and Tesseract for opt-in local extraction.
       dockerfile: .devcontainer/Dockerfile
     volumes:
       - .:/workspaces/llms-for-obsidian:cached
     command: sleep infinity
+    # Run an init process as PID 1 so exited children (such as a crashed fluxbox) are reaped, not left as zombies.
+    init: true

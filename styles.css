@@ -8,8 +8,17 @@
   color: var(--text-muted);
   font-size: var(--font-ui-small);
 }
+/* The default-policy row looks like the per-tool rows, with square-ish corners and the notice accent. */
+.llms-settings .llms-policy-default {
+  border-left: 3px solid var(--interactive-accent);
+  background: var(--background-secondary);
+  border-radius: 4px;
+  padding-left: 12px;
+  margin-bottom: 12px;
+}
 .llms-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   margin-bottom: 12px;
   border-bottom: 1px solid var(--background-modifier-border);
@@ -42,6 +51,71 @@
 .llms-storage td { text-align: right; padding: 4px 0; }
 .llms-storage tr + tr { border-top: 1px solid var(--background-modifier-border); }
 .llms-storage-error { color: var(--text-error); }
+.llms-mcp-server {
+  margin: 12px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+}
+.llms-mcp-heading.setting-item { flex-wrap: wrap; gap: 8px; }
+.llms-mcp-heading .setting-item-info { flex: 1 1 100%; min-width: 0; margin-inline-end: 0; }
+.llms-mcp-heading .setting-item-name,
+.llms-mcp-heading .setting-item-description { white-space: normal; overflow-wrap: anywhere; }
+.llms-mcp-heading .setting-item-control { width: 100%; flex-wrap: wrap; justify-content: flex-start; gap: 8px; }
+.llms-settings .llms-mcp-server .setting-item.llms-mcp-heading .setting-item-control button { width: auto; }
+.llms-mcp-status { color: var(--text-muted); font-size: var(--font-ui-small); }
+.llms-mcp-status.is-error {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-left: 3px solid var(--text-error);
+  border-radius: 4px;
+  background: var(--background-secondary);
+  color: var(--text-error);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.llms-mcp-tools { max-height: 240px; overflow-y: auto; }
+.llms-mcp-tool { padding: 6px 0; overflow-wrap: anywhere; }
+.llms-mcp-tool + .llms-mcp-tool { border-top: 1px solid var(--background-modifier-border); }
+.llms-mcp-tool .setting-item-control { flex-wrap: wrap; gap: 8px; }
+.llms-mcp-control-label { color: var(--text-muted); font-size: var(--font-ui-small); }
+.llms-mcp-modal .llms-mcp-field { flex-direction: column; align-items: stretch; gap: 8px; }
+.llms-mcp-modal .llms-mcp-field .setting-item-control { width: 100%; margin: 0; }
+.llms-mcp-modal .llms-mcp-field input { width: 100%; }
+.llms-mcp-approval-args { max-height: 40vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Chat panel */
 .llms-chat-root { padding: 8px 10px; }
+.llms-rules-table { width: 100%; margin: 8px 0 16px; border-collapse: collapse; table-layout: fixed; }
+.llms-rules-table th {
+  text-align: left;
+  padding: 6px 8px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-semibold);
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.llms-rules-table th:nth-child(1) { width: 22%; }
+.llms-rules-table th:nth-child(3) { width: 24%; }
+.llms-rules-table th:nth-child(4) { width: 84px; }
+.llms-rules-table td {
+  padding: 8px;
+  vertical-align: top;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.llms-rules-table input[type="text"], .llms-rules-table select { width: 100%; }
+.llms-rules-table .llms-rule-pattern { font-family: var(--font-monospace); }
+.llms-rules-table .is-invalid { border-color: var(--text-error); }
+.llms-rules-table .llms-rule-status { color: var(--text-error); font-size: var(--font-ui-smaller); }
+.llms-rules-table .llms-rule-status:empty { display: none; }
+.llms-rules-table .llms-rule-actions { text-align: right; }
+.llms-rules-table .llms-rules-empty { color: var(--text-muted); text-align: center; }
+.llms-rules-table .llms-rule-targets {
+  width: 100%;
+  height: auto;
+  min-height: var(--input-height);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+.llms-targets-list { max-height: 50vh; overflow-y: auto; margin-bottom: 8px; }

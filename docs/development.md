@@ -9,21 +9,78 @@ npm ci
 npm test
 ```
 
-Use Node.js 18 or newer and an extension-enabled `sqlite3` CLI on `PATH`.
+Use Node.js 18.17 or newer, an extension-enabled `sqlite3` CLI, Poppler (`pdftotext` and `pdftoppm`) and Tesseract with English language data on `PATH`. The latter tools are required for PDF/image extraction tests.
 
-The source modules are in `src/`. `npm run build` runs esbuild with Svelte for the chat and settings panels and generates the git-ignored `main.js` and `re2.wasm` runtime files. `npm test` rebuilds the plugin before running the Node test suite.
+The source modules are in `src/`. `npm run build` runs esbuild with Svelte for the chat and settings panels and generates the git-ignored `main.js` and `re2.wasm` runtime files. `re2.wasm` must sit next to `main.js`; the build rewrites re2-wasm so it looks there instead of in Obsidian's own `electron.asar` folder, and fails if the package text it patches changes. `npm test` rebuilds the plugin before running the Node test suite.
 
 `npm run lint` runs ESLint over the sources, tests and scripts. Empty `catch` blocks must carry a comment explaining why the error is safe to ignore.
 
 ## Source layout
 
-- `main.js` (built from `src/main.js`) wires the plugin; `settings.js` is the settings UI and `settings-schema.js` holds defaults and validation.
-- Models: `models.js` is a facade over `http.js` (requests, redaction), `limits.js` (published limits and budgets), `embeddings.js` (batching), `tools.js` (tool registry: schema, handler option and argument validation per tool) and `chat-loop.js` (tool-calling loop), with `tool-policy.js` for approvals and privacy rules.
-- Chat: `chat.js` re-exports `chat-session.js` (state and actions), `queue-runner.js` (queued jobs), `compaction.js`, `chat-views.js` and `model-recommendation.js`.
-- Retrieval: `knowledge.js` (chunking and indexing) with the `localstore.js`, `sqlitestore.js` and `chromastore.js` adapters; `collection-signature.js` is shared by the first two.
-- `constants.js` holds shared limits and `types.js` holds JSDoc typedefs for chunks, stores, jobs and `answer()` options.
+- `src/main.js` wires the Obsidian plugin.
+- `src/chat/` contains the chat loop, session state, queue, compaction, archives and views.
+- `src/tools/` contains the tool registry, validators and vault tool handlers; `src/policy/` owns permissions and privacy rules.
+- `src/retrieval/` contains indexing, jobs and vector-store adapters. `src/models/` contains provider requests, limits and embeddings; the plugin shares one `CatalogCache` so the OpenRouter model catalog is fetched at most once an hour.
+- `src/settings/` owns the settings UI and defaults; `src/vault/` contains shared note search, archive-path filtering and skills.
+- `src/constants.js` holds shared limits and `src/types.js` holds JSDoc typedefs for chunks, stores, jobs and `answer()` options.
 
-Tests share an `obsidian` mock and an in-memory vault through `test-support/` (kept outside `test/` so the test runner does not execute it).
+Tests in `test/` follow the same responsibility folders, with `test/integration/` for release integration. They share an `obsidian` mock and an in-memory vault through `test-support/` (kept outside `test/` so the test runner does not execute it).
+
+## Trusted Obsidian subplugin tools
+
+The host plugin instance exposes a versioned in-process API named
+`registerToolProvider`. A subplugin can find it through
+`app.plugins.plugins["llms-for-obsidian"]` and register stable provider/tool
+identities, JSON Schema input definitions and handlers:
+
+```js
+const host = this.app.plugins.plugins["llms-for-obsidian"];
+if (!host || typeof host.registerToolProvider !== "function") {
+  throw new Error("LLMs for Obsidian tool API is unavailable");
+}
+
+const unregister = host.registerToolProvider({
+  apiVersion: 1,
+  id: "example-notes",
+  name: "Example notes",
+  tools: [{
+    name: "describe_note",
+    description: "Return a short description of a note path.",
+    inputSchema: {
+      type: "object",
+      properties: { path: { type: "string" } },
+      required: ["path"],
+      additionalProperties: false
+    },
+    handler: async ({ path }) => `Requested note: ${path}`
+  }]
+});
+this.register(unregister);
+```
+
+Provider IDs and tool names should remain stable across releases. Model-facing
+tool names are generated in a separate namespace; do not depend on those
+generated names. The API accepts 1–100 tools per provider and the supported
+bounded JSON Schema subset documented under MCP features. Handlers receive
+validated arguments and must return a string. The API returns an unregister
+function; register it with the subplugin's Obsidian lifecycle so tools disappear
+when that subplugin unloads. The host also unregisters all providers when it
+unloads. A chat fails clearly if an in-flight call's provider disappears.
+
+Each registered tool remains unavailable until the user enables it in Policy
+settings. Its independent Ask policy prompts for every invocation and cannot
+be bypassed by the chat-session Ask bypass. Availability, registration
+identity, schema snapshot and policy are rechecked before a call. Existing
+settings and privacy targets are retained while a provider is temporarily
+unavailable.
+
+This is a trusted-code boundary, not a sandbox: registration runs in-process,
+and a handler has the Obsidian and JavaScript privileges of its own plugin.
+Schema checking limits arguments, not what the handler can do. Users should
+only install/register subplugins they trust; approval is an additional
+per-call guard, not a security boundary against malicious code.
+
+The reusable [test vault](../test/fixtures/vault/) contains public-domain book imports and synthetic PII notes. Privacy tests scan these fixtures without network access. `npm run test:setup` copies the vault into `.e2e/vault` without overwriting existing fixture files; see [fixture sources](../test/fixtures/README.md) for attribution and licensing. If an optional `test-data/` directory is supplied, EPUBs in it are copied and converted separately.
 
 SQLite integration tests use the real database and sqlite-vec binary. Obsidian and HTTP services are mocked. Run a manual smoke test in Obsidian with the selected storage backend and model services.
 
@@ -38,7 +95,7 @@ SQLite integration tests use the real database and sqlite-vec binary. Obsidian a
 
 ## Live OpenRouter tests
 
-`test/openrouter.live.js` calls OpenRouter chat and embeddings with tiny token caps. It is skipped without `OPENROUTER_API_KEY`.
+`test/models/openrouter.live.js` calls OpenRouter chat and embeddings with tiny token caps. It is skipped without `OPENROUTER_API_KEY`.
 
 CI passes the `openrouter_sk` repository secret in `.github/workflows/test.yml` for pushes, pull requests and a weekly run. Override models with:
 
@@ -49,7 +106,7 @@ CI passes the `openrouter_sk` repository secret in `.github/workflows/test.yml` 
 
 Rebuild and reopen the devcontainer after changing its configuration. The setup installs the pinned Linux x64 Obsidian release, a virtual display and browser desktop tools. `npm ci` runs on creation. This setup requires an amd64 container.
 
-The default devcontainer starts without ChromaDB. To use ChromaDB, reopen in the **Obsidian with ChromaDB** devcontainer or Codespace configuration.
+The shared devcontainer image includes Poppler and Tesseract for local extraction. The default devcontainer starts without ChromaDB. To use ChromaDB, reopen in the **Obsidian with ChromaDB** devcontainer or Codespace configuration.
 
 ```bash
 wget -qO- http://chromadb:8000/api/v2/heartbeat
@@ -60,5 +117,7 @@ In Obsidian Storage settings, select **ChromaDB server**, set the URL to `http:/
 Run `npm run test:e2e` to build the plugin, launch Obsidian in a virtual display and verify that its chat panel opens.
 
 Run `npm run obsidian:e2e` to keep it open for agent-driven testing, or `npm run obsidian:e2e -- --visible` to show the forwarded noVNC desktop at `http://localhost:6080/vnc.html`. Stop it with Ctrl+C.
+
+The devcontainer starts its desktop with `scripts/start-vnc.sh` (Xvfb, fluxbox, x11vnc, then noVNC, each step waiting for the previous one plus a short pause; set `VNC_STEP_DELAY` to change the pause, default 1 second). `scripts/keep-vnc-stack.sh` runs as a watchdog and restarts Xvfb, fluxbox or x11vnc if one exits. If the desktop looks wrong, run `bash scripts/start-vnc.sh` again; it only starts what is missing. Both devcontainer configurations run an init process (`init: true`) so exited processes are reaped rather than left as zombies.
 
 The test launch copies the build, RE2 WebAssembly runtime, manifest and styles into `.e2e/vault` and uses a separate profile in `.e2e/config`. Both locations are git-ignored.

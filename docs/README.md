@@ -5,6 +5,7 @@
 - [Storage](storage.md)
 - [Development](development.md)
 - [Privacy and limitations](privacy.md)
+- [MCP and tool extension implementation plan](mcp-implementation-plan.md)
 
 ## Documentation conventions
 

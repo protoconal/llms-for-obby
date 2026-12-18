@@ -8,9 +8,19 @@ For local development, copy `.env.example` to `.env` and set `OPENROUTER_API_KEY
 4. Verify model names, endpoints and the collection name. Run **Index vault for retrieval** from the command palette. Switching stores does not migrate data; index again.
 5. Open **LLM Chat** from the ribbon or command palette. Use **Generate wiki page from active note** to create a wiki page next to the active note.
 
-Defaults connect to Ollama at `http://127.0.0.1:11434` and ChromaDB at `http://127.0.0.1:8000`. Both services must be reachable from the device running Obsidian. For other endpoints, select OpenAI-compatible and provide a base URL including `/v1`, model name and optional bearer token.
+Defaults connect to Ollama at `http://127.0.0.1:11434` and ChromaDB at `http://127.0.0.1:8000`. Both services must be reachable from the device running Obsidian. Existing chat and embedding settings are migrated to provider entries.
 
-The **Use OpenRouter** buttons configure the chat or embedding URL and provider independently. Supply an OpenRouter model and API key in each tab. Turn off **Vault embeddings** in chat to avoid retrieval.
+Under **Providers**, add connections with an API type, base URL, optional bearer token, and model IDs (one per line) for chat and/or embeddings. OpenAI-compatible URLs include `/v1`; for OpenRouter use `https://openrouter.ai/api/v1`. Each connection can reuse its key across multiple models. Select the active models independently in **Chat** and **Embeddings**; per-chat model selection is not yet available. Select another model before removing an active model or provider. Changing embedding models or endpoints requires a separate collection and reindex. Turn off **Vault embeddings** in chat to avoid retrieval.
+
+Development environment variables initialize the legacy connection when provider entries are first created; once saved, edit the provider entry to change its key or endpoint.
+
+## PDF and image extraction
+
+To index and search PDFs and PNG/JPEG images, install `pdftotext` and `pdftoppm` from Poppler plus Tesseract with English language data, and enable **OCR → Include PDFs and images**. On Debian/Ubuntu the packages are `poppler-utils` and `tesseract-ocr`.
+
+By default, the plugin finds each executable on Obsidian's `PATH`. If Obsidian cannot find one, set its individual absolute executable path under **OCR** (for example `/opt/homebrew/bin/tesseract` on macOS, `/usr/bin/pdftotext` on Linux, or `C:\Program Files\Tesseract-OCR\tesseract.exe` on Windows). Enter paths without quotes or arguments; spaces are supported. Windows batch files are not supported. Leave a field blank to use `PATH`. **Test OCR executables** runs their version commands and reports failures; it does not test language data or OCR accuracy. Only configure trusted executables.
+
+Extraction runs locally; indexing sends extracted text to the configured embedding service. Files and extraction output are limited to 64 MiB, and each utility has a two-minute timeout. Reindex after changing the opt-in or executable paths to update existing indexed text; disabling the opt-in prevents binary retrieval immediately and removes old binary chunks on the next index.
 
 ## ChromaDB with Docker Compose
 

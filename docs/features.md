@@ -1,5 +1,60 @@
 # Features
 
+## MCP server connections
+
+The **MCP** settings tab lets you add named Streamable HTTP endpoints, connect
+manually, inspect discovered tools, refresh the list and disconnect. HTTPS is
+required except on loopback. URLs cannot contain credentials or query strings.
+An optional bearer token is kept in memory only for the connection and is not
+saved. Connections do not start automatically.
+The bundled SDK negotiates MCP protocol versions `2025-11-25`, `2025-06-18`,
+`2025-03-26`, `2024-11-05` and `2024-10-07`; peers must support Streamable
+HTTP. Legacy HTTP+SSE transport is not supported.
+
+Enable individual discovered tools in the MCP tab to make them available to a
+tool-capable chat model. Each tool has its own **Ask**, **Allow** or **Deny**
+policy; new tools are disabled and default to Ask. Ask shows the server,
+destination, tool and arguments and is never bypassed by **Ignore Ask policies**.
+Changing a server URL clears its enabled tools and policies.
+
+Trusted Obsidian subplugin tools are registered by other installed plugins
+through the versioned API on the LLM plugin instance. They are disabled by
+default and have a separate per-tool **Ask**, **Allow** or **Deny** policy in
+the **Policy** tab. Ask requires a one-time approval for every call and is not
+bypassed by **Ignore Ask policies**. Tool definitions are included in the chat
+context estimate only when enabled and available. Tool-specific privacy targets
+remain configured while a registered provider is temporarily unavailable.
+These tools execute inside Obsidian with the registering plugin's existing
+privileges: registration, schema validation and approval prompts do not sandbox
+or make a subplugin trustworthy.
+
+MCP input schemas support object roots, basic types, properties, required
+fields, additional properties, arrays, numeric and size constraints, scalar
+enums and constants, and title, description, default and examples annotations.
+Other keywords (including references, alternatives, patterns and formats) are
+rejected and shown as unsupported. Arguments are limited to 8 KiB. Text and
+structured tool results are supported; image, audio and resource content are
+reported as unsupported. An MCP tool may have side effects, including modifying
+external data. Calls are not automatically retried after uncertain failures;
+manually retrying a failed chat can repeat a call. OAuth is not yet available.
+
+### Optional local MCP server
+
+On desktop, the **MCP** tab can start a local Streamable HTTP server after you
+select at least one built-in read-only filename search, text search or file-read
+tool. It binds to `127.0.0.1` on an automatically assigned port, validates Host
+and Origin, and requires the displayed session-only bearer credential. Configure
+the client with the displayed URL and `Authorization: Bearer <credential>`.
+The credential is not saved; stopping the server revokes it and closes sessions.
+The server never starts automatically.
+
+Each call requires a separate Obsidian approval. Results are checked against
+privacy rules even when chat scanning is disabled; matching results require a
+second approval before disclosure. Closing or timing out an approval denies it.
+Chat-session bypasses do not apply. Archive exclusions and the existing bounded
+read limits remain in force. External and subplugin tools are not exposed.
+This credential is not OAuth and cannot identify individual local clients.
+
 ## Chat, search and archives
 
 The chat panel has independent **Active note** and **Vault embeddings** toggles. Active note is enabled by default. Active note sends the entire current Markdown note to the chat endpoint. Vault embeddings performs an automatic retrieval search.
@@ -8,15 +63,17 @@ When both are enabled, both are sent and the model is instructed to prioritize t
 
 The model has separate read-only tools for semantic **vault embeddings search**, filename lookup, literal text search, and bounded Markdown reads. Filename lookup returns up to 50 paths; literal text search returns up to 50 paths with short excerpts. It uses the same case-insensitive text matching as **Search vault text**, not embeddings or Obsidian's advanced search operators. File reads return up to 4,000 characters at a time and can continue from the returned offset. Archive-folder notes are excluded.
 
-Each model-requested tool call follows its configurable **Policy** setting: **Ask**, **Allow** or **Deny**. New tools default to Ask. **Ignore Ask policies** automatically approves Ask decisions for the current chat session; it does not override Deny or personal-information approval. The initial automatic embedding search is authorized by the **Vault embeddings** toggle. The `vault_embeddings_search` tool is only available when vault embeddings are enabled; the local filename, text search and file-read tools do not require embeddings. Denied calls tell the model that no operation was performed. Tool names and policy decisions appear in the chat, without logging tool arguments.
+The **OCR** setting **Include PDFs and images** opts in to local text extraction for PDF, PNG and JPEG files in indexing, retrieval and vault search/read tools. It is off by default. PDF pages without embedded text are OCRed; pages with embedded text do not have their images separately OCRed. OCR uses the locally installed English Tesseract data and can be inaccurate. Extracted text, not the original binary, is used as context. Active-note context and chat attachments remain Markdown-only.
 
-The **Policy** settings tab also controls the personal-information scan for outgoing chat requests, manual compaction and wiki generation. When enabled, matching content must be approved before it is sent; this approval is separate from tool policies and cannot be bypassed. The **Privacy** tab lets you edit named RE2 patterns, choose whether each applies to all outbound content or selected tools, and import or export JSON rules. The default rules cover email, phone, street-address-like, Canadian postal-code, SSN/SIN and payment-card-like patterns. Detection is pattern-based and can produce false positives or miss sensitive data.
+Each model-requested tool call follows its configurable **Policy** setting: **Ask**, **Allow** or **Deny**. New tools use the **Default policy**, which is Ask unless changed. **Ignore Ask policies** automatically approves Ask decisions for the current chat session; it does not override Deny or personal-information approval. The initial automatic embedding search is authorized by the **Vault embeddings** toggle. The `vault_embeddings_search` tool is only available when vault embeddings are enabled; the local filename, text search and file-read tools do not require embeddings. Denied calls tell the model that no operation was performed. Tool names and policy decisions appear in the chat, without logging tool arguments.
+
+The **Policy** settings tab also controls the personal-information scan for outgoing chat requests, manual compaction and wiki generation. When enabled, matching content must be approved before it is sent unless the rule is silenced for the source file in the chat session; privacy approval is separate from tool policies. The **Privacy** tab lets you edit named RE2 patterns, choose whether each applies to all outbound content or selected tools, and import or export JSON rules. The default rules cover email, phone, street-address-like, Canadian postal-code, SSN/SIN and payment-card-like patterns. Detection is pattern-based and can produce false positives or miss sensitive data.
 
 The model may ask structured questions: free text, single choice, multiple choice or yes/no. Canceling a question pauses the job. The model can make at most five tool calls per message by default; configure this under Settings -> **Max tool calls**.
 
-Set **Max tool calls** to `0` to restore the default of five. The **Bypass tool call limit** toggle is disabled by default. The model cannot edit notes or run commands with these tools. Tool calling requires a compatible chat model and provider.
+Set **Max tool calls** to `0` to restore the default of five. The **Bypass tool call limit** toggle is disabled by default. The built-in tools cannot edit notes or run commands; external MCP tools have the capabilities granted by their servers. Tool calling requires a compatible chat model and provider.
 
-Enter a literal phrase in the chat input and choose **Search vault text** for a local, case-insensitive linear scan of Markdown contents. Results include an excerpt and open the matching note. The first 50 matching files are shown. This search does not require embeddings or an index.
+Enter a literal phrase in the chat input and choose **Search vault text** for a local, case-insensitive linear scan of Markdown contents and, when enabled, extracted PDF/image text. Results include an excerpt and open the matching file. The first 50 matching files are shown. This search does not require embeddings or an index.
 
 Open **Sessions** at the top of chat, or use **Open LLM chat sessions**, to create, open, rename or delete conversations. Each chat has its own conversation, queue and usage totals. Switching chats does not stop a running request in another chat.
 

@@ -11,6 +11,7 @@ const { join, resolve } = require("path");
 const { spawn } = require("child_process");
 
 const TEST_DATA_DIR = "test-data";
+const FIXTURE_VAULT_DIR = "test/fixtures/vault";
 const DEFAULT_VAULT_PATH = ".e2e/vault";
 const IMPORTS_DIR = "imports";
 
@@ -44,6 +45,7 @@ async function setupTestVault(vaultPath) {
   await mkdir(vaultPath, { recursive: true });
   await mkdir(join(vaultPath, IMPORTS_DIR), { recursive: true });
   await mkdir(join(vaultPath, ".obsidian"), { recursive: true });
+  await cp(FIXTURE_VAULT_DIR, vaultPath, { recursive: true, force: false, errorOnExist: false });
 
   console.log(`Test vault structure created at ${vaultPath}`);
 }

@@ -4,7 +4,6 @@ coverage/
 main.js
 /re2.wasm
 .e2e/
-test-data/
 .env
 .env.*
 !.env.example

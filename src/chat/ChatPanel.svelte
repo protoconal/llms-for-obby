@@ -1,0 +1,477 @@
+<script>
+  import { MarkdownRenderer } from "obsidian";
+  import { tick } from "svelte";
+  import QuestionPrompt from "./QuestionPrompt.svelte";
+  import { MESSAGE_LIMIT } from "./chat-attachments";
+  import { groupMatchesByText } from "../policy/tool-policy";
+
+  let { session, app, owner, recommendModel, draft = $bindable(""), attachments = $bindable([]) } = $props();
+  const tooltipId = $props.id();
+
+  const encoder = new TextEncoder();
+  let state = $state(snapshot());
+  let menuOpen = $state(false);
+  let scroller;
+  let input;
+  let copied = $state(-1);
+  let submitting = $state(false);
+  let toolActivityMode = $state("collapsed");
+  function utf8Bytes(text) {
+    return encoder.encode(text).length;
+  }
+
+  function snapshot() {
+    return {
+      transcript: session.transcript, busy: session.busy, dirty: session.dirty, contextMode: session.contextMode,
+      skillId: session.skillId, skills: session.skills, results: session.results, hasMessages: session.messages.length > 0,
+      queue: session.queue.map(job => ({ ...job })), loading: session.loading, storageError: session.storageError,
+      loadFailed: session.loadFailed, toolActivity: session.toolActivity, pendingQuestion: session.pendingQuestion,
+      pendingPermission: session.pendingPermission, ignoreSearchGuards: session.ignoreSearchGuards,
+      pendingSensitiveContent: session.pendingSensitiveContent,
+      silencedPiiRules: [...session.silencedPiiRules].flatMap(([path, rules]) =>
+        [...rules].map(ruleId => ({ path, ruleId }))),
+      usage: { ...session.usage },
+      conversationBytes: utf8Bytes(session.summary || "") + session.history.reduce(
+        (total, message) => total + utf8Bytes(typeof message.content === "string" ? message.content : ""), 0)
+    };
+  }
+  $effect(() => session.subscribe(async () => {
+    state = snapshot();
+    await tick();
+    if (scroller) scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
+  }));
+
+  $effect(() => {
+    draft;
+    if (input) { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 200) + "px"; }
+  });
+
+  const advice = $derived(draft.trim() ? recommendModel(draft) : "");
+  const liveContextBytes = $derived(state.conversationBytes + utf8Bytes(draft));
+
+  async function saveAttachment(attachment) {
+    attachment.saving = true;
+    attachment.error = "";
+    try {
+      attachment.path = await session.createAttachment(attachment.text);
+      attachment.text = "";
+    } catch (error) {
+      attachment.error = error.message;
+    } finally { attachment.saving = false; }
+  }
+  function onPaste(event) {
+    const text = event.clipboardData?.getData("text/plain");
+    if (!text || draft.length - (input.selectionEnd - input.selectionStart) + text.length <= MESSAGE_LIMIT) return;
+    event.preventDefault();
+    const attachment = $state({ text, path: "", error: "", saving: true });
+    attachments = [...attachments, attachment];
+    saveAttachment(attachment);
+  }
+
+  async function submit() {
+    const text = draft;
+    const selected = attachments.slice();
+    if ((!text.trim() && !selected.length) || selected.some(item => !item.path) || submitting || state.loading || state.storageError) return;
+    submitting = true;
+    try {
+      if (await session.send(text, selected.map(item => item.path))) {
+        if (draft === text) draft = "";
+        attachments = attachments.filter(item => !selected.includes(item));
+      }
+    }
+    finally { submitting = false; }
+  }
+  function onKey(event) {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); submit(); }
+  }
+  // Assistant replies are Markdown; render them with Obsidian so links, code and lists match the vault theme.
+  function markdown(node, text) {
+    const render = value => {
+      node.empty?.();
+      if (!MarkdownRenderer || !MarkdownRenderer.render) { node.textContent = value; return; }
+      MarkdownRenderer.render(app, value, node, "", owner).catch(() => { node.textContent = value; });
+    };
+    render(text);
+    return { update: render };
+  }
+  async function copy(text, index) {
+    try { await navigator.clipboard.writeText(text); copied = index; setTimeout(() => { if (copied === index) copied = -1; }, 1200); }
+    catch (_) { /* clipboard unavailable */ }
+  }
+  function menu(action) { menuOpen = false; action(); }
+  const contexts = [["active", "Active note"], ["retrieval", "Vault embeddings"]];
+  function enabled(kind) { return state.contextMode === kind || state.contextMode === "both"; }
+  function cycleToolActivity() {
+    toolActivityMode = toolActivityMode === "visible" ? "collapsed"
+      : toolActivityMode === "collapsed" ? "hidden" : "visible";
+  }
+  function toolActivityLabel() {
+    return toolActivityMode === "visible" ? "Tool calls: visible"
+      : toolActivityMode === "collapsed" ? "Tool calls: collapsed" : "Tool calls: hidden";
+  }
+  function contextLabel(usage) {
+    if (!usage.requests) return "No completed chat request";
+    if (usage.lastPromptTokens !== null) {
+      return `${usage.lastPromptTokens} prompt tokens reported${usage.contextLimit ? ` <br> ${usage.contextLimit} published token limit` : ""}`;
+    }
+    return `${usage.contextEstimate} prompt bytes (estimate)${usage.contextLimit ? ` · ${usage.contextLimit} published token limit` : ""}`;
+  }
+  function costLabel(usage) {
+    if (usage.reportedCost === null) return "Cost unavailable";
+    return `$${usage.reportedCost.toFixed(6)} reported`;
+  }
+  function costBadge(usage) {
+    return usage.reportedCost === null ? "$:—" : `$:${usage.reportedCost.toFixed(2)}`;
+  }
+</script>
+
+<svelte:window onclick={() => (menuOpen = false)} />
+
+<div class="chat">
+  <header>
+    <div class="title">
+      <span class="dot" class:busy={state.busy}></span>
+      <strong>LLM Chat</strong>
+      {#if state.dirty}<span class="badge" title="Unsaved changes">unsaved</span>{/if}
+    </div>
+    <button class="tool-activity-mode" title="Change tool call display" onclick={cycleToolActivity}>{toolActivityLabel()}</button>
+    <div class="menu-wrap">
+      <button class="icon" aria-label="Conversation actions" aria-haspopup="menu" aria-expanded={menuOpen}
+        onclick={e => { e.stopPropagation(); menuOpen = !menuOpen; }}>
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <path d="M4 6h16M4 12h16M4 18h16" />
+        </svg>
+      </button>
+      {#if menuOpen}
+        <div class="menu" role="menu" tabindex="-1" onclick={e => e.stopPropagation()} onkeydown={e => e.key === "Escape" && (menuOpen = false)}>
+          <button role="menuitem" disabled={state.busy || state.queue.length || state.loading || state.storageError} onclick={() => menu(() => session.compact())}>Compact conversation</button>
+          <button role="menuitem" disabled={state.busy || state.queue.length || state.loading || state.storageError || !state.hasMessages} onclick={() => menu(() => session.save())}>Save archive</button>
+          <button role="menuitem" disabled={state.busy || state.queue.length || state.loading || state.storageError || !state.hasMessages} onclick={() => menu(() => session.saveCopy())}>Save as new copy</button>
+          <button role="menuitem" disabled={state.busy || state.queue.length || state.loading || state.storageError || !state.hasMessages} onclick={() => menu(() => session.exportMarkdown())}>Export chat to Markdown</button>
+          <button role="menuitem" disabled={state.busy || state.queue.length || state.loading || state.storageError} onclick={() => menu(() => session.restore())}>Restore archive…</button>
+          <hr />
+          <button role="menuitem" class="danger" disabled={state.busy || state.queue.length || state.loading || state.storageError} onclick={() => menu(() => session.clear())}>Clear conversation</button>
+        </div>
+      {/if}
+    </div>
+  </header>
+
+  <div class="transcript" bind:this={scroller} aria-live="polite">
+    {#if !state.transcript.length}
+      <div class="empty">
+        <div class="empty-icon">💬</div>
+        <p><strong>Ask about your vault</strong></p>
+        <p class="muted">Answers use the context source selected below. Press Enter to send, Shift+Enter for a new line.</p>
+      </div>
+    {/if}
+    {#each state.transcript as message, i (i)}
+      <div class="row {message.role}">
+        <div class="bubble {message.role}">
+          {#if message.role === "assistant"}
+            <div class="md" use:markdown={message.content}></div>
+          {:else}
+            <div class="plain">{message.content}</div>
+          {/if}
+        </div>
+        {#if message.role === "assistant"}
+          <button class="copy" onclick={() => copy(message.content, i)}>{copied === i ? "Copied" : "Copy"}</button>
+        {/if}
+      </div>
+    {/each}
+    {#if state.busy}
+      <div class="row assistant"><div class="bubble assistant typing" aria-label="Thinking"><span></span><span></span><span></span></div></div>
+    {/if}
+    {#if state.toolActivity && toolActivityMode === "visible"}
+      <div class="row notice"><div class="bubble notice">{state.toolActivity}</div></div>
+    {:else if state.toolActivity && toolActivityMode === "collapsed"}
+      <details class="tool-activity"><summary>Tool activity</summary><div>{state.toolActivity}</div></details>
+    {/if}
+  </div>
+
+  {#if state.storageError}
+    <section class="queue storage-error" role="alert">
+      <strong>Chat storage error; queue paused</strong>
+      <div>{state.storageError}</div>
+      {#if state.loadFailed}
+        <div>Restore the queue storage before retrying. Your draft has not been submitted.</div>
+        <button onclick={() => session.retryStorage()}>Retry loading</button>
+      {:else}
+        <button onclick={() => session.retryStorage()}>Retry saving</button>
+      {/if}
+    </section>
+  {/if}
+  {#if state.pendingQuestion}
+    {#key state.pendingQuestion}
+      <QuestionPrompt question={state.pendingQuestion} onanswer={answer => session.answerQuestion(answer)} oncancel={() => session.cancelQuestion()} />
+    {/key}
+  {/if}
+  {#if state.pendingPermission}
+    <section class="queue" role="group" aria-label="Tool permission">
+      <strong>Allow this tool call?</strong>
+      {#if state.pendingPermission.external}
+        <div>Provider: <span class="plain">{state.pendingPermission.provider}</span></div>
+        <div>Destination: <span class="plain">{state.pendingPermission.destination}</span></div>
+        <div>Tool: <span class="plain">{state.pendingPermission.toolName}</span></div>
+        <p class="muted">
+          {state.pendingPermission.source === "trusted Obsidian subplugin"
+            ? "This calls trusted code running inside Obsidian with the plugin's privileges."
+            : "These arguments will be sent to an external MCP server."}
+          Potential personal information is checked separately.
+        </p>
+        <div>Arguments (JSON):</div>
+        <pre class="plain external-args">{state.pendingPermission.argsDisplay}</pre>
+      {:else}
+        <div class="plain">{state.pendingPermission.toolName}</div>
+        <p class="muted">The tool result may be included in the next chat request. Potential personal information is checked separately.</p>
+      {/if}
+      <button onclick={() => session.decideSearchPermission(true)}>Allow once</button>
+      <button onclick={() => session.decideSearchPermission(false)}>Deny</button>
+    </section>
+  {/if}
+  {#if state.pendingSensitiveContent}
+    <section class="queue" role="group" aria-label="Personal information approval">
+      <strong>Potential personal information detected</strong>
+      <p class="muted">The request contains text that breaks these enabled privacy rules. Approve once to send it to {state.pendingSensitiveContent.destination ?? "the configured chat provider"}.</p>
+      <ul class="sensitive-matches">
+        {#each groupMatchesByText(state.pendingSensitiveContent.rules) as group (group.text)}
+          <li><code class="plain">{group.text}</code><div class="muted">Breaks: {group.rules.join(", ")}</div></li>
+          {#if group.contexts?.length}
+            {#each group.contexts as context (context)}
+              <li class="sensitive-context"><div class="muted">Context:</div><code class="plain">{context}</code></li>
+            {/each}
+          {/if}
+        {/each}
+      </ul>
+      {#if state.pendingSensitiveContent.rules.some(rule => rule.moreMatches)}
+        <p class="muted">More matches were found than are shown here.</p>
+      {/if}
+      {#if state.pendingSensitiveContent.destination === undefined}
+        {#each state.pendingSensitiveContent.rules as rule (rule.ruleId)}
+          {#each rule.paths || [] as path (path)}
+            <button onclick={() => session.silenceSensitiveRule(rule.ruleId, path)}>Silence {rule.name} on {path} for this session</button>
+          {/each}
+        {/each}
+      {/if}
+      <button onclick={() => session.decideSensitiveContentPermission(true)}>Approve once</button>
+      <button onclick={() => session.decideSensitiveContentPermission(false)}>Block request</button>
+    </section>
+  {/if}
+  {#if state.silencedPiiRules.length}
+    <section class="queue" aria-label="Silenced privacy rules">
+      <strong>Privacy rules silenced for this session</strong>
+      {#each state.silencedPiiRules as silence (`${silence.path}:${silence.ruleId}`)}
+        <div>{silence.ruleId} · {silence.path}
+          <button onclick={() => session.unsilenceSensitiveRule(silence.ruleId, silence.path)}>Restore rule</button>
+        </div>
+      {/each}
+    </section>
+  {/if}
+  {#if state.queue.length}
+    <section class="queue" aria-label="Chat queue">
+      <strong>Message queue</strong>
+      {#each state.queue as job (job.id)}
+        <div class="queue-item">
+          <div class="queue-text"><strong>{job.status}</strong>{job.skill ? ` · ${job.skill.name}` : ""}
+            <div class="queue-context">
+              <span>Active note: {job.activeNotePath || "None"}</span>
+              <span>Vault embeddings: {job.contextMode === "retrieval" || job.contextMode === "both" ? "On" : "Off"}</span>
+            </div>
+            <div class="plain">{job.question}</div>
+            {#if job.error}<div class="queue-error">{job.error}</div>{/if}
+          </div>
+          {#if job.status === "failed"}<button disabled={state.storageError} onclick={() => session.retryJob(job.id)}>Retry</button>{/if}
+          {#if job.status !== "running"}<button disabled={state.storageError} onclick={() => session.removeJob(job.id)}>Remove</button>{/if}
+        </div>
+      {/each}
+    </section>
+  {/if}
+
+  {#if state.results}
+    <section class="results">
+      <div class="results-head">
+        <span>{state.results.items.length} match{state.results.items.length === 1 ? "" : "es"} for “{state.results.query}”</span>
+        <button class="icon small" aria-label="Close results" onclick={() => session.closeResults()}>✕</button>
+      </div>
+      {#each state.results.items as item (item.path)}
+        <button class="result" onclick={() => session.openResult(item.file)}>
+          <span class="path">{item.path}</span>
+          <span class="excerpt">{item.excerpt}</span>
+        </button>
+      {:else}
+        <p class="muted pad">No matches found.</p>
+      {/each}
+    </section>
+  {/if}
+
+  <footer>
+    <section class="usage-tracker" aria-label="Chat context and usage">
+      <div class="stat">
+        <button class="stat-button" aria-describedby="{tooltipId}-context">Context · {liveContextBytes} bytes</button>
+        <div class="stat-tooltip" id="{tooltipId}-context" role="tooltip">
+          <strong>Live local text estimate: {liveContextBytes} UTF-8 bytes</strong>
+          <span>Draft, current history message text, and summary only. Excludes selected vault context, retrieval, system instructions, tool schemas, message framing, and queued messages. Automatic compaction may change the history sent.</span>
+          <strong>Last chat request</strong>
+          <span>{contextLabel(state.usage)}</span>
+          <strong>Usage</strong>
+          <span>{state.usage.totalTokens ? `${state.usage.totalTokens} reported tokens` : "Provider usage unavailable"} · {state.usage.requests} request{state.usage.requests === 1 ? "" : "s"}</span>
+        </div>
+      </div>
+      <div class="stat">
+        <button class="stat-button cost" aria-label="Chat cost: {costLabel(state.usage)}" aria-describedby="{tooltipId}-cost">{costBadge(state.usage)}</button>
+        <div class="stat-tooltip" id="{tooltipId}-cost" role="tooltip">
+          <strong>Reported Chat Costs</strong>
+          <span>{costLabel(state.usage)}. <br>Includes chat and compaction requests only.</span>
+        </div>
+      </div>
+    </section>
+    <div class="chips">
+      <div class="segmented" role="group" aria-label="Chat context">
+        {#each contexts as [value, label]}
+          <button aria-pressed={enabled(value)} class:active={enabled(value)}
+            onclick={() => session.toggleContext(value)}>{label}</button>
+        {/each}
+      </div>
+      {#if state.contextMode === "none"}<span class="muted">No new vault context</span>{/if}
+      <button class="guard-toggle" class:bypassed={state.ignoreSearchGuards} aria-pressed={state.ignoreSearchGuards}
+        title="Automatically approve built-in tools whose policy is Ask for this session. Does not override MCP approvals, Deny policies or personal-information approval."
+        onclick={() => session.toggleSearchGuards()}>{state.ignoreSearchGuards ? "Ask policies bypassed" : "Ignore Ask policies"}</button>
+      <select aria-label="Skill" value={state.skillId} onchange={e => session.setSkill(e.currentTarget.value)}>
+        <option value="">No skill</option>
+        {#each state.skills as skill (skill.id)}<option value={skill.id} title={skill.description}>{skill.name}</option>{/each}
+      </select>
+    </div>
+    <div class="composer">
+      {#each attachments as attachment, index}
+        <div class="attachment">
+          {#if attachment.path}
+            <span>{attachment.path}</span>
+          {:else if attachment.saving}
+            <span>Saving pasted text as a Markdown note…</span>
+          {:else}
+            <span role="alert">Could not save paste: {attachment.error}. The paste is retained only while this panel stays open.</span>
+            <button type="button" onclick={() => saveAttachment(attachment)}>Retry</button>
+          {/if}
+          <button type="button" aria-label="Remove attachment {index + 1}" onclick={() => attachments = attachments.filter(item => item !== attachment)}>Remove</button>
+        </div>
+      {/each}
+      {#if attachments.length}
+        <span class="attachment-notice">Attachments will be indexed with your configured embedding provider before sending. Retrieval is enabled for this message.</span>
+      {/if}
+      <textarea rows="1" aria-label="Chat message" placeholder="Message your vault…" maxlength={MESSAGE_LIMIT} bind:value={draft} onpaste={onPaste} onkeydown={onKey} bind:this={input}></textarea>
+      <div class="actions">
+        <span class="character-count">{draft.length} / {MESSAGE_LIMIT}</span>
+        <button class="ghost" disabled={state.busy || !draft.trim()} title="Search note text for this phrase" onclick={() => session.search(draft)}>Search notes</button>
+        <button class="send" disabled={submitting || state.loading || state.storageError || (!draft.trim() && !attachments.length) || attachments.some(item => !item.path)} onclick={submit}>{state.busy || state.queue.length ? "Queue" : "Send"}</button>
+      </div>
+    </div>
+    {#if advice}<p class="advice">{advice}</p>{/if}
+  </footer>
+</div>
+
+<style>
+  .chat { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: 0; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 6px 4px 8px; border-bottom: 1px solid var(--background-modifier-border); }
+  .title { display: flex; align-items: center; gap: 8px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--color-green, #4caf50); }
+  .dot.busy { background: var(--color-orange, #ff9800); animation: pulse 1s ease-in-out infinite; }
+  .badge { font-size: var(--font-ui-smaller); color: var(--text-warning, var(--text-muted)); border: 1px solid currentColor; border-radius: 10px; padding: 0 7px; }
+  .menu-wrap { position: relative; }
+  .icon { background: transparent; box-shadow: none; border: none; font-size: 18px; line-height: 1; padding: 4px 8px; color: var(--text-muted); cursor: pointer; }
+  .icon:hover { color: var(--text-normal); background: var(--background-modifier-hover); }
+  .icon.small { font-size: 12px; padding: 2px 6px; }
+  .menu { position: absolute; right: 0; top: 100%; z-index: 10; min-width: 190px; padding: 4px; display: flex; flex-direction: column;
+    background: var(--background-primary); border: 1px solid var(--background-modifier-border); border-radius: 8px; box-shadow: var(--shadow-s); }
+  .menu button { text-align: left; background: transparent; box-shadow: none; border: none; padding: 6px 10px; height: auto; border-radius: 5px; cursor: pointer; }
+  .menu button:hover:not(:disabled) { background: var(--background-modifier-hover); }
+  .menu button:disabled { opacity: 0.45; cursor: default; }
+  .menu .danger { color: var(--text-error); }
+  .menu hr { margin: 4px 0; border: none; border-top: 1px solid var(--background-modifier-border); }
+
+  .tool-activity-mode { background: transparent; box-shadow: none; border: none; height: auto; padding: 4px 6px;
+    color: var(--text-muted); font-size: var(--font-ui-smaller); cursor: pointer; }
+  .tool-activity { align-self: center; max-width: 94%; color: var(--text-muted); font-size: var(--font-ui-small);
+    border: 1px solid var(--background-modifier-border); border-radius: 8px; padding: 5px 8px; }
+  .tool-activity summary { cursor: pointer; }
+  .tool-activity div { padding-top: 4px; }
+
+  .transcript { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 12px 4px; }
+  .empty { margin: auto; text-align: center; max-width: 260px; color: var(--text-muted); }
+  .empty p { margin: 4px 0; }
+  .empty-icon { font-size: 32px; opacity: 0.7; }
+  .muted { color: var(--text-muted); font-size: var(--font-ui-small); }
+  .row { display: flex; flex-direction: column; gap: 2px; max-width: 100%; }
+  .row.user { align-items: flex-end; }
+  .row.assistant, .row.error { align-items: flex-start; }
+  .row.notice { align-items: center; }
+  .bubble { max-width: 94%; padding: 8px 12px; border-radius: 14px; line-height: 1.5; user-select: text; overflow-wrap: anywhere; }
+  .bubble.user { background: var(--interactive-accent); color: var(--text-on-accent); border-bottom-right-radius: 4px; }
+  .bubble.assistant { background: var(--background-secondary); border-bottom-left-radius: 4px; }
+  .bubble.error { background: var(--background-modifier-error); color: var(--text-on-accent); border-bottom-left-radius: 4px; }
+  .bubble.notice { color: var(--text-muted); font-size: var(--font-ui-small); }
+  .plain { white-space: pre-wrap; }
+  .external-args { overflow-wrap: anywhere; max-height: 20em; overflow-y: auto; }
+  .sensitive-matches { list-style: none; padding-left: 0; }
+  .sensitive-matches li { margin-bottom: 8px; }
+  .sensitive-matches code { background: var(--background-modifier-hover); padding: 1px 6px; border-radius: 4px; word-break: break-all; }
+  .md > :global(:first-child) { margin-top: 0; }
+  .md > :global(:last-child) { margin-bottom: 0; }
+  .md :global(pre) { overflow-x: auto; }
+  .copy { background: transparent; box-shadow: none; border: none; height: auto; padding: 0 6px; font-size: var(--font-ui-smaller); color: var(--text-faint); cursor: pointer; opacity: 0; transition: opacity 0.15s; }
+  .row:hover .copy, .copy:focus-visible { opacity: 1; }
+  .typing { display: flex; gap: 4px; padding: 12px 14px; }
+  .typing span { width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted); animation: bounce 1.2s infinite ease-in-out; }
+  .typing span:nth-child(2) { animation-delay: 0.15s; }
+  .typing span:nth-child(3) { animation-delay: 0.3s; }
+
+  .results { max-height: 35%; overflow-y: auto; margin: 4px 0; border: 1px solid var(--background-modifier-border); border-radius: 8px; background: var(--background-secondary); }
+  .results-head { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; font-size: var(--font-ui-smaller); color: var(--text-muted); position: sticky; top: 0; background: var(--background-secondary); }
+  .result { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; height: auto; text-align: left; white-space: normal;
+    background: transparent; box-shadow: none; border: none; border-top: 1px solid var(--background-modifier-border); border-radius: 0; padding: 6px 10px; cursor: pointer; }
+  .result:hover { background: var(--background-modifier-hover); }
+  .path { color: var(--text-accent); font-size: var(--font-ui-small); }
+  .excerpt { color: var(--text-muted); font-size: var(--font-ui-smaller); }
+  .pad { padding: 4px 10px; }
+  .queue { max-height: 30%; overflow-y: auto; padding: 8px; border: 1px solid var(--background-modifier-border); border-radius: 8px; font-size: var(--font-ui-small); }
+  .queue-item { display: flex; align-items: flex-start; gap: 6px; border-top: 1px solid var(--background-modifier-border); padding: 6px 0; }
+  .queue-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .queue-context { display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--text-muted); }
+  .queue-error, .storage-error { color: var(--text-error); }
+
+  footer { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--background-modifier-border); }
+  .usage-tracker { position: relative; display: flex; align-items: center; gap: 6px; }
+  .stat-button { height: 28px; padding: 0 10px; border: 1px solid var(--background-modifier-border); border-radius: 999px;
+    background: var(--background-secondary); box-shadow: none; color: var(--text-muted); font-size: var(--font-ui-smaller); }
+  .stat-button:hover, .stat-button:focus-visible { color: var(--text-normal); border-color: var(--interactive-accent); }
+  .stat-button.cost { min-width: 28px; color: var(--text-accent); font-variant-numeric: tabular-nums; }
+  .stat-tooltip { display: none; position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 20; width: min(320px, 100%);
+    box-sizing: border-box; flex-direction: column; gap: 4px; padding: 10px; border: 1px solid var(--background-modifier-border);
+    border-radius: 8px; background: var(--background-primary); box-shadow: var(--shadow-s); color: var(--text-muted);
+    font-size: var(--font-ui-smaller); line-height: 1.4; overflow-wrap: anywhere; }
+  .stat-tooltip strong { color: var(--text-normal); }
+  .stat:hover .stat-tooltip, .stat:focus-within .stat-tooltip { display: flex; }
+  .usage-tracker:has(.stat:hover) .stat:not(:hover) .stat-tooltip { display: none; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .segmented { display: inline-flex; background: var(--background-secondary); border-radius: 8px; padding: 2px; }
+  .segmented button { background: transparent; box-shadow: none; border: none; height: auto; padding: 3px 9px; font-size: var(--font-ui-smaller); color: var(--text-muted); border-radius: 6px; cursor: pointer; }
+  .segmented button.active { background: var(--color-green, #4caf50); color: var(--text-on-accent); box-shadow: var(--shadow-s); }
+  .guard-toggle { height: auto; padding: 3px 9px; font-size: var(--font-ui-smaller); }
+  .guard-toggle.bypassed { color: var(--text-error); border: 1px solid currentColor; }
+  .chips select { font-size: var(--font-ui-smaller); height: auto; padding: 3px 24px 3px 8px; max-width: 140px; }
+  .composer { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--background-modifier-border); border-radius: 12px; background: var(--background-primary); }
+  .composer:focus-within { border-color: var(--interactive-accent); box-shadow: 0 0 0 2px var(--background-modifier-active-hover, transparent); }
+  textarea { width: 100%; resize: none; border: none; background: transparent; box-shadow: none; padding: 2px 4px; max-height: 200px; }
+  textarea:focus { box-shadow: none; }
+  .actions { display: flex; justify-content: flex-end; gap: 6px; }
+  .character-count { margin-right: auto; align-self: center; color: var(--text-muted); font-size: var(--font-ui-smaller); }
+  .attachment { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--font-ui-smaller); }
+  .attachment span { flex: 1; overflow-wrap: anywhere; }
+  .attachment button { height: auto; padding: 3px 6px; }
+  .attachment-notice { color: var(--text-muted); font-size: var(--font-ui-smaller); }
+  .ghost { background: transparent; box-shadow: none; color: var(--text-muted); }
+  .send { background: var(--interactive-accent); color: var(--text-on-accent); }
+  .send:disabled { opacity: 0.5; }
+  .advice { margin: 0; color: var(--text-faint); font-size: var(--font-ui-smaller); }
+
+  @keyframes pulse { 50% { opacity: 0.35; } }
+  @keyframes bounce { 0%, 80%, 100% { transform: translateY(0); opacity: 0.4; } 40% { transform: translateY(-4px); opacity: 1; } }
+</style>

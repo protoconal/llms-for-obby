@@ -93,6 +93,7 @@ jobs:
         run: |
           mkdir -p out/llms-for-obsidian
           cp -R dist/. out/llms-for-obsidian/
+          cp README.md out/llms-for-obsidian/
           cd out
           node -e "
             const {execFileSync} = require('child_process');
@@ -117,7 +118,11 @@ jobs:
           path: release
       - run: |
           if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY"; then
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes
+            notes="$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+              -f tag_name="$GITHUB_REF_NAME" --jq .body)"
+            printf '%s\n\nQuick start guide: https://github.com/%s/blob/%s/README.md#quick-start\n' \
+              "$notes" "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" > release-notes.md
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes-file release-notes.md
           fi
           gh release upload "$GITHUB_REF_NAME" release/*.zip --repo "$GITHUB_REPOSITORY" --clobber
         env:

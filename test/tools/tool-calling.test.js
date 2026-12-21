@@ -452,6 +452,9 @@ test("chat reports max_tokens exhaustion while reasoning clearly when no text is
   quiet(t);
   respond = () => ({ status: 200, json: { choices: [{ finish_reason: "length", message: { role: "assistant", content: "", reasoning: "Thinking..." } }] } });
   await assert.rejects(new ModelClient(settings).chat([]), /hit the max tokens limit while reasoning/);
+  respond = () => ({ status: 200, json: { done_reason: "length", message: { role: "assistant", content: "", thinking: "Thinking..." } } });
+  await assert.rejects(new ModelClient({ ...settings, chatProvider: "ollama", chatUrl: "http://127.0.0.1:11434" }).chat([]),
+    /hit the max tokens limit while reasoning/);
   respond = () => ({ status: 200, json: { choices: [{ finish_reason: "length", message: { role: "assistant", content: "" } }] } });
   await assert.rejects(new ModelClient(settings).chat([]), /hit the max tokens limit before returning text/);
 });

@@ -22,7 +22,7 @@ Phase A, bug fixes
 - [x] A2 Tool-activity line is not prefixed twice
 - [x] A3 Usage tooltip shows a separator instead of a literal `<br>`
 - [x] A4 Streaming request errors are redacted
-- [ ] A5 Ollama `thinking` counts as reasoning in the max-tokens error
+- [x] A5 Ollama `thinking` counts as reasoning in the max-tokens error
 - [ ] A6 Remove the no-op branch in `pruneStaleNoteDefaults`
 
 Phase B, shared helpers

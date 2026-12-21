@@ -5,6 +5,14 @@ const { DEFAULT_MAX_TOOL_CALLS } = require("../constants");
 const { TOOL_DEFINITIONS, availableToolEntries, chatInputEstimate, toolArguments } = require("../tools/tools");
 const { mcpToolName } = require("../mcp/chat-tools");
 
+// Providers report reasoning under different names; returns the first non-empty one, trimmed.
+function reasoningText(message) {
+  for (const key of ["reasoning", "reasoning_content", "thinking"]) {
+    if (typeof message?.[key] === "string" && message[key].trim()) return message[key].trim();
+  }
+  return "";
+}
+
 // Runs one chat turn, executing any tool calls the model requests until it returns text.
 async function runChat(settings, limitsTracker, messages, options = {}) {
   const { onLimitWarning = null, onUsage = null, onRequestSent = null, onBeforePrivacyScan = null,
@@ -200,9 +208,7 @@ async function runChat(settings, limitsTracker, messages, options = {}) {
     }
     const message = ollama ? result.message : result.choices?.[0]?.message;
     if (!streaming && typeof onReasoning === "function") {
-      const nonStreamReasoning = typeof message?.reasoning === "string" && message.reasoning.trim() ? message.reasoning.trim()
-        : typeof message?.reasoning_content === "string" && message.reasoning_content.trim() ? message.reasoning_content.trim()
-          : typeof message?.thinking === "string" && message.thinking.trim() ? message.thinking.trim() : "";
+      const nonStreamReasoning = reasoningText(message);
       if (nonStreamReasoning) onReasoning(nonStreamReasoning, { streaming: false });
     }
     const calls = message?.tool_calls;
@@ -210,8 +216,7 @@ async function runChat(settings, limitsTracker, messages, options = {}) {
     if (!calls?.length) {
       if (typeof message?.content !== "string" || !message.content.trim()) {
         const finishReason = ollama ? result.done_reason : result.choices?.[0]?.finish_reason;
-        const hasReasoning = (typeof message?.reasoning === "string" && message.reasoning.trim()) ||
-          (typeof message?.reasoning_content === "string" && message.reasoning_content.trim());
+        const hasReasoning = !!reasoningText(message);
         if (finishReason === "length" && hasReasoning) {
           throw new Error("Chat endpoint hit the max tokens limit while reasoning before returning text. Increase Max reply tokens or Test connection max tokens.");
         }

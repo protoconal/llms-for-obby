@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/devcontainers/javascript-node:5-24-trixie
+FROM mcr.microsoft.com/devcontainers/javascript-node:5-26-trixie
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \

@@ -23,6 +23,7 @@ const { migrateModelProviders, applyModelSelection } = require("./settings/model
 const { SubpluginToolRegistry } = require("./tools/subplugin-registry");
 const { LocalMcpController } = require("./mcp/server-controller");
 const { CONTEXT_MODES, usesActiveNote, usesVault } = require("./chat/context-mode");
+const { pluginDataPath } = require("./plugin-paths");
 
 const VIEW_TYPE = "llms-chat";
 const CHUNK_VERSION = 2;
@@ -110,7 +111,7 @@ module.exports = class LLMPlugin extends Plugin {
   }
   sqliteServers() { return sqliteManager.list(); }
   stopSqliteServers() { return sqliteManager.stopAll(); }
-  indexStatePath() { return `${this.app.vault.configDir}/plugins/${this.manifest.id}/index-state.json`; }
+  indexStatePath() { return pluginDataPath(this.app.vault, this.manifest?.id, "index-state.json"); }
   async loadIndexState() {
     if (this.indexState) return this.indexState;
     let state = { config: "", lastFull: 0, lastRun: 0, files: {} };
@@ -158,7 +159,7 @@ module.exports = class LLMPlugin extends Plugin {
       const databasePath = path.join(this.app.vault.adapter.getBasePath(), this.app.vault.configDir, "plugins", this.manifest.id, "vectors.sqlite3");
       store = new SQLiteStore(settings, databasePath);
     } else if (settings.vectorStore === "local") {
-      store = new LocalStore(settings, this.app.vault.adapter, `${this.app.vault.configDir}/plugins/${this.manifest.id}/vectors.json`);
+      store = new LocalStore(settings, this.app.vault.adapter, pluginDataPath(this.app.vault, this.manifest?.id, "vectors.json"));
     } else if (settings.vectorStore === "chroma") store = new ChromaStore(settings);
     else throw new Error("Unknown vector store.");
     return new KnowledgeBase(this.app.vault, new ModelClient(settings, this.catalog), store, this.indexJobs,
@@ -168,7 +169,7 @@ module.exports = class LLMPlugin extends Plugin {
   async storageStats() {
     return this.knowledge().store.stats();
   }
-  skillsDir() { return `${this.app.vault.configDir}/plugins/${this.manifest?.id || "llms-for-obsidian"}/skills`; }
+  skillsDir() { return pluginDataPath(this.app.vault, this.manifest?.id, "skills"); }
   async skills() { return loadSkills(this.app.vault, this.skillsDir()); }
   async refreshSkills() {
     if (!this.chatManager) return;

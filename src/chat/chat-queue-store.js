@@ -1,12 +1,13 @@
 const { TOOL_POLICY_VALUES, NOTE_PII_ACTIONS } = require("../policy/policy-values");
 const { CONTEXT_MODES } = require("./context-mode");
+const { pluginDataPath } = require("../plugin-paths");
 
 // Alternating snapshots leave the last successful write intact if a write is interrupted.
 class ChatQueueStore {
   constructor(vault, pluginId, sessionId = "default") {
     this.adapter = vault.adapter;
     const suffix = sessionId === "default" ? "" : `-${sessionId}`;
-    this.base = `${vault.configDir || ".obsidian"}/plugins/${pluginId || "llms-for-obsidian"}/chat-queue${suffix}`;
+    this.base = pluginDataPath(vault, pluginId, `chat-queue${suffix}`);
     this.sequence = 0;
   }
   async load() {

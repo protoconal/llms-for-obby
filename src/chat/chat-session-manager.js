@@ -1,7 +1,9 @@
+const { pluginDataPath } = require("../plugin-paths");
+
 class ChatSessionManager {
   constructor(vault, pluginId, createSession) {
     this.adapter = vault.adapter;
-    this.base = `${vault.configDir || ".obsidian"}/plugins/${pluginId || "llms-for-obsidian"}/chat-sessions`;
+    this.base = pluginDataPath(vault, pluginId, "chat-sessions");
     this.createSession = createSession;
     this.sessions = new Map();
     this.listeners = new Set();

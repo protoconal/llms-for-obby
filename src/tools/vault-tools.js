@@ -1,5 +1,6 @@
 const { READ_RANGE_CHARS } = require("../constants");
 const { searchNotes, searchFilenames } = require("../vault/search");
+const { listFiles } = require("../vault/list-files");
 const { extractFileText, isSupportedFile } = require("../vault/file-text");
 
 async function readFileRange(vault, file, offset) {
@@ -49,6 +50,10 @@ function vaultTools({ vault, knowledge, attachmentPaths, onSearch, requestToolPe
     searchFilenames: async query => {
       if (onSearch) onSearch(`Searching filenames: ${query}`);
       return JSON.stringify({ query, paths: searchFilenames(vault, query, 50, includeBinaryFiles) });
+    },
+    listFiles: async ({ path, recursive }) => {
+      if (onSearch) onSearch(`Listing vault folder: ${path || "/"}${recursive ? " (recursive)" : ""}`);
+      return JSON.stringify(listFiles(vault, path, { recursive }));
     },
     searchNotes: async query => {
       if (onSearch) onSearch(`Searching vault text: ${query}`);

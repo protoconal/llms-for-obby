@@ -22,6 +22,13 @@ const READ_ONLY_TOOLS = Object.freeze({
     description: "Find supported vault files by filename.",
     schema: { query: z.string().trim().min(1).max(2000) }
   },
+  vault_list_files: {
+    description: "List files and folders in a vault directory; optionally recursive.",
+    schema: {
+      path: z.string().max(1000).default(""),
+      recursive: z.boolean().default(false)
+    }
+  },
   vault_obsidian_search: {
     description: "Literal Obsidian text search; returns paths and snippets.",
     schema: { query: z.string().trim().min(1).max(2000) }
@@ -354,6 +361,7 @@ class LoopbackMcpServer {
           !this.#selectedTools().has(toolName) || !this.#sameVault()) return failureResponse();
       const parsed = z.object(READ_ONLY_TOOLS[toolName].schema).strict().parse(args);
       if (toolName === "vault_read_file" && isArchivePath(parsed.path)) return failureResponse();
+      if (toolName === "vault_list_files" && isArchivePath(parsed.path.replace(/^\/+|\/+$/g, ""))) return failureResponse();
       const safeArgs = freezeJson(jsonSnapshot(parsed, 16 * 1024));
 
       if (await this.#requestApproval({

@@ -7,6 +7,8 @@ const { QUESTION_ANSWER_LIMIT } = require("../constants");
 const { compactConversation } = require("./compaction");
 const { processQueue } = require("./queue-runner");
 const { applyModelSelection } = require("../settings/model-providers");
+const { DEFAULT_PII_RULES, TOOL_POLICY_VALUES, getToolPolicy } = require("../policy/tool-policy");
+const { getToolDefinitions } = require("../tools/tools");
 
 const EXTERNAL_ARGS_BYTE_LIMIT = 8192;
 
@@ -23,6 +25,10 @@ function displayToolArgs(args) {
   if (args === undefined || args === null) return "";
   if (typeof args === "string") return `Query: ${args.length > 500 ? args.slice(0, 500) + "…" : args}`;
   if (typeof args === "object" && !Array.isArray(args) && typeof args.path === "string") {
+    if (typeof args.recursive === "boolean") {
+      const folder = args.path || "/";
+      return args.recursive ? `Folder: ${folder} (recursive)` : `Folder: ${folder}`;
+    }
     return args.offset > 0 ? `File: ${args.path} (offset ${args.offset})` : `File: ${args.path}`;
   }
   return displayExternalArgs(args) || "";
@@ -50,6 +56,8 @@ class ChatSession {
     this.dirty = false;
     this.contextMode = "active";
     this.toolActivity = "";
+    this.streamingReasoning = "";
+    this.streamingContent = "";
     this.pendingQuestion = null;
     this.pendingPermission = null;
     this.pendingSensitiveContent = null;
@@ -59,6 +67,7 @@ class ChatSession {
     this.unredactedDisclosures = new Map();
     this.sessionToolPolicies = new Map();
     this.requestTraces = new WeakMap();
+    this.reasoningTraces = new WeakMap();
     this.noticeActions = new WeakMap();
     this.ignoreSearchGuards = false;
     this.usage = { promptTokens: 0, completionTokens: 0, totalTokens: 0, reportedCost: null, requests: 0,
@@ -362,6 +371,94 @@ class ChatSession {
     }
     this.emit();
   }
+  setNotePiiAction(path, ruleId, action) {
+    if (typeof path !== "string" || !path || typeof ruleId !== "string" || !ruleId) return;
+    if (!action || action === "ask" || action === "default") {
+      this.resetNotePiiAction(ruleId, path);
+      return;
+    }
+    if (!["allow", "redact", "block"].includes(action)) return;
+    const actions = this.notePiiActions.get(path) || new Map();
+    actions.set(ruleId, action);
+    this.notePiiActions.set(path, actions);
+    if (action === "allow") {
+      const silenced = this.silencedPiiRules.get(path) || new Set();
+      silenced.add(ruleId);
+      this.silencedPiiRules.set(path, silenced);
+      const stamp = this.fileStamp(path);
+      if (stamp !== null) this.noteAllowStamps.set(path, stamp);
+    } else {
+      const silenced = this.silencedPiiRules.get(path);
+      if (silenced) {
+        silenced.delete(ruleId);
+        if (!silenced.size) {
+          this.silencedPiiRules.delete(path);
+          this.noteAllowStamps.delete(path);
+        }
+      }
+    }
+    this.emit();
+  }
+  resetNoteDefaultsForPath(path) {
+    if (!this.notePiiActions.has(path) && !this.silencedPiiRules.has(path)) return;
+    this.notePiiActions.delete(path);
+    this.silencedPiiRules.delete(path);
+    this.noteAllowStamps.delete(path);
+    this.emit();
+  }
+  resetAllNotePiiActions() {
+    if (!this.notePiiActions.size && !this.silencedPiiRules.size) return;
+    this.notePiiActions.clear();
+    this.silencedPiiRules.clear();
+    this.noteAllowStamps.clear();
+    this.emit();
+  }
+  noteDefaultsSummary() {
+    const settings = this.plugin?.settings || {};
+    const configuredRules = Array.isArray(settings.piiRules) ? settings.piiRules : DEFAULT_PII_RULES;
+    const ruleNames = new Map(configuredRules.map(rule => [rule.id, rule.name]));
+    const byPath = new Map();
+    const addEntry = (path, ruleId, action) => {
+      let group = byPath.get(path);
+      if (!group) {
+        group = {
+          path,
+          unredactedOrigins: [...(this.unredactedDisclosures.get(path) || [])],
+          rules: []
+        };
+        byPath.set(path, group);
+      }
+      if (!group.rules.some(item => item.ruleId === ruleId)) {
+        group.rules.push({
+          ruleId,
+          ruleName: ruleNames.get(ruleId) || ruleId,
+          action
+        });
+      }
+    };
+    for (const [path, actions] of this.notePiiActions || []) {
+      for (const [ruleId, action] of actions) addEntry(path, ruleId, action);
+    }
+    for (const [path, rules] of this.silencedPiiRules || []) {
+      for (const ruleId of rules) addEntry(path, ruleId, "allow");
+    }
+    const notes = [...byPath.values()];
+    const counts = { allow: 0, redact: 0, block: 0 };
+    let ruleCount = 0;
+    for (const note of notes) {
+      for (const rule of note.rules) {
+        ruleCount++;
+        if (rule.action in counts) counts[rule.action]++;
+      }
+    }
+    return {
+      piiScanEnabled: settings.piiScanEnabled === true,
+      noteCount: notes.length,
+      ruleCount,
+      counts,
+      notes
+    };
+  }
   async resetToolPolicy(toolName, scope) {
     if (scope === "session") {
       this.sessionToolPolicies.delete(toolName);
@@ -378,6 +475,86 @@ class ChatSession {
       }
       this.emit();
     }
+  }
+  setSessionToolPolicy(toolName, policy) {
+    if (!getToolDefinitions().some(tool => tool.function.name === toolName)) return;
+    if (!policy || policy === "default") {
+      this.sessionToolPolicies.delete(toolName);
+    } else if (TOOL_POLICY_VALUES.includes(policy)) {
+      this.sessionToolPolicies.set(toolName, policy);
+    } else {
+      return;
+    }
+    this.emit();
+  }
+  resetAllSessionToolPolicies() {
+    if (!this.sessionToolPolicies.size) return;
+    this.sessionToolPolicies.clear();
+    this.emit();
+  }
+  toolActionsSummary() {
+    const settings = this.plugin?.settings || {};
+    const defaultToolPolicy = TOOL_POLICY_VALUES.includes(settings.defaultToolPolicy)
+      ? settings.defaultToolPolicy : "ask";
+    const builtinTools = getToolDefinitions().map(tool => {
+      const name = tool.function.name;
+      const globalPolicy = getToolPolicy(settings, name);
+      const rawSession = this.sessionToolPolicies.get(name);
+      const sessionPolicy = TOOL_POLICY_VALUES.includes(rawSession) ? rawSession : null;
+      const effectivePolicy = sessionPolicy || globalPolicy;
+      const bypassed = this.ignoreSearchGuards && effectivePolicy === "ask";
+      return {
+        name,
+        description: tool.function.description || "",
+        globalPolicy,
+        sessionPolicy,
+        effectivePolicy,
+        bypassed,
+        effectiveAction: bypassed ? "allow" : effectivePolicy
+      };
+    });
+    const externalTools = [];
+    const servers = Array.isArray(settings.mcpServers) ? settings.mcpServers : [];
+    for (const server of servers) {
+      if (!server || typeof server.id !== "string" || !Array.isArray(server.toolSettings)) continue;
+      const status = this.plugin?.mcpConnections?.state?.(server.id)?.status || "disconnected";
+      for (const tool of server.toolSettings) {
+        if (!tool || tool.enabled !== true || typeof tool.name !== "string") continue;
+        externalTools.push({
+          id: `mcp:${server.id}:${tool.name}`,
+          source: "mcp",
+          provider: server.name || server.id,
+          name: tool.name,
+          description: "",
+          policy: TOOL_POLICY_VALUES.includes(tool.policy) ? tool.policy : "ask",
+          status
+        });
+      }
+    }
+    const subpluginEntries = typeof this.plugin?.subpluginToolEntries === "function"
+      ? this.plugin.subpluginToolEntries() : [];
+    for (const tool of subpluginEntries) {
+      const fullName = tool?.definition?.function?.name;
+      const configured = fullName ? settings.subpluginTools?.[fullName] : null;
+      if (configured?.enabled !== true) continue;
+      externalTools.push({
+        id: `subplugin:${fullName}`,
+        source: "subplugin",
+        provider: tool.subplugin?.providerName || "Subplugin",
+        name: tool.subplugin?.toolName || fullName,
+        description: tool.definition?.function?.description || "",
+        policy: TOOL_POLICY_VALUES.includes(configured.policy) ? configured.policy : "ask",
+        status: "connected"
+      });
+    }
+    return {
+      defaultToolPolicy,
+      ignoreSearchGuards: this.ignoreSearchGuards,
+      piiScanEnabled: settings.piiScanEnabled === true,
+      overrideCount: builtinTools.filter(tool => tool.sessionPolicy !== null).length,
+      builtinTools,
+      externalTools
+    };
   }
   activeNoticeActions(message) {
     const actions = this.noticeActions.get(message);

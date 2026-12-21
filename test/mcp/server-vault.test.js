@@ -19,6 +19,10 @@ function plugin() {
       }
     }),
     app: { vault: {
+      getRoot: () => ({ path: "", children: [
+        files[0],
+        { path: "LLM Chat Archives", children: [files[1]] }
+      ] }),
       getMarkdownFiles: () => files,
       getAbstractFileByPath: path => files.find(file => file.path === path),
       cachedRead: async file => file.content
@@ -29,7 +33,10 @@ function plugin() {
 test("local server exposes only bounded built-in vault tools and excludes archives", async () => {
   const tools = localServerTools(plugin());
   assert.deepEqual(tools.map(tool => tool.definition.function.name).sort(),
-    ["vault_embeddings_search", "vault_filenames_search", "vault_obsidian_search", "vault_read_file"]);
+    ["vault_embeddings_search", "vault_filenames_search", "vault_list_files", "vault_obsidian_search", "vault_read_file"]);
+  const list = tools.find(tool => tool.definition.function.name === "vault_list_files");
+  assert.deepEqual(JSON.parse((await list.execute({})).content).entries, ["note.md"]);
+  await assert.rejects(list.execute({ path: "LLM Chat Archives" }), /unavailable/);
   const semanticSearch = tools.find(tool => tool.definition.function.name === "vault_embeddings_search");
   const semanticResult = await semanticSearch.execute({ query: "related idea" });
   assert.match(semanticResult.content, /A semantically related passage/);

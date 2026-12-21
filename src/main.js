@@ -4,6 +4,7 @@ const { ChatView, ChatSessionsView, CHAT_SESSIONS_VIEW_TYPE, recommendModel, com
 const { parseArchive } = require("./chat/archive");
 const { isArchivePath } = require("./vault/archive-path");
 const { searchNotes, searchFilenames } = require("./vault/search");
+const { listFiles } = require("./vault/list-files");
 const { loadSkills, skillSystemPrompt, SkillPicker } = require("./vault/skills");
 const { endpoint, ModelClient, CatalogCache } = require("./models/models");
 const { INDEX_TICK_MS, WIKI_SOURCE_CHARS } = require("./constants");
@@ -257,7 +258,8 @@ module.exports = class LLMPlugin extends Plugin {
   async answer(question, {
     history = [], summary = "", contextMode = this.settings.useRetrieval ? "retrieval" : "none", skill = null,
     activeNotePath = undefined, attachmentPaths = [], onSearch = null, askUser = null, requestToolPermission = null,
-    onLimitWarning = null, onUsage = null, onRequestSent = null, onBeforePrivacyScan = null, onCompaction = null, onCompactionUsage = null,
+    onLimitWarning = null, onUsage = null, onRequestSent = null, onBeforePrivacyScan = null,
+    onReasoning = null, onStreamContent = null, onCompaction = null, onCompactionUsage = null,
     onSensitiveContent = null, onSensitiveContentAutoAction = null, onToolPolicyDecision = null,
     silencedPiiRules = null, notePiiActions = null, sessionToolPolicies = null,
     requestExternalToolPermission = null, onExternalSensitiveContent = null
@@ -329,6 +331,8 @@ module.exports = class LLMPlugin extends Plugin {
       onUsage,
       onRequestSent,
       onBeforePrivacyScan,
+      onReasoning,
+      onStreamContent,
       enforceBudget: !!onCompaction
     });
   }
@@ -383,4 +387,4 @@ module.exports = class LLMPlugin extends Plugin {
   }
 };
 
-module.exports.test = { sqliteManager, DEFAULTS, LLMSettings, endpoint, ModelClient, ChromaStore, SQLiteStore, LocalStore, KnowledgeBase, IndexJobs, chunkNote, contextMessage, recommendModel, compactConversation, searchNotes, searchFilenames, parseArchive, loadSkills };
+module.exports.test = { sqliteManager, DEFAULTS, LLMSettings, endpoint, ModelClient, ChromaStore, SQLiteStore, LocalStore, KnowledgeBase, IndexJobs, chunkNote, contextMessage, recommendModel, compactConversation, searchNotes, searchFilenames, listFiles, parseArchive, loadSkills };

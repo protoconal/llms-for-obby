@@ -15,6 +15,7 @@ const DEFAULTS = {
   bypassToolCallLimit: false,
   suppressRequestLimitWarnings: false,
   includeToolCallsInExport: true,
+  streamChatResponses: false,
   defaultToolPolicy: "ask",
   toolPolicies: Object.fromEntries(TOOL_NAMES.map(name => [name, name === "ask_user" ? "allow" : "ask"])),
   subpluginTools: {},

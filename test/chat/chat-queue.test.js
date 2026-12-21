@@ -2,7 +2,11 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createObsidianMock, requireWithMocks } = require("../../test-support/obsidian-mock");
 
-const mocks = { obsidian: createObsidianMock(), svelte: {}, "ChatManagerPanel.svelte": { default: {} }, "ChatSessionsPanel.svelte": { default: {} } };
+let mockRequestUrl = null;
+const mocks = {
+  obsidian: createObsidianMock({ requestUrl: (...args) => mockRequestUrl(...args) }),
+  svelte: {}, "ChatManagerPanel.svelte": { default: {} }, "ChatSessionsPanel.svelte": { default: {} }
+};
 const { ChatSession, compactConversation } = requireWithMocks("src/chat/chat", mocks);
 const { chatInputEstimate } = requireWithMocks("src/models/models", mocks);
 const { ChatSessionManager } = requireWithMocks("src/chat/chat-session-manager", mocks);
@@ -732,4 +736,104 @@ test("privacy approval shows matched text in the prompt but never records it in 
   assert.match(session.transcript.at(-1).content, /Phone number \(1\)/);
   assert.equal(JSON.stringify(session.transcript).includes("416-929-3021"), false);
   assert.equal([...files.values()].some(content => String(content).includes("416-929-3021")), false);
+});
+
+test("toolActionsSummary reflects global defaults, session overrides, Ask bypass, and external tools", async () => {
+  const { session, plugin } = setup(async () => "unused");
+  plugin.settings = {
+    defaultToolPolicy: "ask",
+    piiScanEnabled: true,
+    toolPolicies: { vault_read_file: "deny", ask_user: "allow" },
+    mcpServers: [{
+      id: "mcp-1",
+      name: "Docs MCP",
+      url: "https://mcp.example/rpc",
+      toolSettings: [
+        { name: "fetch_doc", enabled: true, policy: "ask" },
+        { name: "disabled_tool", enabled: false, policy: "allow" }
+      ]
+    }],
+    subpluginTools: {
+      obsidian_sub1: { enabled: true, policy: "allow" },
+      obsidian_sub2: { enabled: false, policy: "deny" }
+    }
+  };
+  plugin.mcpConnections = { state: () => ({ status: "connected" }) };
+  plugin.subpluginToolEntries = () => [
+    {
+      definition: { function: { name: "obsidian_sub1", description: "Subplugin tool 1" } },
+      subplugin: { providerName: "Helper", toolName: "format_note" }
+    },
+    {
+      definition: { function: { name: "obsidian_sub2", description: "Subplugin tool 2" } },
+      subplugin: { providerName: "Helper", toolName: "disabled_sub" }
+    }
+  ];
+  await session.ready;
+
+  const initial = session.toolActionsSummary();
+  assert.equal(initial.defaultToolPolicy, "ask");
+  assert.equal(initial.piiScanEnabled, true);
+  assert.equal(initial.overrideCount, 0);
+  const readFile = initial.builtinTools.find(t => t.name === "vault_read_file");
+  const askUser = initial.builtinTools.find(t => t.name === "ask_user");
+  const obsidianSearch = initial.builtinTools.find(t => t.name === "vault_obsidian_search");
+  assert.equal(readFile.globalPolicy, "deny");
+  assert.equal(readFile.effectiveAction, "deny");
+  assert.equal(askUser.globalPolicy, "allow");
+  assert.equal(obsidianSearch.effectiveAction, "ask");
+  assert.deepEqual(initial.externalTools.map(t => [t.source, t.provider, t.name, t.policy, t.status]), [
+    ["mcp", "Docs MCP", "fetch_doc", "ask", "connected"],
+    ["subplugin", "Helper", "format_note", "allow", "connected"]
+  ]);
+
+  session.setSessionToolPolicy("vault_read_file", "allow");
+  session.setSessionToolPolicy("ask_user", "ask");
+  session.setSessionToolPolicy("nonexistent_tool", "allow");
+  session.toggleSearchGuards();
+  const updated = session.toolActionsSummary();
+  assert.equal(updated.overrideCount, 2);
+  assert.equal(updated.builtinTools.find(t => t.name === "vault_read_file").effectiveAction, "allow");
+  assert.equal(updated.builtinTools.find(t => t.name === "ask_user").sessionPolicy, "ask");
+  assert.equal(updated.builtinTools.find(t => t.name === "ask_user").bypassed, true);
+  assert.equal(updated.builtinTools.find(t => t.name === "ask_user").effectiveAction, "allow");
+  assert.equal(updated.builtinTools.find(t => t.name === "vault_obsidian_search").bypassed, true);
+
+  session.setSessionToolPolicy("vault_read_file", "");
+  assert.equal(session.toolActionsSummary().overrideCount, 1);
+  session.resetAllSessionToolPolicies();
+  assert.equal(session.toolActionsSummary().overrideCount, 0);
+});
+
+test("session ask override prompts even when global policy is allow", async () => {
+  const { runChat } = requireWithMocks("src/chat/chat-loop", mocks);
+  const previousRequestUrl = mockRequestUrl;
+  let calls = 0;
+  mockRequestUrl = async () => {
+    calls++;
+    const json = calls === 1
+      ? { message: { role: "assistant", tool_calls: [{ function: { name: "vault_read_file", arguments: { path: "note.md" } } }] } }
+      : { message: { role: "assistant", content: "Done." } };
+    return { status: 200, json, text: JSON.stringify(json) };
+  };
+  try {
+    const limitsTracker = { discover: async () => null, warn: async () => {} };
+    const prompted = [];
+    const answer = await runChat(
+      { chatProvider: "ollama", chatUrl: "http://127.0.0.1:11434", chatModel: "llama3.2", piiScanEnabled: false,
+        toolPolicies: { vault_read_file: "allow" } },
+      limitsTracker,
+      [{ role: "user", content: "Read note.md" }],
+      {
+        readFile: async () => "file content",
+        sessionToolPolicies: new Map([["vault_read_file", "ask"]]),
+        requestToolPermission: async request => { prompted.push(request); return false; }
+      }
+    );
+    assert.equal(answer, "Done.");
+    assert.equal(prompted.length, 1);
+    assert.equal(prompted[0].toolName, "vault_read_file");
+  } finally {
+    mockRequestUrl = previousRequestUrl;
+  }
 });

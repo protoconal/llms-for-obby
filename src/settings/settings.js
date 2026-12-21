@@ -194,6 +194,12 @@ class LLMSettings extends PluginSettingTab {
         plugin.settings.includeToolCallsInExport = value;
         await plugin.saveSettings();
       }));
+    new Setting(el).setName("Stream chat responses")
+      .setDesc("Stream assistant replies and reasoning traces live while generating (uses fetch instead of Obsidian requestUrl).")
+      .addToggle(t => t.setValue(plugin.settings.streamChatResponses === true).onChange(async value => {
+        plugin.settings.streamChatResponses = value;
+        await plugin.saveSettings();
+      }));
     new Setting(el).setName("Enable scheduled indexing").setDesc("Allow scheduled indexing after a manual index. Chat context is controlled by its toggles.")
       .addToggle(t => t.setValue(plugin.settings.useRetrieval).onChange(async value => {
         plugin.settings.useRetrieval = value; await plugin.saveSettings();

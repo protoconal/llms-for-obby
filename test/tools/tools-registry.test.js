@@ -12,9 +12,12 @@ test("tool registry exposes only tools with a handler and validates arguments pe
   assert.deepEqual(availableTools({}), []);
   assert.deepEqual(availableTools({ readFile() {}, askUser() {} }).map(tool => tool.function.name), ["vault_read_file", "ask_user"]);
   assert.ok(chatInputEstimate([], { readFile() {} }) > chatInputEstimate([]));
-  assert.equal(getToolDefinitions().length, 6);
+  assert.equal(getToolDefinitions().length, 7);
   assert.equal(toolByName("ask_user").interactive, true);
   assert.equal(toolByName("vault_read_file").parse({ path: "a.md" }).offset, 0);
+  assert.deepEqual(toolByName("vault_list_files").parse({}), { path: "", recursive: false });
+  assert.deepEqual(toolByName("vault_list_files").parse({ path: "fold1", recursive: true }), { path: "fold1", recursive: true });
+  assert.throws(() => toolByName("vault_list_files").parse({ recursive: "yes" }), /invalid vault directory listing/);
   assert.throws(() => toolByName("vault_obsidian_search").parse({ query: "" }), /invalid vault search/);
   assert.equal(toolByName("unknown"), undefined);
   assert.deepEqual(Object.keys(DEFAULTS.toolPolicies), getToolDefinitions().map(tool => tool.function.name));

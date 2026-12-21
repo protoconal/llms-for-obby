@@ -201,7 +201,7 @@ test("automatic compaction keeps original conversation and input when summarizat
 test("chat automatically compacts with available model tools and sends the summary on the next question", async () => {
   const plugin = new LLMPlugin();
   let factory;
-  plugin.loadData = async () => ({ useRetrieval: false, chatContextTokens: 4000, chatMaxTokens: 100 });
+  plugin.loadData = async () => ({ useRetrieval: false, chatContextTokens: 4300, chatMaxTokens: 100 });
   plugin.registerView = (type, create) => { if (type === "llms-chat") factory = create; };
   plugin.addSettingTab = () => {};
   plugin.addRibbonIcon = () => {};
@@ -390,7 +390,7 @@ test("embeddings search is unavailable when vault context is disabled but local 
   await assert.rejects(plugin.answer("question", {
     contextMode: "none", onSearch: () => {}, askUser: async () => "answer", requestToolPermission: async () => true }), /unknown or invalid tool/);
   assert.deepEqual(JSON.parse(h.requests[0].body).tools.map(tool => tool.function.name), [
-    "vault_filenames_search", "vault_obsidian_search", "vault_read_file", "ask_user"
+    "vault_filenames_search", "vault_list_files", "vault_obsidian_search", "vault_read_file", "ask_user"
   ]);
 });
 

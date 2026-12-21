@@ -42,7 +42,7 @@ manually retrying a failed chat can repeat a call. OAuth is not yet available.
 
 On desktop, the **MCP** tab can start a local Streamable HTTP server after you
 select at least one built-in read-only semantic embeddings search, filename
-search, text search or file-read tool. Embeddings search requires an indexed
+search, directory listing, text search or file-read tool. Embeddings search requires an indexed
 vault and uses the configured embedding provider, subject to embedding privacy
 approval. It binds to `127.0.0.1` on an automatically assigned port, validates
 Host and Origin, and requires the displayed session-only bearer credential. Configure
@@ -65,7 +65,7 @@ The chat panel has independent **Active note** and **Vault embeddings** toggles.
 
 When both are enabled, both are sent and the model is instructed to prioritize the active note. Large notes may exceed the model's context limit. Archive-folder notes cannot be selected as active-note context. Toggle changes affect subsequent messages, not jobs already queued.
 
-The model has separate read-only tools for semantic **vault embeddings search**, filename lookup, literal text search, and bounded Markdown reads. Filename lookup returns up to 50 paths; literal text search returns up to 50 paths with short excerpts. It uses the same case-insensitive text matching as **Search vault text**, not embeddings or Obsidian's advanced search operators. File reads return up to 4,000 characters at a time and can continue from the returned offset. Archive-folder notes are excluded.
+The model has separate read-only tools for semantic **vault embeddings search**, filename lookup, directory listing (`vault_list_files`), literal text search, and bounded Markdown reads. Filename lookup returns up to 50 paths; directory listing returns files and folders (with trailing `/` on folders) in the requested directory, optionally recursively, up to 200 entries; literal text search returns up to 50 paths with short excerpts. It uses the same case-insensitive text matching as **Search vault text**, not embeddings or Obsidian's advanced search operators. File reads return up to 4,000 characters at a time and can continue from the returned offset. Archive-folder notes are excluded.
 
 The **OCR** setting **Include PDFs and images** opts in to local text extraction for PDF, PNG and JPEG files in indexing, retrieval and vault search/read tools. It is off by default. PDF pages without embedded text are OCRed; pages with embedded text do not have their images separately OCRed. OCR uses the locally installed English Tesseract data and can be inaccurate. Extracted text, not the original binary, is used as context. Active-note context and chat attachments remain Markdown-only.
 

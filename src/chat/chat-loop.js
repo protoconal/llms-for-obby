@@ -1,5 +1,5 @@
 const { annotateFileSources, checkToolCallPolicy, DEFAULT_PII_RULES, findSensitiveContent, redactSensitiveContent, summarizeSensitiveContent, validatePiiRules } = require("../policy/tool-policy");
-const { endpoint, jsonRequest, isOpenRouter } = require("../models/http");
+const { endpoint, jsonRequest, streamChatRequest, isOpenRouter } = require("../models/http");
 const { estimatedTokens, positiveInteger } = require("../models/limits");
 const { DEFAULT_MAX_TOOL_CALLS } = require("../constants");
 const { TOOL_DEFINITIONS, availableToolEntries, chatInputEstimate, toolArguments } = require("../tools/tools");
@@ -8,6 +8,7 @@ const { mcpToolName } = require("../mcp/chat-tools");
 // Runs one chat turn, executing any tool calls the model requests until it returns text.
 async function runChat(settings, limitsTracker, messages, options = {}) {
   const { onLimitWarning = null, onUsage = null, onRequestSent = null, onBeforePrivacyScan = null,
+    onReasoning = null, onStreamContent = null,
     requestToolPermission = null, onToolPolicyDecision = null,
     onSensitiveContent = null, onSensitiveContentAutoAction = null, requestExternalToolPermission = null,
     onExternalSensitiveContent = null, enforceBudget = false, silencedPiiRules = new Map(), notePiiActions = new Map(),
@@ -165,15 +166,20 @@ async function runChat(settings, limitsTracker, messages, options = {}) {
         redactedPaths: [...redacted]
       });
     }
-    const result = ollama
-      ? await jsonRequest(requestUrl, "POST",
-        { model: s.chatModel, messages: conversation, stream: false, truncate: false, shift: false,
-          ...(tools && { tools }), ...(maxTokens && { options: { num_predict: maxTokens } }) }, s.chatKey)
-      : await jsonRequest(requestUrl, "POST",
-        { model: s.chatModel, messages: conversation, stream: false, ...(tools && { tools }),
+    const payload = ollama
+      ? { model: s.chatModel, messages: conversation, stream: false, truncate: false, shift: false,
+          ...(tools && { tools }), ...(maxTokens && { options: { num_predict: maxTokens } }) }
+      : { model: s.chatModel, messages: conversation, stream: false, ...(tools && { tools }),
           ...(maxTokens && { max_tokens: maxTokens }), ...(isOpenRouter(s.chatUrl) && {
             provider: { zdr: true, ...(tools && { require_parameters: true }) }
-          }) }, s.chatKey);
+          }) };
+    const streaming = s.streamChatResponses === true;
+    const result = streaming
+      ? await streamChatRequest(requestUrl, payload, s.chatKey, ollama, delta => {
+          if (delta.reasoning && typeof onReasoning === "function") onReasoning(delta.reasoning, { streaming: true });
+          if (delta.content && typeof onStreamContent === "function") onStreamContent(delta.content);
+        })
+      : await jsonRequest(requestUrl, "POST", payload, s.chatKey);
     if (typeof onUsage === "function") {
       const usage = result.usage || (ollama ? {
         prompt_tokens: result.prompt_eval_count,
@@ -193,6 +199,12 @@ async function runChat(settings, limitsTracker, messages, options = {}) {
       });
     }
     const message = ollama ? result.message : result.choices?.[0]?.message;
+    if (!streaming && typeof onReasoning === "function") {
+      const nonStreamReasoning = typeof message?.reasoning === "string" && message.reasoning.trim() ? message.reasoning.trim()
+        : typeof message?.reasoning_content === "string" && message.reasoning_content.trim() ? message.reasoning_content.trim()
+          : typeof message?.thinking === "string" && message.thinking.trim() ? message.thinking.trim() : "";
+      if (nonStreamReasoning) onReasoning(nonStreamReasoning, { streaming: false });
+    }
     const calls = message?.tool_calls;
     if (calls !== undefined && !Array.isArray(calls)) throw new Error("Chat endpoint returned invalid tool calls.");
     if (!calls?.length) {
@@ -247,18 +259,34 @@ async function runChat(settings, limitsTracker, messages, options = {}) {
       }
       const externalPolicy = external ? task.tool.policy() : null;
       const sessionPolicy = !external ? sessionToolPolicies?.get(task.name) : null;
-      const policyDecision = external ? {
-        policy: externalPolicy,
-        allowed: externalPolicy === "allow" || (externalPolicy === "ask" &&
-          typeof requestExternalToolPermission === "function" &&
-          await requestExternalToolPermission({ ...external, args: task.args }) === true),
-        reason: externalPolicy === "deny" ? "denied by policy" : "not approved"
-      } : (sessionPolicy === "allow" || sessionPolicy === "deny") ? {
-        policy: sessionPolicy,
-        allowed: sessionPolicy === "allow",
-        scope: "session",
-        reason: sessionPolicy === "allow" ? "allowed by session policy" : "denied by session policy"
-      } : await checkToolCallPolicy(s, task.name, task.args, requestToolPermission);
+      let policyDecision;
+      if (external) {
+        policyDecision = {
+          policy: externalPolicy,
+          allowed: externalPolicy === "allow" || (externalPolicy === "ask" &&
+            typeof requestExternalToolPermission === "function" &&
+            await requestExternalToolPermission({ ...external, args: task.args }) === true),
+          reason: externalPolicy === "deny" ? "denied by policy" : "not approved"
+        };
+      } else if (sessionPolicy === "allow" || sessionPolicy === "deny") {
+        policyDecision = {
+          policy: sessionPolicy,
+          allowed: sessionPolicy === "allow",
+          scope: "session",
+          reason: sessionPolicy === "allow" ? "allowed by session policy" : "denied by session policy"
+        };
+      } else if (sessionPolicy === "ask") {
+        const allowed = typeof requestToolPermission === "function" &&
+          await requestToolPermission({ toolName: task.name, args: task.args }) === true;
+        policyDecision = {
+          policy: "ask",
+          allowed,
+          scope: "session",
+          reason: allowed ? "approved by user" : "not approved"
+        };
+      } else {
+        policyDecision = await checkToolCallPolicy(s, task.name, task.args, requestToolPermission);
+      }
       if (external || task.tool.interactive || policyDecision.policy !== "ask") {
         if (typeof onToolPolicyDecision === "function") await onToolPolicyDecision({
           toolName: external ? `${external.provider}: ${external.toolName}` : task.name,

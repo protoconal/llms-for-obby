@@ -12,8 +12,8 @@ const { ModelClient } = requireWithMocks("src/models/models", { obsidian });
 
 const settings = { chatProvider: "openai", chatUrl: "https://example.com/v1", chatModel: "model", chatKey: "",
   piiScanEnabled: false, toolPolicies: {
-    vault_embeddings_search: "allow", vault_filenames_search: "allow", vault_obsidian_search: "allow",
-    vault_read_file: "allow", read_attachment: "allow", ask_user: "allow"
+    vault_embeddings_search: "allow", vault_filenames_search: "allow", vault_list_files: "allow",
+    vault_obsidian_search: "allow", vault_read_file: "allow", read_attachment: "allow", ask_user: "allow"
   } };
 const ok = message => ({ status: 200, json: { choices: [{ message }] } });
 const toolCall = (id, name, args) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });
@@ -46,12 +46,14 @@ test("chat executes multiple search rounds and sends results using tool call IDs
   assert.equal(JSON.parse(requests[2].body).messages.at(-1).tool_call_id, "c");
 });
 
-test("chat exposes separate filename, Obsidian text, embedding and bounded file-read tools", async t => {
+test("chat exposes separate filename, directory listing, Obsidian text, embedding and bounded file-read tools", async t => {
   quiet(t);
   const names = [];
   const readArgs = [];
+  const listArgs = [];
   const calls = [
     toolCall("a", "vault_filenames_search", { query: "meeting" }),
+    toolCall("l", "vault_list_files", { path: "Notes", recursive: true }),
     toolCall("b", "vault_obsidian_search", { query: "agenda" }),
     toolCall("c", "vault_read_file", { path: "Notes/Meeting.md" }),
     toolCall("d", "vault_embeddings_search", { query: "project notes" })
@@ -62,18 +64,21 @@ test("chat exposes separate filename, Obsidian text, embedding and bounded file-
   const client = new ModelClient(settings);
   assert.equal(await client.chat([], {
     searchFilenames: async query => { names.push(["filenames", query]); return '["Notes/Meeting.md"]'; },
+    listFiles: async args => { listArgs.push(args); return '{"path":"Notes","recursive":true,"entries":["Meeting.md"],"truncated":false}'; },
     searchNotes: async query => { names.push(["text", query]); return '[{"path":"Notes/Meeting.md"}]'; },
     readFile: async args => { readArgs.push(args); return '{"path":"Notes/Meeting.md","offset":0,"text":"content","nextOffset":null}'; },
     searchVault: async query => { names.push(["embeddings", query]); return "semantic excerpt"; }
   }), "done");
   assert.deepEqual(names, [["filenames", "meeting"], ["text", "agenda"], ["embeddings", "project notes"]]);
+  assert.deepEqual(listArgs, [{ path: "Notes", recursive: true }]);
   assert.deepEqual(readArgs, [{ path: "Notes/Meeting.md", offset: 0 }]);
   const first = JSON.parse(requests[0].body);
   assert.deepEqual(first.tools.map(tool => tool.function.name), [
-    "vault_embeddings_search", "vault_filenames_search", "vault_obsidian_search", "vault_read_file"
+    "vault_embeddings_search", "vault_filenames_search", "vault_list_files", "vault_obsidian_search", "vault_read_file"
   ]);
-  assert.deepEqual(JSON.parse(requests[1].body).messages.slice(-4).map(message => message.content), [
+  assert.deepEqual(JSON.parse(requests[1].body).messages.slice(-5).map(message => message.content), [
     '["Notes/Meeting.md"]',
+    '{"path":"Notes","recursive":true,"entries":["Meeting.md"],"truncated":false}',
     '[{"path":"Notes/Meeting.md"}]',
     '{"path":"Notes/Meeting.md","offset":0,"text":"content","nextOffset":null}',
     "semantic excerpt"
@@ -449,4 +454,61 @@ test("chat reports max_tokens exhaustion while reasoning clearly when no text is
   await assert.rejects(new ModelClient(settings).chat([]), /hit the max tokens limit while reasoning/);
   respond = () => ({ status: 200, json: { choices: [{ finish_reason: "length", message: { role: "assistant", content: "" } }] } });
   await assert.rejects(new ModelClient(settings).chat([]), /hit the max tokens limit before returning text/);
+});
+
+test("chat reports non-streaming reasoning and streams OpenAI SSE and Ollama NDJSON deltas when enabled", async t => {
+  quiet(t);
+  const nonStreamReasoning = [];
+  respond = () => ({ status: 200, json: { choices: [{ finish_reason: "stop", message: { role: "assistant", content: "final", reasoning: "step 1" } }] } });
+  assert.equal(await new ModelClient(settings).chat([], {
+    onReasoning: (chunk, meta) => nonStreamReasoning.push([chunk, meta.streaming])
+  }), "final");
+  assert.deepEqual(nonStreamReasoning, [["step 1", false]]);
+
+  const originalFetch = global.fetch;
+  t.after(() => { global.fetch = originalFetch; });
+  const encoder = new TextEncoder();
+  const makeStream = chunks => new ReadableStream({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+      controller.close();
+    }
+  });
+
+  global.fetch = async () => ({
+    ok: true, status: 200,
+    body: makeStream([
+      'data: {"choices":[{"delta":{"reasoning":"think "}}]}\n\n',
+      'data: {"choices":[{"delta":{"reasoning":"more","content":"Hel"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"lo"},"finish_reason":"stop"}],"usage":{"prompt_tokens":4,"completion_tokens":2,"total_tokens":6}}\n\n',
+      "data: [DONE]\n\n"
+    ])
+  });
+  const streamedReasoning = [];
+  const streamedContent = [];
+  const usageReports = [];
+  assert.equal(await new ModelClient({ ...settings, streamChatResponses: true }).chat([], {
+    onReasoning: (chunk, meta) => streamedReasoning.push([chunk, meta.streaming]),
+    onStreamContent: chunk => streamedContent.push(chunk),
+    onUsage: usage => usageReports.push(usage)
+  }), "Hello");
+  assert.deepEqual(streamedReasoning, [["think ", true], ["more", true]]);
+  assert.deepEqual(streamedContent, ["Hel", "lo"]);
+  assert.equal(usageReports[0].totalTokens, 6);
+
+  global.fetch = async () => ({
+    ok: true, status: 200,
+    body: makeStream([
+      '{"message":{"role":"assistant","thinking":"local thought","content":""},"done":false}\n',
+      '{"message":{"role":"assistant","content":"local reply"},"done":true,"done_reason":"stop","prompt_eval_count":3,"eval_count":2}\n'
+    ])
+  });
+  const ollamaReasoning = [];
+  const ollamaContent = [];
+  assert.equal(await new ModelClient({ ...settings, chatProvider: "ollama", chatUrl: "http://127.0.0.1:11434", streamChatResponses: true }).chat([], {
+    onReasoning: chunk => ollamaReasoning.push(chunk),
+    onStreamContent: chunk => ollamaContent.push(chunk)
+  }), "local reply");
+  assert.deepEqual(ollamaReasoning, ["local thought"]);
+  assert.deepEqual(ollamaContent, ["local reply"]);
 });

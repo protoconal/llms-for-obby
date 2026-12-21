@@ -2,6 +2,8 @@
   import { MarkdownRenderer } from "obsidian";
   import { tick } from "svelte";
   import QuestionPrompt from "./QuestionPrompt.svelte";
+  import ToolActionsPanel from "./ToolActionsPanel.svelte";
+  import NoteDefaultsPanel from "./NoteDefaultsPanel.svelte";
   import { MESSAGE_LIMIT } from "./chat-attachments";
   import { groupMatchesByText } from "../policy/tool-policy";
 
@@ -11,6 +13,8 @@
   const encoder = new TextEncoder();
   let state = $state(snapshot());
   let menuOpen = $state(false);
+  let toolActionsOpen = $state(false);
+  let noteDefaultsOpen = $state(false);
   let scroller;
   let input;
   let copied = $state(-1);
@@ -38,17 +42,21 @@
       transcript: session.transcript.map(message => ({
         ...message,
         sentRequests: session.requestTraces?.get(message) || null,
+        reasoning: session.reasoningTraces?.get(message) || "",
         resetActions: session.activeNoticeActions ? session.activeNoticeActions(message) : []
       })),
       busy: session.busy, dirty: session.dirty, contextMode: session.contextMode,
       skillId: session.skillId, skills: session.skills, results: session.results, hasMessages: session.messages.length > 0,
       queue: session.queue.map(job => ({ ...job })), loading: session.loading, storageError: session.storageError,
-      loadFailed: session.loadFailed, toolActivity: session.toolActivity, pendingQuestion: session.pendingQuestion,
+      loadFailed: session.loadFailed, toolActivity: session.toolActivity,
+      streamingReasoning: session.streamingReasoning, streamingContent: session.streamingContent,
+      pendingQuestion: session.pendingQuestion,
       pendingPermission: session.pendingPermission, ignoreSearchGuards: session.ignoreSearchGuards,
       pendingSensitiveContent: session.pendingSensitiveContent,
       noteDefaults,
       unredactedDisclosures: Object.fromEntries([...(session.unredactedDisclosures || [])].map(([path, origins]) => [path, [...origins]])),
       sessionToolPolicies: [...(session.sessionToolPolicies || [])].map(([toolName, policy]) => ({ toolName, policy })),
+      toolActions: session.toolActionsSummary(),
       usage: { ...session.usage },
       chatModels: session.chatModels(),
       selectedChatModel: session.selectedChatModel(),
@@ -181,7 +189,19 @@
     </div>
   </header>
 
-  <div class="transcript" bind:this={scroller} aria-live="polite">
+  <div class="chat-content">
+    <ToolActionsPanel
+      summary={state.toolActions}
+      noteDefaults={state.noteDefaults}
+      bind:open={toolActionsOpen}
+      onToggle={() => { state = snapshot(); }}
+      onSetSessionPolicy={(toolName, policy) => session.setSessionToolPolicy(toolName, policy)}
+      onResetAllSessionPolicies={() => session.resetAllSessionToolPolicies()}
+      onToggleSearchGuards={() => session.toggleSearchGuards()}
+      onResetNotePiiAction={(ruleId, path) => session.resetNotePiiAction(ruleId, path)}
+    />
+
+    <div class="transcript" bind:this={scroller} aria-live="polite">
     {#if !state.transcript.length}
       <div class="empty">
         <div class="empty-icon">💬</div>
@@ -215,6 +235,12 @@
         {/if}
         {#if message.role === "assistant"}
           <button class="copy" onclick={() => copy(message.content, i)}>{copied === i ? "Copied" : "Copy"}</button>
+          {#if message.reasoning}
+            <details class="sent-payload">
+              <summary>Reasoning</summary>
+              <pre class="plain sent-message-body">{message.reasoning}</pre>
+            </details>
+          {/if}
           {#if message.sentRequests?.length}
             <details class="sent-payload">
               <summary>Sent to provider ({message.sentRequests.length} request{message.sentRequests.length === 1 ? "" : "s"} · {message.sentRequests.at(-1).model})</summary>
@@ -242,7 +268,19 @@
       </div>
     {/each}
     {#if state.busy}
-      <div class="row assistant"><div class="bubble assistant typing" aria-label="Thinking"><span></span><span></span><span></span></div></div>
+      {#if state.streamingReasoning}
+        <div class="row assistant">
+          <details class="sent-payload" open>
+            <summary>Reasoning…</summary>
+            <pre class="plain sent-message-body">{state.streamingReasoning}</pre>
+          </details>
+        </div>
+      {/if}
+      {#if state.streamingContent}
+        <div class="row assistant"><div class="bubble assistant"><div class="plain">{state.streamingContent}</div></div></div>
+      {:else}
+        <div class="row assistant"><div class="bubble assistant typing" aria-label="Thinking"><span></span><span></span><span></span></div></div>
+      {/if}
     {/if}
     {#if state.toolActivity && toolActivityMode === "visible"}
       <div class="row notice"><div class="bubble notice">{state.toolActivity}</div></div>
@@ -465,10 +503,12 @@
     </div>
     {#if advice}<p class="advice">{advice}</p>{/if}
   </footer>
+  </div>
 </div>
 
 <style>
   .chat { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: 0; }
+  .chat-content { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
   header { display: flex; align-items: center; justify-content: space-between; padding: 6px 4px 8px; border-bottom: 1px solid var(--background-modifier-border); }
   .title { display: flex; align-items: center; gap: 8px; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--color-green, #4caf50); }

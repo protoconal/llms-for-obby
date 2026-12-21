@@ -27,6 +27,21 @@ const VAULT_FILENAMES_SEARCH_TOOL = {
     }
   }
 };
+const VAULT_LIST_FILES_TOOL = {
+  type: "function",
+  function: {
+    name: "vault_list_files",
+    description: "List files and folders in a vault directory; optionally recursive.",
+    parameters: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Directory path relative to vault root; empty for root." },
+        recursive: { type: "boolean", description: "Include entries in subdirectories." }
+      },
+      additionalProperties: false
+    }
+  }
+};
 const VAULT_OBSIDIAN_SEARCH_TOOL = {
   type: "function",
   function: {
@@ -94,6 +109,7 @@ const ASK_USER_TOOL = {
 const TOOLS = [
   { definition: VAULT_EMBEDDINGS_SEARCH_TOOL, option: "searchVault", parse: searchArguments },
   { definition: VAULT_FILENAMES_SEARCH_TOOL, option: "searchFilenames", parse: searchArguments },
+  { definition: VAULT_LIST_FILES_TOOL, option: "listFiles", parse: listFilesArguments },
   { definition: VAULT_OBSIDIAN_SEARCH_TOOL, option: "searchNotes", parse: searchArguments },
   { definition: VAULT_READ_FILE_TOOL, option: "readFile", parse: readFileArguments },
   { definition: READ_ATTACHMENT_TOOL, option: "readAttachment", parse: attachmentArguments },
@@ -154,6 +170,15 @@ function searchArguments(args) {
     throw new Error("Chat endpoint requested an invalid vault search query.");
   }
   return args.query;
+}
+
+function listFilesArguments(args) {
+  if (Object.keys(args).some(key => !["path", "recursive"].includes(key)) ||
+      (args.path !== undefined && (typeof args.path !== "string" || args.path.length > 1000)) ||
+      (args.recursive !== undefined && typeof args.recursive !== "boolean")) {
+    throw new Error("Chat endpoint requested an invalid vault directory listing.");
+  }
+  return { path: args.path || "", recursive: args.recursive === true };
 }
 
 function readFileArguments(args) {

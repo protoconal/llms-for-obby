@@ -31,6 +31,10 @@ async function processQueue(session) {
           }
           const interactions = [];
           const sentRequests = [];
+          let turnReasoning = "";
+          let lastReasoningStreamed = false;
+          session.streamingReasoning = "";
+          session.streamingContent = "";
           let compacted = { history: session.history, summary: session.summary };
           let wasCompacted = false;
           const tools = job.toolsEnabled;
@@ -50,8 +54,24 @@ async function processQueue(session) {
             onRequestSent: request => {
               sentRequests.push(request);
               session.recordUnredactedDisclosure(request.unredactedPaths, request.providerOrigin);
+              session.streamingContent = "";
+              if (turnReasoning && lastReasoningStreamed) {
+                turnReasoning += "\n\n";
+                session.streamingReasoning = turnReasoning;
+              }
             },
             onBeforePrivacyScan: () => session.pruneStaleNoteDefaults(),
+            onReasoning: (chunk, { streaming } = {}) => {
+              if (!streaming && turnReasoning) turnReasoning += "\n\n";
+              turnReasoning += chunk;
+              lastReasoningStreamed = !!streaming;
+              session.streamingReasoning = turnReasoning;
+              session.emit();
+            },
+            onStreamContent: chunk => {
+              session.streamingContent += chunk;
+              session.emit();
+            },
             onCompaction: context => { compacted = context; wasCompacted = true; },
             onCompactionUsage: usage => session.reportUsage(usage, false),
             onSensitiveContent: rules => session.requestSensitiveContentPermission(rules),
@@ -63,7 +83,7 @@ async function processQueue(session) {
             sessionToolPolicies: session.sessionToolPolicies,
             onToolPolicyDecision: decision => session.reportToolPolicyDecision(decision)
           });
-          result = { answer, history: compacted.history, summary: compacted.summary, interactions, wasCompacted, sentRequests };
+          result = { answer, history: compacted.history, summary: compacted.summary, interactions, wasCompacted, sentRequests, reasoning: turnReasoning.trim() };
           if (answer.length > MESSAGE_LIMIT) {
             job.pendingResult = {
               answer: result.answer, history: result.history, summary: result.summary,
@@ -87,6 +107,7 @@ async function processQueue(session) {
           session.messages = [...session.messages, { role: "user", content: job.question }, ...result.interactions, { role: "assistant", content: answer }];
           const assistantEntry = { role: "assistant", content: answer };
           if (result.sentRequests?.length) session.requestTraces.set(assistantEntry, result.sentRequests);
+          if (result.reasoning) session.reasoningTraces.set(assistantEntry, result.reasoning);
           session.transcript = [...session.transcript,
             ...(result.wasCompacted ? [{ role: "notice", content: "Earlier conversation was summarized for context; the full transcript is retained." }] : []),
             assistantEntry];
@@ -107,11 +128,15 @@ async function processQueue(session) {
       }
       session.busy = false;
       session.toolActivity = "";
+      session.streamingReasoning = "";
+      session.streamingContent = "";
       session.emit();
     }
   } finally {
     session.busy = false;
     session.toolActivity = "";
+    session.streamingReasoning = "";
+    session.streamingContent = "";
     session.processing = false;
     session.emit();
     if (!session.storageError && session.queue[0]?.status === "queued") processQueue(session);

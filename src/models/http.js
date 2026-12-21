@@ -81,4 +81,154 @@ function isOpenRouter(base) {
     (url.hostname === "openrouter.ai" || url.hostname.endsWith(".openrouter.ai"));
 }
 
-module.exports = { endpoint, jsonRequest, isOpenRouter };
+const MAX_STREAM_BYTES = 16 * 1024 * 1024;
+
+async function streamChatRequest(url, body, key = "", ollama = false, onDelta = null) {
+  if (typeof fetch !== "function") throw new Error("Streaming requires fetch, which is unavailable in this environment.");
+  const target = new URL(url);
+  const context = `POST ${target.origin}${target.pathname}${body && body.model ? ` (model: ${body.model})` : ""}`;
+  const headers = { "Content-Type": "application/json" };
+  if (key) {
+    const { protocol, hostname } = target;
+    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
+    if (protocol !== "https:" && !loopback) throw new Error("Refusing to send an API key over plain HTTP to a non-local host. Use HTTPS.");
+    headers.Authorization = "Bearer " + key;
+  }
+  const started = Date.now();
+  diagnostic("API stream started", {});
+  let response;
+  try {
+    response = await fetch(url, { method: "POST", headers, body: JSON.stringify({ ...body, stream: true }) });
+  } catch (error) {
+    diagnostic("API stream failed", { durationMs: Date.now() - started });
+    throw new Error(`Request could not complete: ${context}. ${error.message}`);
+  }
+  if (!response.ok) {
+    let detail = "";
+    try { detail = (await response.text()).replace(/\s+/g, " ").slice(0, 500); }
+    catch (_) { /* ignore unreadable error body */ }
+    const error = new Error(`Request failed (HTTP ${response.status}): ${context}. ${detail || "No response body."}`);
+    error.status = response.status;
+    throw error;
+  }
+  if (!response.body || typeof response.body.getReader !== "function") {
+    throw new Error(`Streaming response body unavailable: ${context}.`);
+  }
+
+  let content = "";
+  let reasoning = "";
+  let finishReason = null;
+  let usage = null;
+  let promptEvalCount;
+  let evalCount;
+  const openAiToolCalls = new Map();
+  const ollamaToolCalls = [];
+
+  const handleOpenAiEvent = data => {
+    const trimmed = data.trim();
+    if (!trimmed || trimmed === "[DONE]") return;
+    let parsed;
+    try { parsed = JSON.parse(trimmed); } catch (_) { return; }
+    if (parsed.usage) usage = parsed.usage;
+    const choice = parsed.choices?.[0];
+    if (!choice) return;
+    if (choice.finish_reason) finishReason = choice.finish_reason;
+    const delta = choice.delta || {};
+    const reasoningChunk = typeof delta.reasoning === "string" ? delta.reasoning
+      : typeof delta.reasoning_content === "string" ? delta.reasoning_content : "";
+    const contentChunk = typeof delta.content === "string" ? delta.content : "";
+    if (reasoningChunk) reasoning += reasoningChunk;
+    if (contentChunk) content += contentChunk;
+    if ((reasoningChunk || contentChunk) && typeof onDelta === "function") {
+      onDelta({ reasoning: reasoningChunk, content: contentChunk });
+    }
+    if (Array.isArray(delta.tool_calls)) {
+      for (const tc of delta.tool_calls) {
+        const idx = Number.isInteger(tc.index) ? tc.index : openAiToolCalls.size;
+        const entry = openAiToolCalls.get(idx) || { id: "", type: "function", function: { name: "", arguments: "" } };
+        if (typeof tc.id === "string" && tc.id) entry.id = tc.id;
+        if (typeof tc.type === "string" && tc.type) entry.type = tc.type;
+        if (typeof tc.function?.name === "string") entry.function.name += tc.function.name;
+        if (typeof tc.function?.arguments === "string") entry.function.arguments += tc.function.arguments;
+        openAiToolCalls.set(idx, entry);
+      }
+    }
+  };
+
+  const handleOllamaLine = line => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    let parsed;
+    try { parsed = JSON.parse(trimmed); } catch (_) { return; }
+    if (parsed.done_reason) finishReason = parsed.done_reason;
+    if (Number.isFinite(parsed.prompt_eval_count)) promptEvalCount = parsed.prompt_eval_count;
+    if (Number.isFinite(parsed.eval_count)) evalCount = parsed.eval_count;
+    const msg = parsed.message || {};
+    const reasoningChunk = typeof msg.thinking === "string" ? msg.thinking : "";
+    const contentChunk = typeof msg.content === "string" ? msg.content : "";
+    if (reasoningChunk) reasoning += reasoningChunk;
+    if (contentChunk) content += contentChunk;
+    if ((reasoningChunk || contentChunk) && typeof onDelta === "function") {
+      onDelta({ reasoning: reasoningChunk, content: contentChunk });
+    }
+    if (Array.isArray(msg.tool_calls)) ollamaToolCalls.push(...msg.tool_calls);
+  };
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_STREAM_BYTES) throw new Error(`Streaming response exceeded ${MAX_STREAM_BYTES} bytes.`);
+      buffer += decoder.decode(value, { stream: true });
+      let newline;
+      while ((newline = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, newline);
+        buffer = buffer.slice(newline + 1);
+        if (ollama) handleOllamaLine(line);
+        else if (line.startsWith("data:")) handleOpenAiEvent(line.slice(5));
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      if (ollama) handleOllamaLine(buffer);
+      else if (buffer.startsWith("data:")) handleOpenAiEvent(buffer.slice(5));
+    }
+  } finally {
+    try { reader.releaseLock(); } catch (_) { /* reader already released */ }
+  }
+  diagnostic("API stream completed", { httpStatus: response.status, durationMs: Date.now() - started });
+
+  if (ollama) {
+    return {
+      message: {
+        role: "assistant",
+        content,
+        ...(reasoning && { thinking: reasoning }),
+        ...(ollamaToolCalls.length && { tool_calls: ollamaToolCalls })
+      },
+      done_reason: finishReason,
+      prompt_eval_count: promptEvalCount,
+      eval_count: evalCount
+    };
+  }
+  const toolCalls = [...openAiToolCalls.entries()].sort((a, b) => a[0] - b[0]).map(([, entry]) => entry);
+  return {
+    choices: [{
+      finish_reason: finishReason,
+      message: {
+        role: "assistant",
+        content,
+        ...(reasoning && { reasoning }),
+        ...(toolCalls.length && { tool_calls: toolCalls })
+      }
+    }],
+    ...(usage && { usage })
+  };
+}
+
+module.exports = { endpoint, jsonRequest, streamChatRequest, isOpenRouter };

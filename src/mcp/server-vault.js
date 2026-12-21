@@ -3,12 +3,13 @@ const { contextMessage, vaultTools } = require("../tools/vault-tools");
 const { findSensitiveContent, summarizeSensitiveContent, validatePiiRules } = require("../policy/tool-policy");
 
 const SERVER_TOOL_NAMES = [
-  "vault_embeddings_search", "vault_filenames_search", "vault_obsidian_search", "vault_read_file"
+  "vault_embeddings_search", "vault_filenames_search", "vault_list_files", "vault_obsidian_search", "vault_read_file"
 ];
 const MAX_RESULT_BYTES = 128 * 1024;
 const OPTIONS = {
   vault_embeddings_search: "searchVault",
   vault_filenames_search: "searchFilenames",
+  vault_list_files: "listFiles",
   vault_obsidian_search: "searchNotes",
   vault_read_file: "readFile"
 };

@@ -30,7 +30,7 @@ Phase B, shared helpers
 - [x] B2 One home for policy values and limits
 - [x] B3 Context-mode helpers
 - [x] B4 Plugin data paths
-- [ ] B5 `SnapshotFile` for the two alternating-snapshot stores
+- [x] B5 `SnapshotFile` for the two alternating-snapshot stores
 - [ ] B6 Settings helpers (save with rollback, model selection, toggles)
 - [ ] B7 One renderer for privacy matches
 - [ ] B8 Base class for the three chat views

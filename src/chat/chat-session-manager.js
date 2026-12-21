@@ -1,15 +1,27 @@
 const { pluginDataPath } = require("../plugin-paths");
+const { SnapshotFile } = require("./snapshot-file");
+
+function invalidList(record) {
+  return !Array.isArray(record.items) || !record.items.length ||
+    !record.items.every(item => item && typeof item.id === "string" &&
+      /^(?:default|s-[a-z0-9-]+)$/.test(item.id) &&
+      typeof item.name === "string" && !!item.name.trim()) ||
+    new Set(record.items.map(item => item.id)).size !== record.items.length ||
+    !record.items.some(item => item.id === record.currentId);
+}
 
 class ChatSessionManager {
   constructor(vault, pluginId, createSession) {
     this.adapter = vault.adapter;
-    this.base = pluginDataPath(vault, pluginId, "chat-sessions");
+    this.snapshots = new SnapshotFile(vault.adapter, pluginDataPath(vault, pluginId, "chat-sessions"), {
+      label: "Chat session list",
+      unsupported: "Vault adapter does not support persistent chat sessions."
+    });
     this.createSession = createSession;
     this.sessions = new Map();
     this.listeners = new Set();
     this.items = [];
     this.currentId = "";
-    this.sequence = 0;
     this.error = "";
     this.loading = true;
     this.operations = Promise.resolve();
@@ -28,32 +40,10 @@ class ChatSessionManager {
   }
   async initialize() {
     try {
-      if (!this.adapter || !this.adapter.exists || !this.adapter.read || !this.adapter.write) {
-        throw new Error("Vault adapter does not support persistent chat sessions.");
-      }
-      const records = [];
-      for (let i = 0; i < 2; i++) {
-        const path = `${this.base}-${i}.json`;
-        if (!(await this.adapter.exists(path))) continue;
-        let record;
-        try { record = JSON.parse(await this.adapter.read(path)); }
-        catch { throw new Error(`Chat session list ${path} is unreadable. Restore it before continuing.`); }
-        if (!record || record.version !== 1 || !Number.isSafeInteger(record.sequence) || record.sequence < 1 ||
-            !Array.isArray(record.items) || !record.items.length ||
-            !record.items.every(item => item && typeof item.id === "string" &&
-              /^(?:default|s-[a-z0-9-]+)$/.test(item.id) &&
-              typeof item.name === "string" && !!item.name.trim()) ||
-            new Set(record.items.map(item => item.id)).size !== record.items.length ||
-            !record.items.some(item => item.id === record.currentId)) {
-          throw new Error(`Chat session list ${path} is invalid. Restore it before continuing.`);
-        }
-        records.push(record);
-      }
-      records.sort((a, b) => b.sequence - a.sequence);
-      if (records.length) {
-        this.sequence = records[0].sequence;
-        this.items = records[0].items;
-        this.currentId = records[0].currentId;
+      const record = await this.snapshots.load(record => !invalidList(record));
+      if (record) {
+        this.items = record.items;
+        this.currentId = record.currentId;
       } else {
         const items = [{ id: "default", name: "Chat 1" }];
         await this.save(items, "default");
@@ -77,10 +67,7 @@ class ChatSessionManager {
     await this.ready;
   }
   async save(items, currentId) {
-    const sequence = this.sequence + 1;
-    await this.adapter.write(`${this.base}-${sequence % 2}.json`,
-      JSON.stringify({ version: 1, sequence, items, currentId }));
-    this.sequence = sequence;
+    return this.snapshots.save({ items, currentId });
   }
   run(operation) {
     const result = this.operations.then(async () => {
@@ -142,10 +129,7 @@ class ChatSessionManager {
       this.sessions.delete(id);
       this.emit();
       try {
-        for (let i = 0; i < 2; i++) {
-          const path = `${session.store.base}-${i}.json`;
-          if (await this.adapter.exists(path)) await this.adapter.remove(path);
-        }
+        await session.store.remove();
       } catch (error) {
         throw new Error(`Chat removed from the list, but some snapshots could not be deleted: ${error.message}`, { cause: error });
       }

@@ -1,6 +1,6 @@
 {
   "name": "llms-for-obby",
-  "version": "0.8.5",
+  "version": "0.8.6",
   "private": true,
   "description": "Local-first chat, retrieval and wiki generation for Obsidian",
   "repository": {

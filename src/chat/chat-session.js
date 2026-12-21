@@ -11,6 +11,7 @@ const { DEFAULT_PII_RULES, getToolPolicy } = require("../policy/tool-policy");
 const { TOOL_POLICY_VALUES, NOTE_PII_ACTIONS, toolPolicyOrAsk } = require("../policy/policy-values");
 const { getToolDefinitions } = require("../tools/tools");
 const { parseSlashSkill } = require("../vault/skills");
+const { usesActiveNote, usesVault, toContextMode } = require("./context-mode");
 
 function displayExternalArgs(args) {
   try {
@@ -210,11 +211,11 @@ class ChatSession {
   }
   setContext(mode) { this.contextMode = mode; this.emit(); }
   toggleContext(kind) {
-    const active = this.contextMode === "active" || this.contextMode === "both";
-    const vault = this.contextMode === "retrieval" || this.contextMode === "both";
+    const active = usesActiveNote(this.contextMode);
+    const vault = usesVault(this.contextMode);
     const nextActive = kind === "active" ? !active : active;
     const nextVault = kind === "retrieval" ? !vault : vault;
-    this.setContext(nextActive ? (nextVault ? "both" : "active") : (nextVault ? "retrieval" : "none"));
+    this.setContext(toContextMode(nextActive, nextVault));
   }
   async askQuestion(question, interactions) {
     this.toolActivity = "";
@@ -941,16 +942,16 @@ class ChatSession {
     const slash = parseSlashSkill(question, this.skills);
     const skill = slash ? slash.skill : (this.skills.find(s => s.id === this.skillId) || null);
     let contextMode = attachments.length
-      ? (this.contextMode === "active" || this.contextMode === "both" ? "both" : "retrieval")
+      ? (usesActiveNote(this.contextMode) ? "both" : "retrieval")
       : this.contextMode;
     if (slash) {
-      if (skill.context === "active" && contextMode !== "active" && contextMode !== "both") {
+      if (skill.context === "active" && !usesActiveNote(contextMode)) {
         contextMode = contextMode === "retrieval" ? "both" : "active";
-      } else if (skill.context === "retrieval" && contextMode !== "retrieval" && contextMode !== "both") {
+      } else if (skill.context === "retrieval" && !usesVault(contextMode)) {
         contextMode = contextMode === "active" ? "both" : "retrieval";
       }
     }
-    const file = (contextMode === "active" || contextMode === "both") && this.plugin.app.workspace && this.plugin.app.workspace.getActiveFile();
+    const file = usesActiveNote(contextMode) && this.plugin.app.workspace && this.plugin.app.workspace.getActiveFile();
     const promptText = slash
       ? (slash.rest || (file ? `Apply the "${skill.name}" skill to [[${file.path}]].` : `Apply the "${skill.name}" skill.`))
       : question;

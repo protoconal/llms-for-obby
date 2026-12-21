@@ -8,6 +8,7 @@
   import { groupMatchesByText } from "../policy/tool-policy";
   import { skillCommand } from "../vault/skills";
   import { SUBPLUGIN_SOURCE } from "../constants";
+  import { usesActiveNote, usesVault } from "./context-mode";
 
   let { session, app, owner, recommendModel, draft = $bindable(""), attachments = $bindable([]) } = $props();
   const tooltipId = $props.id();
@@ -197,7 +198,7 @@
   }
   function menu(action) { menuOpen = false; action(); }
   const contexts = [["active", "Active note"], ["retrieval", "Vault embeddings"]];
-  function enabled(kind) { return state.contextMode === kind || state.contextMode === "both"; }
+  function enabled(kind) { return kind === "active" ? usesActiveNote(state.contextMode) : usesVault(state.contextMode); }
   function cycleToolActivity() {
     toolActivityMode = toolActivityMode === "visible" ? "collapsed"
       : toolActivityMode === "collapsed" ? "hidden" : "visible";
@@ -456,7 +457,7 @@
           <div class="queue-text"><strong>{job.status}</strong>{job.skill ? ` · ${job.skill.name}` : ""}
             <div class="queue-context">
               <span>Active note: {job.activeNotePath || "None"}</span>
-              <span>Vault embeddings: {job.contextMode === "retrieval" || job.contextMode === "both" ? "On" : "Off"}</span>
+              <span>Vault embeddings: {usesVault(job.contextMode) ? "On" : "Off"}</span>
             </div>
             <div class="plain">{job.question}</div>
             {#if job.error}<div class="queue-error">{job.error}</div>{/if}

@@ -1,4 +1,5 @@
 const { TOOL_POLICY_VALUES, NOTE_PII_ACTIONS } = require("../policy/policy-values");
+const { CONTEXT_MODES } = require("./context-mode");
 
 // Alternating snapshots leave the last successful write intact if a write is interrupted.
 class ChatQueueStore {
@@ -46,7 +47,7 @@ class ChatQueueStore {
           !validSessionToolPolicies(record.state.sessionToolPolicies) ||
           !record.state.queue.every(job => job && typeof job.id === "string" && typeof job.question === "string" &&
             ["queued", "running", "failed"].includes(job.status) &&
-            ["retrieval", "active", "none", "both"].includes(job.contextMode) &&
+            CONTEXT_MODES.includes(job.contextMode) &&
             (job.activeNotePath === null || typeof job.activeNotePath === "string") &&
             (job.skill === null || (job.skill && typeof job.skill === "object")) &&
             (job.toolsEnabled === undefined || typeof job.toolsEnabled === "boolean") &&

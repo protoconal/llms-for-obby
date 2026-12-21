@@ -15,8 +15,8 @@ obvious where code lives. Every step moves or renames files and updates
 - [x] 7 Ignore `.worktrees/`
 - [x] 8 Update the docs that describe the layout
 - [x] 9 Split `src/chat/`
-- [ ] 10 Group the root utilities under `src/shared/`
-- [ ] 11 Smaller moves and test layout
+- [x] 10 Group the root utilities under `src/shared/`
+- [x] 11 Smaller moves and test layout
 
 ## Ground rules
 
@@ -95,18 +95,27 @@ The layers import downwards only (`ui` → `session` → `loop`):
 only caller. `queue-runner.js` is in `session/` because it drives the session's
 queue. The tests stay flat in `test/chat/`.
 
-## Still to do
-
 ### 10 Group the root utilities
 
-`constants.js`, `diagnostics.js`, `json.js`, `plugin-paths.js`, `snapshot-file.js`
-and `types.js` could live in `src/shared/`. `constants.js` has 14 importers, so
-this is a large mechanical edit; do it in its own commit.
+Done. `constants.js`, `diagnostics.js`, `json.js`, `plugin-paths.js`,
+`snapshot-file.js` and `types.js` are in `src/shared/`. Only `main.js` is left
+at the root of `src/`.
 
 ### 11 Smaller moves and test layout
 
-- `policy/sensitive-matches-view.js` is UI used by `retrieval/jobs.js`; consider
-  moving it beside the other views.
-- `test/policy/` has one test for six modules.
-- `test/vault/ocr-paths.test.js` and `ocr-settings.test.js` match no file in
-  `src/vault/`; rename them for the module they test.
+Done:
+
+- `test/policy/tool-policy.test.js` is now `policy.test.js`: it covers
+  `pii-rules`, `pii-scan` and `tool-policy`, not just the last.
+- `test/vault/ocr-paths.test.js` and `ocr-settings.test.js` are now
+  `file-text-ocr-paths.test.js` and `file-text-ocr-settings.test.js`; they test
+  `src/vault/file-text.js`.
+
+Reviewed and left alone:
+
+- `policy/sensitive-matches-view.js` renders policy matches (it builds on
+  `groupMatchesByText` from `pii-scan.js`) and is used by `main.js`,
+  `mcp/server-approvals.js`, `retrieval/jobs.js` and the chat panel. No single
+  views folder fits, so it stays in `policy/`.
+- `privacy-gate.js` moved to `chat/loop/` with the chat split; it is the loop's
+  gate, not shared policy.

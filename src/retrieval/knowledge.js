@@ -1,7 +1,7 @@
 const { isArchivePath } = require("../vault/archive-path");
-const { diagnostic, failureDetails } = require("../diagnostics");
+const { diagnostic, failureDetails } = require("../shared/diagnostics");
 
-const { CHUNK_SIZE, EMBEDDING_BATCH_SIZE } = require("../constants");
+const { CHUNK_SIZE, EMBEDDING_BATCH_SIZE } = require("../shared/constants");
 const { extractFileText, isSupportedFile, vaultFiles } = require("../vault/file-text");
 const { approveEmbedding } = require("./embedding-privacy");
 
@@ -25,7 +25,7 @@ function lastBoundary(window, pattern) {
 }
 
 // Chunks hold at most CHUNK_SIZE characters, are contiguous, and are identified by `path:startOffset`.
-/** @returns {import("../types").Chunk[]} */
+/** @returns {import("../shared/types").Chunk[]} */
 function chunkNote(path, text) {
   const chunks = [];
   for (let start = 0; start < text.length;) {
@@ -45,7 +45,7 @@ function chunkNote(path, text) {
 }
 
 class KnowledgeBase {
-  /** @param {import("../types").VectorStore} store */
+  /** @param {import("../shared/types").VectorStore} store */
   constructor(vault, models, store, jobs = null, { includeBinaryFiles = false, embeddingPrivacy = null, requestApproval = null } = {}) {
     this.vault = vault;
     this.models = models;

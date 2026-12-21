@@ -1,4 +1,4 @@
-const { READ_RANGE_CHARS } = require("../constants");
+const { READ_RANGE_CHARS } = require("../shared/constants");
 const { searchNotes, searchFilenames } = require("../vault/search");
 const { listFiles } = require("../vault/list-files");
 const { extractFileText, isSupportedFile } = require("../vault/file-text");

@@ -2,7 +2,7 @@ const { createHash } = require("node:crypto");
 const { compileMcpInputSchema } = require("../mcp/schema");
 const { ToolRegistry } = require("./registry");
 const { toolPolicyOrAsk } = require("../policy/policy-values");
-const { SUBPLUGIN_SOURCE } = require("../constants");
+const { SUBPLUGIN_SOURCE } = require("../shared/constants");
 
 const API_VERSION = 1;
 const MAX_TOOLS_PER_PROVIDER = 100;

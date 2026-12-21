@@ -1,6 +1,6 @@
 const { requestUrl } = require("obsidian");
-const { diagnostic } = require("../diagnostics");
-const { LOOPBACK_HOSTS } = require("../constants");
+const { diagnostic } = require("../shared/diagnostics");
+const { LOOPBACK_HOSTS } = require("../shared/constants");
 
 const MIN_REDACTED_LENGTH = 4;
 

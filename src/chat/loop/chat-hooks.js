@@ -1,4 +1,4 @@
-// The contract between plugin.answer() and whoever runs a chat turn. ChatRequest and ChatHooks in src/types.js
+// The contract between plugin.answer() and whoever runs a chat turn. ChatRequest and ChatHooks in src/shared/types.js
 // describe the shapes; the lists here are what answer() accepts.
 
 const REQUEST_FIELDS = ["history", "summary", "contextMode", "skill", "activeNotePath", "attachmentPaths",

@@ -4,9 +4,9 @@ const { z } = require("zod");
 const { McpServer } = require("@modelcontextprotocol/sdk/server/mcp.js");
 const { StreamableHTTPServerTransport } = require("@modelcontextprotocol/sdk/server/streamableHttp.js");
 const { ListToolsRequestSchema } = require("@modelcontextprotocol/sdk/types.js");
-const { READ_RANGE_CHARS } = require("../constants");
+const { READ_RANGE_CHARS } = require("../shared/constants");
 const { isArchivePath } = require("../vault/archive-path");
-const { freezeJson } = require("../json");
+const { freezeJson } = require("../shared/json");
 const { READ_ONLY_TOOL_NAMES, toolDescription } = require("../tools/definitions");
 
 const ENDPOINT = "/mcp";

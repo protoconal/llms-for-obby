@@ -2,7 +2,7 @@ const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
 const { StreamableHTTPClientTransport } = require("@modelcontextprotocol/sdk/client/streamableHttp.js");
 const { ErrorCode, ListToolsResultSchema, ToolListChangedNotificationSchema } = require("@modelcontextprotocol/sdk/types.js");
 const { fetch: nodeFetch, Response } = require("undici");
-const { LOOPBACK_HOSTS } = require("../constants");
+const { LOOPBACK_HOSTS } = require("../shared/constants");
 
 const MAX_DISCOVERY_PAGES = 100;
 const MAX_DISCOVERED_TOOLS = 500;

@@ -1,4 +1,4 @@
-const { freezeJson } = require("../json");
+const { freezeJson } = require("../shared/json");
 
 class ToolRegistry {
   constructor() {

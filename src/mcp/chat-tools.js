@@ -2,7 +2,7 @@ const { createHash } = require("node:crypto");
 const { compileMcpInputSchema } = require("./schema");
 const { validateServer } = require("./connections");
 const { TOOL_POLICY_VALUES } = require("../policy/policy-values");
-const { EXTERNAL_ARGS_BYTE_LIMIT } = require("../constants");
+const { EXTERNAL_ARGS_BYTE_LIMIT } = require("../shared/constants");
 const MCP_RESULT_PREFIX = "[UNTRUSTED MCP TOOL RESULT:";
 
 function mcpToolName(serverId, toolName) {

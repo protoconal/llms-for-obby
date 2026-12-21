@@ -1,7 +1,7 @@
-const { diagnostic } = require("../diagnostics");
+const { diagnostic } = require("../shared/diagnostics");
 const { endpoint, jsonRequest, isOpenRouter } = require("./http");
 const { estimatedTokens } = require("./limits");
-const { EMBEDDING_BATCH_SIZE } = require("../constants");
+const { EMBEDDING_BATCH_SIZE } = require("../shared/constants");
 
 // Batched embedding requests that shrink their batch size when a provider reports a request limit.
 class EmbeddingClient {

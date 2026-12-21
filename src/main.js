@@ -7,7 +7,7 @@ const { isArchivePath } = require("./vault/archive-path");
 const { loadSkills, skillSystemPrompt, SkillPicker } = require("./vault/skills");
 const { ModelClient } = require("./models/client");
 const { CatalogCache } = require("./models/limits");
-const { INDEX_TICK_MS, WIKI_SOURCE_CHARS } = require("./constants");
+const { INDEX_TICK_MS, WIKI_SOURCE_CHARS } = require("./shared/constants");
 const { annotateFileSources } = require("./policy/pii-scan");
 const { upgradeDefaultPiiRules } = require("./policy/pii-rules");
 const { renderSensitiveMatches } = require("./policy/sensitive-matches-view");
@@ -17,7 +17,7 @@ const { SQLiteStore } = require("./retrieval/sqlitestore");
 const { sqliteManager } = require("./retrieval/sqliteserver");
 const { LocalStore } = require("./retrieval/localstore");
 const { LLMSettings, DEFAULTS } = require("./settings/settings");
-const { diagnostic, failureDetails } = require("./diagnostics");
+const { diagnostic, failureDetails } = require("./shared/diagnostics");
 const { JOBS_VIEW_TYPE, IndexJobs, JobsView } = require("./retrieval/jobs");
 const { McpConnections } = require("./mcp/connections");
 const { mcpChatTools } = require("./mcp/chat-tools");
@@ -25,7 +25,7 @@ const { migrateModelProviders, applyModelSelection } = require("./settings/model
 const { SubpluginToolRegistry } = require("./tools/subplugin-registry");
 const { LocalMcpController } = require("./mcp/server-controller");
 const { CONTEXT_MODES, usesActiveNote, usesVault } = require("./chat/session/context-mode");
-const { pluginDataPath } = require("./plugin-paths");
+const { pluginDataPath } = require("./shared/plugin-paths");
 const { uniquePath } = require("./vault/unique-path");
 
 const CHUNK_VERSION = 2;
@@ -276,8 +276,8 @@ module.exports = class LLMPlugin extends Plugin {
   /**
    * Answers one question. `request` says what to send; `hooks` is how the turn reaches whoever runs it.
    * @param {string} question
-   * @param {import("./types").ChatRequest} [request]
-   * @param {import("./types").ChatHooks} [hooks]
+   * @param {import("./shared/types").ChatRequest} [request]
+   * @param {import("./shared/types").ChatHooks} [hooks]
    * @returns {Promise<string>}
    */
   async answer(question, request = {}, hooks = {}) {

@@ -1,7 +1,7 @@
 const { TOOL_POLICY_VALUES, NOTE_PII_ACTIONS } = require("../../policy/policy-values");
 const { CONTEXT_MODES } = require("./context-mode");
-const { pluginDataPath } = require("../../plugin-paths");
-const { SnapshotFile } = require("../../snapshot-file");
+const { pluginDataPath } = require("../../shared/plugin-paths");
+const { SnapshotFile } = require("../../shared/snapshot-file");
 
 const validMessages = (messages, roles) => Array.isArray(messages) && messages.every(message =>
   message && roles.includes(message.role) && typeof message.content === "string");

@@ -1,5 +1,5 @@
 const { McpHttpClient, validateUrl } = require("./http-client");
-const { freezeJson } = require("../json");
+const { freezeJson } = require("../shared/json");
 
 function validateServer(name, address) {
   if (typeof name !== "string" || !name.trim() || name.trim().length > 100) {

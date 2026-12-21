@@ -1,5 +1,5 @@
 const { Notice } = require("obsidian");
-const { diagnostic, failureDetails } = require("../../diagnostics");
+const { diagnostic, failureDetails } = require("../../shared/diagnostics");
 const { MESSAGE_LIMIT, createAttachment } = require("./chat-attachments");
 
 function clearActivity(session) {

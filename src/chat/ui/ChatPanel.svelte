@@ -7,7 +7,7 @@
   import { MESSAGE_LIMIT } from "../session/chat-attachments";
   import { groupMatchesByText } from "../../policy/pii-scan";
   import { skillCommand } from "../../vault/skills";
-  import { SUBPLUGIN_SOURCE } from "../../constants";
+  import { SUBPLUGIN_SOURCE } from "../../shared/constants";
   import { usesActiveNote, usesVault } from "../session/context-mode";
   import { MORE_MATCHES_TEXT } from "../../policy/sensitive-matches-view";
 

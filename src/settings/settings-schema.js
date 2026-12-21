@@ -1,4 +1,4 @@
-const { DEFAULT_MAX_TOOL_CALLS } = require("../constants");
+const { DEFAULT_MAX_TOOL_CALLS } = require("../shared/constants");
 const { DEFAULT_PII_RULES } = require("../policy/pii-rules");
 const { getToolDefinitions } = require("../tools/tool-catalog");
 

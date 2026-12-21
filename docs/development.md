@@ -22,7 +22,7 @@ The source modules are in `src/`. `npm run build` runs esbuild with Svelte for t
 - `src/tools/` contains the tool catalog (`tool-catalog.js`), registry, definitions and vault tool handlers; `src/policy/pii-rules.js` owns rule schemas and imports/exports, `src/policy/pii-scan.js` owns privacy matching and redaction, and `src/policy/tool-policy.js` owns tool permissions.
 - `src/retrieval/` contains indexing, jobs and vector-store adapters. `src/models/` contains provider requests, limits and embeddings; the plugin shares one `CatalogCache` so the OpenRouter model catalog is fetched at most once an hour.
 - `src/settings/` owns the settings UI (including the MCP, privacy, provider and local-server panels) and defaults; `src/vault/` contains shared note search, archive-path filtering and skills.
-- `src/constants.js` holds shared limits, `src/snapshot-file.js` the two-slot JSON snapshot store used by chat state, and `src/types.js` holds JSDoc typedefs for chunks, stores, jobs and the `answer()` request and hooks.
+- `src/shared/` holds code used across areas: `constants.js` (shared limits), `diagnostics.js`, `json.js`, `plugin-paths.js`, `snapshot-file.js` (the two-slot JSON snapshot store used by chat state) and `types.js` (JSDoc typedefs for chunks, stores, jobs and the `answer()` request and hooks).
 
 Tests in `test/` follow the same responsibility folders, with `test/integration/` for release integration. They share an `obsidian` mock and an in-memory vault through `test-support/` (kept outside `test/` so the test runner does not execute it).
 

@@ -42,17 +42,23 @@ class SQLiteStore {
     const cli = fs.existsSync(bundled) ? bundled : "sqlite3";
     return forwardSlashes(cli);
   }
-  // Resolve sqlite-vec from the plugin folder (where node_modules is installed), then fall back to normal resolution.
+  // Prefer a vec0 extension shipped in <plugin>/bin, then resolve sqlite-vec from the plugin folder, then fall back to normal resolution.
   extensionPath() {
-    const path = require("node:path");
+    const path = require("node:path"), fs = require("node:fs");
+    const suffix = process.platform === "win32" ? "dll" : process.platform === "darwin" ? "dylib" : "so";
+    const bundled = path.join(path.dirname(this.databasePath), "bin", `vec0.${suffix}`);
     let extension;
-    try {
-      const { createRequire } = require("node:module");
-      extension = createRequire(path.join(path.dirname(this.databasePath), "main.js"))("sqlite-vec").getLoadablePath();
-    } catch (first) {
-      try { extension = require("sqlite-vec").getLoadablePath(); }
-      catch (_) {
-        throw new Error(`sqlite-vec extension unavailable: ${first.message}. Install it in ${path.dirname(this.databasePath)} with "npm ci --omit=dev", or use a release zip. See setup instructions.`);
+    if (fs.existsSync(bundled)) {
+      extension = bundled;
+    } else {
+      try {
+        const { createRequire } = require("node:module");
+        extension = createRequire(path.join(path.dirname(this.databasePath), "main.js"))("sqlite-vec").getLoadablePath();
+      } catch (first) {
+        try { extension = require("sqlite-vec").getLoadablePath(); }
+        catch (_) {
+          throw new Error(`sqlite-vec extension unavailable: ${first.message}. Install it in ${path.dirname(this.databasePath)} with "npm ci --omit=dev", or use a release zip. See setup instructions.`);
+        }
       }
     }
     if (/[\r\n]/.test(extension)) throw new Error("Invalid sqlite-vec installation path.");

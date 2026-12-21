@@ -1,6 +1,6 @@
 const { Plugin, Notice, Modal, Platform } = require("obsidian");
 const { KnowledgeBase, chunkNote } = require("./retrieval/knowledge");
-const { ChatView, ChatSessionsView, CHAT_SESSIONS_VIEW_TYPE, recommendModel, compactConversation } = require("./chat/chat");
+const { ChatView, ChatSessionsView, SkillsView, CHAT_SESSIONS_VIEW_TYPE, SKILLS_VIEW_TYPE, recommendModel, compactConversation } = require("./chat/chat");
 const { parseArchive } = require("./chat/archive");
 const { isArchivePath } = require("./vault/archive-path");
 const { searchNotes, searchFilenames } = require("./vault/search");
@@ -58,10 +58,12 @@ module.exports = class LLMPlugin extends Plugin {
     this.registerView(JOBS_VIEW_TYPE, leaf => new JobsView(leaf, this.indexJobs));
     this.registerView(VIEW_TYPE, leaf => new ChatView(leaf, this, () => new ModelClient({ ...this.settings }, this.catalog)));
     this.registerView(CHAT_SESSIONS_VIEW_TYPE, leaf => new ChatSessionsView(leaf, this, () => new ModelClient({ ...this.settings }, this.catalog)));
+    this.registerView(SKILLS_VIEW_TYPE, leaf => new SkillsView(leaf, this, () => new ModelClient({ ...this.settings }, this.catalog)));
     this.addSettingTab(new LLMSettings(this.app, this));
     this.addRibbonIcon("messages-square", "Open LLM chat", () => this.openChat());
     this.addCommand({ id: "open-chat", name: "Open LLM chat", callback: () => this.openChat() });
     this.addCommand({ id: "open-chat-sessions", name: "Open LLM chat sessions", callback: () => this.openChatSessions() });
+    this.addCommand({ id: "open-skills", name: "Open LLM skills", callback: () => this.openSkills() });
     this.addCommand({ id: "open-index-jobs", name: "Open LLM indexing jobs", callback: () => this.openJobs() });
     this.addCommand({ id: "index-vault", name: "Index vault for retrieval", callback: () => this.runIndex() });
     this.addCommand({ id: "full-reindex-vault", name: "Full re-index of vault", callback: () => this.runIndex({ full: true }) });
@@ -165,7 +167,17 @@ module.exports = class LLMPlugin extends Plugin {
   async storageStats() {
     return this.knowledge().store.stats();
   }
-  async skills() { return loadSkills(this.app.vault, `${this.app.vault.configDir}/plugins/${this.manifest.id}/skills`); }
+  skillsDir() { return `${this.app.vault.configDir}/plugins/${this.manifest?.id || "llms-for-obsidian"}/skills`; }
+  async skills() { return loadSkills(this.app.vault, this.skillsDir()); }
+  async refreshSkills() {
+    if (!this.chatManager) return;
+    const loaded = await this.skills();
+    for (const session of this.chatManager.sessions.values()) {
+      session.skills = loaded;
+      if (session.skillId && !loaded.some(skill => skill.id === session.skillId)) session.skillId = "";
+      session.emit();
+    }
+  }
   async pickSkill() {
     try {
       new SkillPicker(this.app, await this.skills(), skill => this.runSkill(skill)).open();
@@ -196,6 +208,7 @@ module.exports = class LLMPlugin extends Plugin {
   }
   openChat() { return this.activateView(VIEW_TYPE, "chat"); }
   openChatSessions() { return this.activateView(CHAT_SESSIONS_VIEW_TYPE, "chat sessions"); }
+  openSkills() { return this.activateView(SKILLS_VIEW_TYPE, "skills"); }
   openJobs() { return this.activateView(JOBS_VIEW_TYPE, "indexing jobs"); }
   async requestEmbeddingApproval(details) {
     if (!this.indexJobs || this.unloading) return false;

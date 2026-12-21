@@ -55,3 +55,73 @@ test("full text search treats regex characters literally and keeps excerpts alig
   assert.match(results[0].excerpt, /\(Needle\)\+/);
   assert.deepEqual(await searchNotes(vault, "   "), []);
 });
+
+test("saveSkill and deleteSkill validate names, prevent unintended overwrites, and support vault and plugin skills", async () => {
+  const { createObsidianMock, requireWithMocks } = require("../../test-support/obsidian-mock");
+  const { saveSkill, deleteSkill, validateSkillName } = requireWithMocks("src/vault/skills", { obsidian: createObsidianMock() });
+  assert.throws(() => validateSkillName(""), /required/);
+  assert.throws(() => validateSkillName("../escape"), /path separators/);
+  assert.throws(() => validateSkillName("a/b"), /path separators/);
+  assert.equal(validateSkillName("  Meeting Notes.md "), "Meeting Notes");
+
+  const vaultFiles = new Map();
+  const pluginFiles = new Map();
+  const folders = new Set();
+  const vault = {
+    getAbstractFileByPath: path => vaultFiles.get(path) || (folders.has(path) ? { path } : null),
+    createFolder: async path => { folders.add(path); },
+    create: async (path, content) => { const file = { path, content }; vaultFiles.set(path, file); return file; },
+    modify: async (file, content) => { file.content = content; },
+    delete: async file => { vaultFiles.delete(file.path); },
+    adapter: {
+      exists: async path => pluginFiles.has(path) || folders.has(path),
+      mkdir: async path => { folders.add(path); },
+      write: async (path, content) => { pluginFiles.set(path, content); },
+      remove: async path => { pluginFiles.delete(path); }
+    }
+  };
+
+  const created = await saveSkill(vault, ".obsidian/plugins/llms/skills", {
+    name: "Weekly Digest",
+    description: "Summarize the week",
+    context: "retrieval",
+    instructions: "Summarize key highlights.",
+    source: "vault"
+  });
+  assert.equal(created.id, "vault:LLM Skills/Weekly Digest.md");
+  assert.equal(created.source, "vault");
+  assert.equal(created.context, "retrieval");
+  assert.match(vaultFiles.get("LLM Skills/Weekly Digest.md").content, /description: Summarize the week/);
+
+  await assert.rejects(() => saveSkill(vault, ".obsidian/plugins/llms/skills", {
+    name: "Weekly Digest",
+    instructions: "Duplicate",
+    source: "vault"
+  }), /already exists/);
+
+  const renamed = await saveSkill(vault, ".obsidian/plugins/llms/skills", {
+    name: "Weekly Summary",
+    description: "Updated",
+    context: "active",
+    instructions: "Updated instructions.",
+    source: "vault",
+    existingId: created.id
+  });
+  assert.equal(renamed.id, "vault:LLM Skills/Weekly Summary.md");
+  assert.equal(vaultFiles.has("LLM Skills/Weekly Digest.md"), false);
+
+  const pluginSkill = await saveSkill(vault, ".obsidian/plugins/llms/skills", {
+    name: "Private Helper",
+    description: "Plugin-only",
+    context: "none",
+    instructions: "Be concise.",
+    source: "plugin"
+  });
+  assert.equal(pluginSkill.id, "plugin:.obsidian/plugins/llms/skills/Private Helper.md");
+  assert.equal(pluginFiles.has(".obsidian/plugins/llms/skills/Private Helper.md"), true);
+
+  await deleteSkill(vault, renamed);
+  await deleteSkill(vault, pluginSkill);
+  assert.equal(vaultFiles.size, 0);
+  assert.equal(pluginFiles.size, 0);
+});

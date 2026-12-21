@@ -5,7 +5,7 @@ const { createObsidianMock, requireWithMocks } = require("../../test-support/obs
 let mockRequestUrl = null;
 const mocks = {
   obsidian: createObsidianMock({ requestUrl: (...args) => mockRequestUrl(...args) }),
-  svelte: {}, "ChatManagerPanel.svelte": { default: {} }, "ChatSessionsPanel.svelte": { default: {} }
+  svelte: {}, "ChatManagerPanel.svelte": { default: {} }, "ChatSessionsPanel.svelte": { default: {} }, "SkillsPanel.svelte": { default: {} }
 };
 const { ChatSession, compactConversation } = requireWithMocks("src/chat/chat", mocks);
 const { chatInputEstimate } = requireWithMocks("src/models/models", mocks);
@@ -31,7 +31,7 @@ const deferred = () => {
   return { promise, resolve, reject };
 };
 
-test("file privacy exceptions are session-only and can be restored", async () => {
+test("file privacy exceptions persist across restarts and can be restored", async () => {
   const { session, files } = setup(async () => "ok");
   await session.ready;
   const approval = session.requestSensitiveContentPermission([
@@ -45,9 +45,14 @@ test("file privacy exceptions are session-only and can be restored", async () =>
   await session.persist();
   const restored = setup(async () => "ok", files).session;
   await restored.ready;
+  assert.equal(restored.silencedPiiRules.get("one.md")?.has("secret"), true);
+  assert.equal(restored.notePiiActions.get("one.md")?.get("secret"), "allow");
+  restored.unsilenceSensitiveRule("secret", "one.md");
+  await restored.operations;
   assert.equal(restored.silencedPiiRules.size, 0);
-  session.unsilenceSensitiveRule("secret", "one.md");
-  assert.equal(session.silencedPiiRules.size, 0);
+  const reloaded = setup(async () => "ok", files).session;
+  await reloaded.ready;
+  assert.equal(reloaded.silencedPiiRules.size, 0);
 });
 async function until(predicate) {
   for (let i = 0; i < 100; i++) {
@@ -836,4 +841,54 @@ test("session ask override prompts even when global policy is allow", async () =
   } finally {
     mockRequestUrl = previousRequestUrl;
   }
+});
+
+test("noteDefaultsSummary groups per-note privacy defaults and supports updating and resetting them", async () => {
+  const { session, plugin, files } = setup(async () => "unused");
+  plugin.settings = { piiScanEnabled: true };
+  await session.ready;
+
+  assert.equal(session.noteDefaultsSummary().noteCount, 0);
+  assert.equal(session.noteDefaultsSummary().ruleCount, 0);
+
+  session.setNotePiiAction("pii test.md", "payment-card", "redact");
+  session.setNotePiiAction("Synthetic PII.md", "email-address", "allow");
+  session.setNotePiiAction("Synthetic PII.md", "us-ssn", "block");
+  session.recordUnredactedDisclosure(["Synthetic PII.md"], "https://openrouter.ai");
+
+  const summary = session.noteDefaultsSummary();
+  assert.equal(summary.piiScanEnabled, true);
+  assert.equal(summary.noteCount, 2);
+  assert.equal(summary.ruleCount, 3);
+  assert.deepEqual(summary.counts, { allow: 1, redact: 1, block: 1 });
+  const synthetic = summary.notes.find(n => n.path === "Synthetic PII.md");
+  assert.deepEqual(synthetic.unredactedOrigins, ["https://openrouter.ai"]);
+  assert.equal(synthetic.rules.find(r => r.ruleId === "email-address").ruleName, "Email address");
+  assert.equal(session.silencedPiiRules.get("Synthetic PII.md")?.has("email-address"), true);
+
+  session.setNotePiiAction("Synthetic PII.md", "email-address", "redact");
+  assert.equal(session.silencedPiiRules.has("Synthetic PII.md"), false);
+  assert.deepEqual(session.noteDefaultsSummary().counts, { allow: 0, redact: 2, block: 1 });
+
+  session.setNotePiiAction("Synthetic PII.md", "us-ssn", "ask");
+  assert.equal(session.noteDefaultsSummary().ruleCount, 2);
+
+  session.resetNoteDefaultsForPath("Synthetic PII.md");
+  assert.equal(session.noteDefaultsSummary().noteCount, 1);
+  assert.equal(session.noteDefaultsSummary().notes[0].path, "pii test.md");
+
+  session.setAllNotePiiActions("pii test.md", "redact");
+  assert.equal(session.noteDefaultsSummary().ruleCount, session.noteDefaultsSummary().availableRules.length);
+
+  await session.operations;
+  const reloaded = setup(async () => "unused", files).session;
+  reloaded.plugin.settings = { piiScanEnabled: true };
+  await reloaded.ready;
+  assert.equal(reloaded.noteDefaultsSummary().noteCount, 1);
+  assert.equal(reloaded.noteDefaultsSummary().notes[0].path, "pii test.md");
+  assert.equal(reloaded.noteDefaultsSummary().counts.redact, reloaded.noteDefaultsSummary().availableRules.length);
+
+  session.resetAllNotePiiActions();
+  assert.equal(session.noteDefaultsSummary().noteCount, 0);
+  assert.equal(session.noteDefaultsSummary().ruleCount, 0);
 });

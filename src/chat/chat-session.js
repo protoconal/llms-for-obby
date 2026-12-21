@@ -93,6 +93,9 @@ class ChatSession {
     return {
       queue: this.queue, history: this.history, messages: this.messages, transcript: this.transcript,
       summary: this.summary, dirty: this.dirty, usage: this.usage,
+      notePiiActions: Object.fromEntries([...this.notePiiActions].map(([path, actions]) => [path, Object.fromEntries(actions)])),
+      noteAllowStamps: Object.fromEntries(this.noteAllowStamps),
+      sessionToolPolicies: Object.fromEntries(this.sessionToolPolicies),
       archive: this.archive ? { path: this.archive.file.path, content: this.archive.content } : null
     };
   }
@@ -119,6 +122,31 @@ class ChatSession {
           };
         }
         this.dirty = !!state.dirty;
+        if (state.notePiiActions && typeof state.notePiiActions === "object") {
+          for (const [path, rules] of Object.entries(state.notePiiActions)) {
+            const actions = new Map();
+            for (const [ruleId, action] of Object.entries(rules || {})) {
+              if (!["allow", "redact", "block"].includes(action)) continue;
+              actions.set(ruleId, action);
+              if (action === "allow") {
+                const silenced = this.silencedPiiRules.get(path) || new Set();
+                silenced.add(ruleId);
+                this.silencedPiiRules.set(path, silenced);
+              }
+            }
+            if (actions.size) this.notePiiActions.set(path, actions);
+          }
+        }
+        if (state.noteAllowStamps && typeof state.noteAllowStamps === "object") {
+          for (const [path, stamp] of Object.entries(state.noteAllowStamps)) {
+            if (typeof stamp === "string") this.noteAllowStamps.set(path, stamp);
+          }
+        }
+        if (state.sessionToolPolicies && typeof state.sessionToolPolicies === "object") {
+          for (const [toolName, policy] of Object.entries(state.sessionToolPolicies)) {
+            if (TOOL_POLICY_VALUES.includes(policy)) this.sessionToolPolicies.set(toolName, policy);
+          }
+        }
         if (state.archive) {
           const file = this.plugin.app.vault.getAbstractFileByPath(state.archive.path);
           if (file) this.archive = { file, content: state.archive.content };
@@ -355,6 +383,9 @@ class ChatSession {
     }
     return applied;
   }
+  persistDefaultsQuietly() {
+    this.exclusive(() => this.persistQuietly());
+  }
   resetNotePiiAction(ruleId, path) {
     const actions = this.notePiiActions.get(path);
     if (actions) {
@@ -370,6 +401,7 @@ class ChatSession {
       }
     }
     this.emit();
+    this.persistDefaultsQuietly();
   }
   setNotePiiAction(path, ruleId, action) {
     if (typeof path !== "string" || !path || typeof ruleId !== "string" || !ruleId) return;
@@ -398,6 +430,34 @@ class ChatSession {
       }
     }
     this.emit();
+    this.persistDefaultsQuietly();
+  }
+  setAllNotePiiActions(path, action) {
+    if (typeof path !== "string" || !path) return;
+    if (!action || action === "ask" || action === "default") {
+      this.resetNoteDefaultsForPath(path);
+      return;
+    }
+    if (!["allow", "redact", "block"].includes(action)) return;
+    const settings = this.plugin?.settings || {};
+    const configuredRules = Array.isArray(settings.piiRules) ? settings.piiRules : DEFAULT_PII_RULES;
+    const actions = this.notePiiActions.get(path) || new Map();
+    for (const rule of configuredRules) {
+      if (typeof rule?.id !== "string" || !rule.id) continue;
+      actions.set(rule.id, action);
+    }
+    if (!actions.size) return;
+    this.notePiiActions.set(path, actions);
+    if (action === "allow") {
+      this.silencedPiiRules.set(path, new Set(actions.keys()));
+      const stamp = this.fileStamp(path);
+      if (stamp !== null) this.noteAllowStamps.set(path, stamp);
+    } else {
+      this.silencedPiiRules.delete(path);
+      this.noteAllowStamps.delete(path);
+    }
+    this.emit();
+    this.persistDefaultsQuietly();
   }
   resetNoteDefaultsForPath(path) {
     if (!this.notePiiActions.has(path) && !this.silencedPiiRules.has(path)) return;
@@ -405,6 +465,7 @@ class ChatSession {
     this.silencedPiiRules.delete(path);
     this.noteAllowStamps.delete(path);
     this.emit();
+    this.persistDefaultsQuietly();
   }
   resetAllNotePiiActions() {
     if (!this.notePiiActions.size && !this.silencedPiiRules.size) return;
@@ -412,6 +473,7 @@ class ChatSession {
     this.silencedPiiRules.clear();
     this.noteAllowStamps.clear();
     this.emit();
+    this.persistDefaultsQuietly();
   }
   noteDefaultsSummary() {
     const settings = this.plugin?.settings || {};
@@ -451,18 +513,34 @@ class ChatSession {
         if (rule.action in counts) counts[rule.action]++;
       }
     }
+    const activeNotePath = this.plugin?.app?.workspace?.getActiveFile?.()?.path || "";
+    const vaultFiles = typeof this.plugin?.app?.vault?.getMarkdownFiles === "function"
+      ? this.plugin.app.vault.getMarkdownFiles().map(file => file.path).sort((a, b) => a.localeCompare(b))
+      : [];
+    const availableNotes = [...new Set([
+      ...(activeNotePath ? [activeNotePath] : []),
+      ...notes.map(note => note.path),
+      ...vaultFiles
+    ])];
+    const availableRules = configuredRules
+      .filter(rule => typeof rule?.id === "string" && rule.id)
+      .map(rule => ({ id: rule.id, name: rule.name || rule.id }));
     return {
       piiScanEnabled: settings.piiScanEnabled === true,
       noteCount: notes.length,
       ruleCount,
       counts,
-      notes
+      notes,
+      activeNotePath,
+      availableNotes,
+      availableRules
     };
   }
   async resetToolPolicy(toolName, scope) {
     if (scope === "session") {
       this.sessionToolPolicies.delete(toolName);
       this.emit();
+      this.persistDefaultsQuietly();
       return;
     }
     if (scope === "global" && this.plugin?.settings) {
@@ -486,11 +564,13 @@ class ChatSession {
       return;
     }
     this.emit();
+    this.persistDefaultsQuietly();
   }
   resetAllSessionToolPolicies() {
     if (!this.sessionToolPolicies.size) return;
     this.sessionToolPolicies.clear();
     this.emit();
+    this.persistDefaultsQuietly();
   }
   toolActionsSummary() {
     const settings = this.plugin?.settings || {};

@@ -42,8 +42,7 @@
       transcript: session.transcript.map(message => ({
         ...message,
         sentRequests: session.requestTraces?.get(message) || null,
-        reasoning: session.reasoningTraces?.get(message) || "",
-        resetActions: session.activeNoticeActions ? session.activeNoticeActions(message) : []
+        reasoning: session.reasoningTraces?.get(message) || ""
       })),
       busy: session.busy, dirty: session.dirty, contextMode: session.contextMode,
       skillId: session.skillId, skills: session.skills, results: session.results, hasMessages: session.messages.length > 0,
@@ -57,6 +56,7 @@
       unredactedDisclosures: Object.fromEntries([...(session.unredactedDisclosures || [])].map(([path, origins]) => [path, [...origins]])),
       sessionToolPolicies: [...(session.sessionToolPolicies || [])].map(([toolName, policy]) => ({ toolName, policy })),
       toolActions: session.toolActionsSummary(),
+      noteDefaultsSummary: session.noteDefaultsSummary(),
       usage: { ...session.usage },
       chatModels: session.chatModels(),
       selectedChatModel: session.selectedChatModel(),
@@ -192,14 +192,23 @@
   <div class="chat-content">
     <ToolActionsPanel
       summary={state.toolActions}
-      noteDefaults={state.noteDefaults}
       bind:open={toolActionsOpen}
-      onToggle={() => { state = snapshot(); }}
+      onToggle={() => { noteDefaultsOpen = false; state = snapshot(); }}
       onSetSessionPolicy={(toolName, policy) => session.setSessionToolPolicy(toolName, policy)}
       onResetAllSessionPolicies={() => session.resetAllSessionToolPolicies()}
       onToggleSearchGuards={() => session.toggleSearchGuards()}
-      onResetNotePiiAction={(ruleId, path) => session.resetNotePiiAction(ruleId, path)}
     />
+    <NoteDefaultsPanel
+      summary={state.noteDefaultsSummary}
+      bind:open={noteDefaultsOpen}
+      onToggle={() => { toolActionsOpen = false; state = snapshot(); }}
+      onSetNotePiiAction={(path, ruleId, action) => session.setNotePiiAction(path, ruleId, action)}
+      onSetAllNotePiiActions={(path, action) => session.setAllNotePiiActions(path, action)}
+      onResetNotePiiAction={(ruleId, path) => session.resetNotePiiAction(ruleId, path)}
+      onResetNoteDefaultsForPath={path => session.resetNoteDefaultsForPath(path)}
+      onResetAllNotePiiActions={() => session.resetAllNotePiiActions()}
+    />
+    <div class="subpanels-footer" aria-hidden="true"><span>Chat</span></div>
 
     <div class="transcript" bind:this={scroller} aria-live="polite">
     {#if !state.transcript.length}
@@ -218,21 +227,6 @@
             <div class="plain">{message.content}</div>
           {/if}
         </div>
-        {#if message.role === "notice" && message.resetActions?.length}
-          <div class="notice-actions">
-            {#each message.resetActions as action, actionIndex (actionIndex)}
-              {#if action.kind === "privacy"}
-                <button class="reset-action" onclick={() => session.resetNotePiiAction(action.ruleId, action.path)}>
-                  Reset default ({action.action} {action.ruleName} on {action.path})
-                </button>
-              {:else if action.kind === "tool"}
-                <button class="reset-action" onclick={() => session.resetToolPolicy(action.toolName, action.scope)}>
-                  Reset {action.scope} policy ({action.toolName})
-                </button>
-              {/if}
-            {/each}
-          </div>
-        {/if}
         {#if message.role === "assistant"}
           <button class="copy" onclick={() => copy(message.content, i)}>{copied === i ? "Copied" : "Copy"}</button>
           {#if message.reasoning}
@@ -375,21 +369,6 @@
       <button onclick={() => session.decideSensitiveContentPermission(false, rememberPrivacyDefault)}>Block request</button>
     </section>
   {/if}
-  {#if state.noteDefaults.length || state.sessionToolPolicies.length}
-    <section class="queue" aria-label="Session default actions">
-      <strong>Session default actions</strong>
-      {#each state.noteDefaults as item (`${item.path}:${item.ruleId}`)}
-        <div>Privacy ({item.action}) · {item.ruleId} · {item.path}
-          <button onclick={() => session.resetNotePiiAction(item.ruleId, item.path)}>Reset default</button>
-        </div>
-      {/each}
-      {#each state.sessionToolPolicies as item (item.toolName)}
-        <div>Tool ({item.policy}) · {item.toolName}
-          <button onclick={() => session.resetToolPolicy(item.toolName, "session")}>Reset default</button>
-        </div>
-      {/each}
-    </section>
-  {/if}
   {#if state.queue.length}
     <section class="queue" aria-label="Chat queue">
       <strong>Message queue</strong>
@@ -476,6 +455,7 @@
         <option value="">No skill</option>
         {#each state.skills as skill (skill.id)}<option value={skill.id} title={skill.description}>{skill.name}</option>{/each}
       </select>
+      <button class="guard-toggle" title="Manage and register skills" onclick={() => owner.plugin.openSkills()}>Manage skills</button>
     </div>
     <div class="composer">
       {#each attachments as attachment, index}
@@ -497,7 +477,6 @@
       <textarea rows="1" aria-label="Chat message" placeholder="Message your vault…" maxlength={MESSAGE_LIMIT} bind:value={draft} onpaste={onPaste} onkeydown={onKey} bind:this={input}></textarea>
       <div class="actions">
         <span class="character-count">{draft.length} / {MESSAGE_LIMIT}</span>
-        <button class="ghost" disabled={state.busy || !draft.trim()} title="Search note text for this phrase" onclick={() => session.search(draft)}>Search notes</button>
         <button class="send" disabled={submitting || state.loading || state.storageError || (!draft.trim() && !attachments.length) || attachments.some(item => !item.path)} onclick={submit}>{state.busy || state.queue.length ? "Queue" : "Send"}</button>
       </div>
     </div>
@@ -509,6 +488,10 @@
 <style>
   .chat { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: 0; }
   .chat-content { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .subpanels-footer { flex: none; display: flex; align-items: center; gap: 8px; padding: 5px 8px 3px;
+    border-bottom: 1px solid var(--background-modifier-border); background: var(--background-primary);
+    color: var(--text-faint); font-size: var(--font-ui-smaller); letter-spacing: 0.06em; text-transform: uppercase; }
+  .subpanels-footer::after { content: ""; flex: 1; height: 1px; background: var(--background-modifier-border); opacity: 0.6; }
   header { display: flex; align-items: center; justify-content: space-between; padding: 6px 4px 8px; border-bottom: 1px solid var(--background-modifier-border); }
   .title { display: flex; align-items: center; gap: 8px; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--color-green, #4caf50); }
@@ -565,8 +548,6 @@
   .sent-message { padding: 3px 6px; border: 1px solid var(--background-modifier-border); border-radius: 6px; background: var(--background-secondary); }
   .sent-message > summary { cursor: pointer; color: var(--text-normal); }
   .sent-message-body { margin: 4px 0 0; max-height: 16em; overflow: auto; overflow-wrap: anywhere; user-select: text; font-size: var(--font-ui-smaller); }
-  .notice-actions { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; margin-top: 2px; }
-  .reset-action { height: auto; padding: 2px 8px; font-size: var(--font-ui-smaller); }
   .scope-row { display: flex; flex-wrap: wrap; gap: 10px; margin: 6px 0; font-size: var(--font-ui-smaller); }
   .scope-row label, .default-check { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
   .default-check { display: flex; margin: 6px 0; font-size: var(--font-ui-smaller); }
@@ -621,13 +602,12 @@
   .composer:focus-within { border-color: var(--interactive-accent); box-shadow: 0 0 0 2px var(--background-modifier-active-hover, transparent); }
   textarea { width: 100%; resize: none; border: none; background: transparent; box-shadow: none; padding: 2px 4px; max-height: 200px; }
   textarea:focus { box-shadow: none; }
-  .actions { display: flex; justify-content: flex-end; gap: 6px; }
-  .character-count { margin-right: auto; align-self: center; color: var(--text-muted); font-size: var(--font-ui-smaller); }
+  .actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
+  .character-count { color: var(--text-muted); font-size: var(--font-ui-smaller); }
   .attachment { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--font-ui-smaller); }
   .attachment span { flex: 1; overflow-wrap: anywhere; }
   .attachment button { height: auto; padding: 3px 6px; }
   .attachment-notice { color: var(--text-muted); font-size: var(--font-ui-smaller); }
-  .ghost { background: transparent; box-shadow: none; color: var(--text-muted); }
   .send { background: var(--interactive-accent); color: var(--text-on-accent); }
   .send:disabled { opacity: 0.5; }
   .advice { margin: 0; color: var(--text-faint); font-size: var(--font-ui-smaller); }

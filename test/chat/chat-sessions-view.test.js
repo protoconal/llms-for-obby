@@ -47,4 +47,10 @@ test("chat and sessions views share a manager and the sessions pane is reused", 
   assert.equal(revealed.length, 2);
   assert.equal(revealed[0], revealed[1]);
   assert.equal(revealed[1], leaves.get("llms-chat-sessions"));
+
+  const skillsView = factories.get("llms-skills")({});
+  assert.equal(skillsView.getViewType(), "llms-skills");
+  assert.equal(skillsView.getDisplayText(), "Skills");
+  await plugin.openSkills();
+  assert.equal(revealed.at(-1), leaves.get("llms-skills"));
 });

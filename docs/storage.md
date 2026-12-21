@@ -33,7 +33,7 @@ SQLite stores note text and embeddings unencrypted in `vectors.sqlite3`. New emb
 
 The plugin keeps one sqlite3 background process per database. It stops when the plugin unloads or Obsidian exits. You can stop it immediately in Settings -> Storage -> SQLite background server -> **Kill server**.
 
-Official sqlite-vec packages support Linux and macOS x64/arm64 and Windows x64. Windows arm64 is not supported. Keep `node_modules/sqlite-vec` and the matching platform package together with the plugin.
+Official sqlite-vec npm packages support Linux and macOS x64/arm64 and Windows x64. Windows arm64 is supported via the `windows-arm64` platform release zip, which bundles `bin/sqlite3.exe` and a compiled `bin/vec0.dll` (manual `npm ci --omit=dev` installs on Windows arm64 do not include a prebuilt sqlite-vec binary). Keep `node_modules/sqlite-vec` and any bundled `bin/` binaries together with the plugin.
 
 ## Incremental and scheduled indexing
 

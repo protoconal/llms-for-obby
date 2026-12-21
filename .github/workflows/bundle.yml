@@ -9,6 +9,9 @@ permissions:
   contents: read
 env:
   SQLITE_VEC_VERSION: 0.1.9
+  SQLITE_VEC_AMALGAMATION_SHA256: b87cdda12112657ba5ab8842f0088a4090982eaf41f22b2bd6d495b81765a8c9
+  SQLITE_VERSION: 3540100
+  SQLITE_AMALGAMATION_SHA3: 92281c86e2957f9b9305890f9ac04204caa7b677cc868dc326d942689df28e30
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -42,6 +45,7 @@ jobs:
           - { name: darwin-x64, os: macos-15-intel, sqlite: osx-x64, sha: 6a65ac5bff00b0b5251239462dffc70e704bcf1a49e603d5af9fb2812556d113 }
           - { name: darwin-arm64, os: macos-latest, sqlite: osx-arm64, sha: a3106c6db3b50ec9ef4fde4edfafe7504179e9bfd7e0816a280b29c4d56a2e7b }
           - { name: windows-x64, os: windows-latest, sqlite: win-x64, sha: e171f3993a992edf076746926dd52b5e2ebfabaee38818e74987e1d8112ab987 }
+          - { name: windows-arm64, os: windows-11-arm, sqlite: win-arm64, sha: d58e230f16d9590c1c61bb19cf128f540a2818381d5bf3afcfd7b9d1ea6a0b2e, buildVec: true }
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -60,21 +64,11 @@ jobs:
           cp package.json package-lock.json dist/
           cd dist
           npm ci --omit=dev --ignore-scripts
-      - name: Verify extension binary and version
-        working-directory: dist
-        run: |
-          node -e "
-            const v = require('sqlite-vec');
-            const p = v.getLoadablePath();
-            if (!require('fs').existsSync(p)) throw new Error('missing ' + p);
-            if (require('./node_modules/sqlite-vec/package.json').version !== process.env.SQLITE_VEC_VERSION) throw new Error('version mismatch');
-            console.log(p);
-          "
       - name: Bundle sqlite3 CLI
         if: matrix.sqlite
         working-directory: dist
         run: |
-          curl -fsSL -o tools.zip "https://www.sqlite.org/2026/sqlite-tools-${{ matrix.sqlite }}-3540100.zip"
+          curl -fsSL -o tools.zip "https://www.sqlite.org/2026/sqlite-tools-${{ matrix.sqlite }}-${SQLITE_VERSION}.zip"
           node -e "
             const h = require('crypto').createHash('sha3-256').update(require('fs').readFileSync('tools.zip')).digest('hex');
             if (h !== '${{ matrix.sha }}') throw new Error('sqlite-tools hash mismatch: ' + h);
@@ -89,6 +83,55 @@ jobs:
           chmod +x bin/sqlite3* || true
           rm -rf tools tools.zip
           ls bin
+      - name: Build sqlite-vec for Windows ARM64
+        if: matrix.buildVec
+        working-directory: dist
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          curl.exe -fsSL -o vec-amalgamation.zip "https://github.com/asg017/sqlite-vec/releases/download/v$env:SQLITE_VEC_VERSION/sqlite-vec-$env:SQLITE_VEC_VERSION-amalgamation.zip"
+          $vecHash = (Get-FileHash vec-amalgamation.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($vecHash -ne $env:SQLITE_VEC_AMALGAMATION_SHA256) { throw "sqlite-vec amalgamation hash mismatch: $vecHash" }
+          curl.exe -fsSL -o sqlite-amalgamation.zip "https://www.sqlite.org/2026/sqlite-amalgamation-$env:SQLITE_VERSION.zip"
+          node -e "const h = require('crypto').createHash('sha3-256').update(require('fs').readFileSync('sqlite-amalgamation.zip')).digest('hex'); if (h !== process.env.SQLITE_AMALGAMATION_SHA3) throw new Error('sqlite amalgamation hash mismatch: ' + h);"
+          New-Item -ItemType Directory -Force -Path bin | Out-Null
+          Expand-Archive vec-amalgamation.zip -DestinationPath vec-src
+          Expand-Archive sqlite-amalgamation.zip -DestinationPath sqlite-src
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath
+          if (-not $vs) { throw "Visual Studio with MSVC ARM64 tools not found" }
+          $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvarsall.bat"
+          $inc = Join-Path "sqlite-src" "sqlite-amalgamation-$env:SQLITE_VERSION"
+          @(
+            "call `"$vcvars`" arm64 || exit /b 1",
+            "cl.exe /nologo /O2 /LD /I`"$inc`" vec-src\sqlite-vec.c /Fe:bin\vec0.dll || exit /b 1"
+          ) | Set-Content -Encoding ASCII build-vec.cmd
+          cmd.exe /c build-vec.cmd
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue vec-src, sqlite-src, vec-amalgamation.zip, sqlite-amalgamation.zip, build-vec.cmd, sqlite-vec.obj, bin\vec0.lib, bin\vec0.exp
+          Get-ChildItem bin
+      - name: Verify extension binary and version
+        working-directory: dist
+        run: |
+          if [ "${{ matrix.buildVec }}" = "true" ]; then
+            node -e "
+              const fs = require('fs'), path = require('path'), { execFileSync } = require('child_process');
+              const dll = path.resolve('bin/vec0.dll');
+              if (!fs.existsSync(dll)) throw new Error('missing ' + dll);
+              const out = execFileSync(path.resolve('bin/sqlite3.exe'), [':memory:', '.load ' + dll.replace(/\\\\/g, '/'), 'SELECT vec_version();'], { encoding: 'utf8' }).trim();
+              const expected = 'v' + process.env.SQLITE_VEC_VERSION;
+              if (out !== expected) throw new Error('vec_version mismatch: got ' + out + ', expected ' + expected);
+              console.log(dll, out);
+            "
+          else
+            node -e "
+              const v = require('sqlite-vec');
+              const p = v.getLoadablePath();
+              if (!require('fs').existsSync(p)) throw new Error('missing ' + p);
+              if (require('./node_modules/sqlite-vec/package.json').version !== process.env.SQLITE_VEC_VERSION) throw new Error('version mismatch');
+              console.log(p);
+            "
+          fi
       - name: Package
         run: |
           mkdir -p out/llms-for-obsidian
@@ -110,12 +153,18 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@v4
         with:
           pattern: llms-for-obsidian-*
           merge-multiple: true
           path: release
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: release/*.zip
       - run: |
           if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY"; then
             notes="$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" \

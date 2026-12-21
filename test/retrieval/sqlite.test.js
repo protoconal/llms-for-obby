@@ -175,3 +175,16 @@ test("SQLite stores float32 BLOBs and still searches legacy JSON-text embeddings
   assert.equal((await store.search([1, 0], 1))[0].path, "new.md");
   assert.equal((await store.search([0, 1], 1))[0].path, "legacy.md");
 });
+
+test("SQLiteStore prefers a bundled vec0 extension in <plugin>/bin before node_modules", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "obsidian-sqlite-ext-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = new SQLiteStore(DEFAULTS, path.join(dir, "vectors.sqlite3"));
+  const fallback = store.extensionPath();
+  assert.ok(fs.existsSync(fallback));
+  const suffix = process.platform === "win32" ? "dll" : process.platform === "darwin" ? "dylib" : "so";
+  const bundled = path.join(dir, "bin", `vec0.${suffix}`);
+  fs.mkdirSync(path.dirname(bundled), { recursive: true });
+  fs.writeFileSync(bundled, "");
+  assert.equal(store.extensionPath(), process.platform === "win32" ? bundled.replace(/\\/g, "/") : bundled);
+});

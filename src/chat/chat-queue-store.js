@@ -19,6 +19,19 @@ class ChatQueueStore {
       catch (_) { throw new Error(`Chat queue snapshot ${path} is unreadable. Restore it before continuing.`); }
       const validMessages = (messages, roles) => Array.isArray(messages) && messages.every(message =>
         message && roles.includes(message.role) && typeof message.content === "string");
+      const validNotePiiActions = value => value === undefined || (
+        value && typeof value === "object" && !Array.isArray(value) &&
+        Object.values(value).every(rules => rules && typeof rules === "object" && !Array.isArray(rules) &&
+          Object.values(rules).every(action => ["allow", "redact", "block"].includes(action)))
+      );
+      const validNoteAllowStamps = value => value === undefined || (
+        value && typeof value === "object" && !Array.isArray(value) &&
+        Object.values(value).every(stamp => typeof stamp === "string")
+      );
+      const validSessionToolPolicies = value => value === undefined || (
+        value && typeof value === "object" && !Array.isArray(value) &&
+        Object.values(value).every(policy => ["ask", "allow", "deny"].includes(policy))
+      );
       if (!record || record.version !== 1 || !Number.isSafeInteger(record.sequence) || record.sequence < 1 ||
           !record.state || !Array.isArray(record.state.queue) ||
           !validMessages(record.state.history, ["user", "assistant"]) ||
@@ -26,6 +39,9 @@ class ChatQueueStore {
           !validMessages(record.state.transcript, ["user", "assistant", "error", "notice"]) ||
           typeof record.state.summary !== "string" ||
           (record.state.usage !== undefined && (!record.state.usage || typeof record.state.usage !== "object")) ||
+          !validNotePiiActions(record.state.notePiiActions) ||
+          !validNoteAllowStamps(record.state.noteAllowStamps) ||
+          !validSessionToolPolicies(record.state.sessionToolPolicies) ||
           !record.state.queue.every(job => job && typeof job.id === "string" && typeof job.question === "string" &&
             ["queued", "running", "failed"].includes(job.status) &&
             ["retrieval", "active", "none", "both"].includes(job.contextMode) &&

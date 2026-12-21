@@ -1,10 +1,4 @@
-function freezeJson(value) {
-  if (value && typeof value === "object") {
-    for (const child of Object.values(value)) freezeJson(child);
-    Object.freeze(value);
-  }
-  return value;
-}
+const { freezeJson } = require("../json");
 
 class ToolRegistry {
   constructor() {

@@ -1,4 +1,5 @@
 const { McpHttpClient, validateUrl } = require("./http-client");
+const { freezeJson } = require("../json");
 
 function validateServer(name, address) {
   if (typeof name !== "string" || !name.trim() || name.trim().length > 100) {
@@ -9,14 +10,6 @@ function validateServer(name, address) {
   }
   const url = validateUrl(address.trim());
   return { name: name.trim(), url: url.href };
-}
-
-function freezeJson(value) {
-  if (value && typeof value === "object") {
-    for (const child of Object.values(value)) freezeJson(child);
-    Object.freeze(value);
-  }
-  return value;
 }
 
 class McpConnections {

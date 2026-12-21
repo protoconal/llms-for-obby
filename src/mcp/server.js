@@ -6,6 +6,7 @@ const { StreamableHTTPServerTransport } = require("@modelcontextprotocol/sdk/ser
 const { ListToolsRequestSchema } = require("@modelcontextprotocol/sdk/types.js");
 const { READ_RANGE_CHARS } = require("../constants");
 const { isArchivePath } = require("../vault/archive-path");
+const { freezeJson } = require("../json");
 
 const ENDPOINT = "/mcp";
 const MAX_REQUEST_BYTES = 1024 * 1024;
@@ -44,14 +45,6 @@ const READ_ONLY_TOOLS = Object.freeze({
 
 function failureResponse(text = "Tool call failed.") {
   return { isError: true, content: [{ type: "text", text }] };
-}
-
-function freezeJson(value) {
-  if (value && typeof value === "object") {
-    for (const child of Object.values(value)) freezeJson(child);
-    Object.freeze(value);
-  }
-  return value;
 }
 
 function jsonSnapshot(value, maximumBytes) {

@@ -26,7 +26,7 @@ Phase A, bug fixes
 - [x] A6 Remove the no-op branch in `pruneStaleNoteDefaults`
 
 Phase B, shared helpers
-- [ ] B1 One `freezeJson`
+- [x] B1 One `freezeJson`
 - [ ] B2 One home for policy values and limits
 - [ ] B3 Context-mode helpers
 - [ ] B4 Plugin data paths

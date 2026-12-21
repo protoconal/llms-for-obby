@@ -1,5 +1,5 @@
 const { Modal, Setting, Notice } = require("obsidian");
-const { groupMatchesByText } = require("../policy/tool-policy");
+const { renderSensitiveMatches } = require("../policy/sensitive-matches-view");
 
 const APPROVAL_TIMEOUT_MS = 120000;
 const MAX_PENDING_APPROVALS = 16;
@@ -20,14 +20,7 @@ class ServerApprovalModal extends Modal {
       contentEl.createEl("pre", { cls: "llms-mcp-approval-args", text: details.argumentsText });
     } else {
       contentEl.createEl("p", { text: "Potential personal information was found in the result. Execution approval does not approve disclosure." });
-      const list = contentEl.createEl("ul");
-      for (const group of groupMatchesByText(details.rules)) {
-        const item = list.createEl("li");
-        item.createEl("code", { text: group.text });
-        item.createEl("div", { text: `Rules: ${group.rules.join(", ")}` });
-        for (const context of group.contexts) item.createEl("div", { text: `Context: ${context}` });
-      }
-      if (details.rules.some(rule => rule.moreMatches)) contentEl.createEl("p", { text: "More matches were found than are shown here." });
+      renderSensitiveMatches(contentEl, details.rules, { label: "Rules" });
     }
     new Setting(contentEl)
       .addButton(button => button.setButtonText("Deny").onClick(() => this.decide(false)))

@@ -32,7 +32,7 @@ Phase B, shared helpers
 - [x] B4 Plugin data paths
 - [x] B5 `SnapshotFile` for the two alternating-snapshot stores
 - [x] B6 Settings helpers (save with rollback, model selection, toggles)
-- [ ] B7 One renderer for privacy matches
+- [x] B7 One renderer for privacy matches
 - [ ] B8 Base class for the three chat views
 - [ ] B9 Unique vault paths and "create and open note"
 - [ ] B10 Small helpers in `http.js`, `chat-session.js`, `queue-runner.js`

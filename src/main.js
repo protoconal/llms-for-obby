@@ -8,7 +8,8 @@ const { listFiles } = require("./vault/list-files");
 const { loadSkills, skillSystemPrompt, SkillPicker } = require("./vault/skills");
 const { endpoint, ModelClient, CatalogCache } = require("./models/models");
 const { INDEX_TICK_MS, WIKI_SOURCE_CHARS } = require("./constants");
-const { annotateFileSources, groupMatchesByText, upgradeDefaultPiiRules } = require("./policy/tool-policy");
+const { annotateFileSources, upgradeDefaultPiiRules } = require("./policy/tool-policy");
+const { renderSensitiveMatches } = require("./policy/sensitive-matches-view");
 const { contextMessage, vaultTools } = require("./tools/vault-tools");
 const { ChromaStore } = require("./retrieval/chromastore");
 const { SQLiteStore } = require("./retrieval/sqlitestore");
@@ -364,13 +365,7 @@ module.exports = class LLMPlugin extends Plugin {
       };
       modal.titleEl.setText("Potential personal information detected");
       modal.contentEl.createEl("p", { text: "The outgoing request contains text that breaks these privacy rules. Approve once to send it to the configured chat provider." });
-      const list = modal.contentEl.createEl("ul");
-      for (const group of groupMatchesByText(rules)) {
-        const item = list.createEl("li");
-        item.createEl("code", { text: group.text });
-        item.createEl("div", { text: `Breaks: ${group.rules.join(", ")}`, cls: "setting-item-description" });
-      }
-      if (rules.some(rule => rule.moreMatches)) modal.contentEl.createEl("p", { text: "More matches were found than are shown here." });
+      renderSensitiveMatches(modal.contentEl, rules, { contexts: false, ruleClass: "setting-item-description" });
       const buttons = modal.contentEl.createDiv();
       buttons.createEl("button", { text: "Approve once" }).addEventListener("click", () => finish(true));
       buttons.createEl("button", { text: "Block request" }).addEventListener("click", () => finish(false));

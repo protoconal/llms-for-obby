@@ -9,6 +9,7 @@
   import { skillCommand } from "../vault/skills";
   import { SUBPLUGIN_SOURCE } from "../constants";
   import { usesActiveNote, usesVault } from "./context-mode";
+  import { MORE_MATCHES_TEXT } from "../policy/sensitive-matches-view";
 
   let { session, app, owner, recommendModel, draft = $bindable(""), attachments = $bindable([]) } = $props();
   const tooltipId = $props.id();
@@ -429,7 +430,7 @@
         {/each}
       </ul>
       {#if state.pendingSensitiveContent.rules.some(rule => rule.moreMatches)}
-        <p class="muted">More matches were found than are shown here.</p>
+        <p class="muted">{MORE_MATCHES_TEXT}</p>
       {/if}
       {#if state.pendingSensitiveContent.destination === undefined}
         {#each [...new Set(state.pendingSensitiveContent.rules.flatMap(rule => rule.paths || []))] as path (path)}

@@ -1,4 +1,4 @@
-const { chatInputEstimate } = require("../tools/tools");
+const { chatInputEstimate } = require("../tools/tool-catalog");
 
 async function compactConversation(models, summary, history, options = {}) {
   const onUsage = typeof options === "function" ? options : options.onUsage;

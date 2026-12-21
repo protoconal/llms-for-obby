@@ -1,7 +1,7 @@
 const { isIP } = require("node:net");
 const { ALL_VAULT_CONTENT, DEFAULT_PII_RULES, validatePiiRules } = require("../policy/pii-rules");
 const { findSensitiveContent, summarizeSensitiveContent } = require("../policy/pii-scan");
-const { TOOL_DEFINITIONS } = require("../tools/tools");
+const { TOOL_DEFINITIONS } = require("../tools/tool-catalog");
 const { parseBaseUrl } = require("../models/http");
 
 function privateIpv4(address) {

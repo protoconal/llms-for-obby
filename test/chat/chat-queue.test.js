@@ -9,7 +9,7 @@ const mocks = {
 };
 const { ChatSession } = requireWithMocks("src/chat/chat-session", mocks);
 const { compactConversation } = requireWithMocks("src/chat/compaction", mocks);
-const { chatInputEstimate } = requireWithMocks("src/tools/tools", mocks);
+const { chatInputEstimate } = requireWithMocks("src/tools/tool-catalog", mocks);
 const { ChatSessionManager } = requireWithMocks("src/chat/chat-session-manager", mocks);
 const { MESSAGE_LIMIT } = requireWithMocks("src/chat/chat-attachments", mocks);
 

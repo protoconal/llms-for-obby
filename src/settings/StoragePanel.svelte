@@ -1,5 +1,5 @@
 <script>
-  import { formatBytes } from "../format.js";
+  import { formatBytes } from "./format.js";
 
   let { load, reset } = $props();
   let confirming = $state(false);

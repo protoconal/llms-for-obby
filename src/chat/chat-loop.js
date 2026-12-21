@@ -4,7 +4,7 @@ const { checkToolCallPolicy } = require("../policy/tool-policy");
 const { endpoint, jsonRequest, streamChatRequest, isOpenRouter } = require("../models/http");
 const { estimatedTokens, positiveInteger } = require("../models/limits");
 const { DEFAULT_MAX_TOOL_CALLS, SUBPLUGIN_SOURCE } = require("../constants");
-const { TOOL_DEFINITIONS, availableToolEntries, chatInputEstimate, toolArguments } = require("../tools/tools");
+const { TOOL_DEFINITIONS, availableToolEntries, chatInputEstimate, toolArguments } = require("../tools/tool-catalog");
 const { mcpToolName } = require("../mcp/chat-tools");
 const { createPrivacyGate } = require("./privacy-gate");
 

@@ -1,7 +1,7 @@
 const { Notice, Setting } = require("obsidian");
-const { getToolDefinitions } = require("../tools/tools");
+const { getToolDefinitions } = require("../tools/tool-catalog");
 const { READ_ONLY_TOOL_NAMES } = require("../tools/definitions");
-const { saveSetting } = require("../settings/save-setting");
+const { saveSetting } = require("./save-setting");
 
 function serverPanel(el, plugin, redraw) {
   const controller = plugin.localMcpServer;

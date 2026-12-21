@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { waitForQueue, response, mockVault, Notice, LLMPlugin, h, obsidian } = require("../../test-support/plugin-harness");
 const { requireWithMocks } = require("../../test-support/obsidian-mock");
 const { DEFAULTS } = requireWithMocks("src/settings/settings-schema", { obsidian, svelte: {} });
-const { recommendModel } = requireWithMocks("src/chat/model-recommendation", { obsidian });
+const { recommendModel } = requireWithMocks("src/models/model-recommendation", { obsidian });
 const { compactConversation } = requireWithMocks("src/chat/compaction", { obsidian });
 
 test("chat sends retrieved context and wiki never overwrites an existing page", async () => {

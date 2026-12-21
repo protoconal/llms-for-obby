@@ -1,5 +1,5 @@
 const { pluginDataPath } = require("../plugin-paths");
-const { SnapshotFile } = require("./snapshot-file");
+const { SnapshotFile } = require("../snapshot-file");
 
 function invalidList(record) {
   return !Array.isArray(record.items) || !record.items.length ||

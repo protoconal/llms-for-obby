@@ -101,6 +101,7 @@ async function streamChatRequest(url, body, key = "", ollama = false, onDelta = 
     response = await fetch(url, { method: "POST", headers, body: JSON.stringify({ ...body, stream: true }) });
   } catch (error) {
     diagnostic("API stream failed", { durationMs: Date.now() - started });
+    // eslint-disable-next-line preserve-caught-error -- like jsonRequest, pass on only the message, not the original error object
     throw new Error(`Request could not complete: ${context}. ${error.message}`);
   }
   if (!response.ok) {

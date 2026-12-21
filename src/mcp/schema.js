@@ -138,7 +138,7 @@ function compileMcpInputSchema(schema) {
   try {
     checkSchema(normalized, true);
   } catch (error) {
-    throw new Error(`Invalid MCP input schema: ${error.message}`);
+    throw new Error(`Invalid MCP input schema: ${error.message}`, { cause: error });
   }
   delete normalized.$schema;
   let validate;

@@ -158,7 +158,7 @@ function toolArguments(call) {
   let args = call.function.arguments;
   if (typeof args === "string") {
     try { args = JSON.parse(args); }
-    catch (_) { throw new Error("Chat endpoint requested a tool with invalid JSON arguments."); }
+    catch { throw new Error("Chat endpoint requested a tool with invalid JSON arguments."); }
   }
   if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("Chat endpoint requested invalid tool arguments.");
   return args;

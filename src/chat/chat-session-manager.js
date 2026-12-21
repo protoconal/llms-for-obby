@@ -35,7 +35,7 @@ class ChatSessionManager {
         if (!(await this.adapter.exists(path))) continue;
         let record;
         try { record = JSON.parse(await this.adapter.read(path)); }
-        catch (_) { throw new Error(`Chat session list ${path} is unreadable. Restore it before continuing.`); }
+        catch { throw new Error(`Chat session list ${path} is unreadable. Restore it before continuing.`); }
         if (!record || record.version !== 1 || !Number.isSafeInteger(record.sequence) || record.sequence < 1 ||
             !Array.isArray(record.items) || !record.items.length ||
             !record.items.every(item => item && typeof item.id === "string" &&
@@ -145,7 +145,7 @@ class ChatSessionManager {
           if (await this.adapter.exists(path)) await this.adapter.remove(path);
         }
       } catch (error) {
-        throw new Error(`Chat removed from the list, but some snapshots could not be deleted: ${error.message}`);
+        throw new Error(`Chat removed from the list, but some snapshots could not be deleted: ${error.message}`, { cause: error });
       }
     });
   }

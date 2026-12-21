@@ -16,7 +16,7 @@ class ChatQueueStore {
       if (!(await this.adapter.exists(path))) continue;
       let record;
       try { record = JSON.parse(await this.adapter.read(path)); }
-      catch (_) { throw new Error(`Chat queue snapshot ${path} is unreadable. Restore it before continuing.`); }
+      catch { throw new Error(`Chat queue snapshot ${path} is unreadable. Restore it before continuing.`); }
       const validMessages = (messages, roles) => Array.isArray(messages) && messages.every(message =>
         message && roles.includes(message.role) && typeof message.content === "string");
       const validNotePiiActions = value => value === undefined || (

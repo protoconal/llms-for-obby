@@ -108,7 +108,7 @@ function validatePiiRules(rules, toolNames, { allowEmptyPatterns = false } = {})
     }
     if (pattern.trim()) {
       try { new RE2(pattern, "u"); }
-      catch (error) { throw new Error(`Privacy rule "${name}" has an invalid RE2 pattern: ${error.message}`); }
+      catch (error) { throw new Error(`Privacy rule "${name}" has an invalid RE2 pattern: ${error.message}`, { cause: error }); }
     }
     ids.add(id);
     return { id, name: name.trim(), pattern, targets: [...targets] };
@@ -523,7 +523,7 @@ function exportPiiRules(rules, toolNames) {
 function importPiiRules(serialized, currentRules, toolNames) {
   let imported;
   try { imported = JSON.parse(serialized); }
-  catch (error) { throw new Error(`Could not parse privacy rules JSON: ${error.message}`); }
+  catch (error) { throw new Error(`Could not parse privacy rules JSON: ${error.message}`, { cause: error }); }
   if (!imported || imported.version !== 1 || !Array.isArray(imported.rules)) {
     throw new Error("Unsupported privacy rules file; expected version 1 with a rules array.");
   }

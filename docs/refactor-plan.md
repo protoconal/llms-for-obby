@@ -4,13 +4,18 @@ This plan turns the code review of 21 December 2026 into small tasks. It is
 written so that each task can be done by someone who has not read the whole
 codebase. Do the tasks in the order given; each one is a single commit.
 
-Written against commit `ff1918d`. Line numbers are deliberately omitted because
+Written against commit `dbcc267`. Line numbers are deliberately omitted because
 several files were being edited at the time; find code by the function, class
 and string names given here.
 
 ## Progress
 
 Tick a box in the same commit that completes the task.
+
+Phase 0, restore the baseline
+- [x] 0.1 Lint passes under ESLint 10
+- [ ] 0.2 Tests can load the plugin bundle built with Svelte 5.61
+- [ ] 0.3 Four tests match the features they check
 
 Phase A, bug fixes
 - [ ] A1 MCP schema sanitizer keeps parameters named `title`, `description`, …
@@ -65,7 +70,10 @@ These apply to every task.
    two-space indent, double quotes, semicolons. Match the surrounding code.
    Comment only where the code is not self-explanatory; describe what the code
    does, not that it was moved.
-7. **Lint rule to remember:** an empty `catch` block must contain a comment.
+7. **Lint rules to remember:** an empty `catch` block must contain a comment.
+   A `catch (error)` block that throws a *new* error must pass the caught one
+   on, `new Error(message, { cause: error })`. Rethrowing the same error
+   (`throw error;`) is fine. See task 0.1 for the two accepted exceptions.
 8. **Keep these modules free of `obsidian`.** Tests load them without the
    Obsidian mock, so they must not `require("obsidian")` directly or through
    another module:
@@ -82,7 +90,7 @@ These apply to every task.
 
 ### Stop and report instead of guessing when
 
-- the baseline in "Setup" is worse than the one recorded there;
+- the baseline in "Setup" does not match what is recorded there;
 - a task's "find" text is not in the file (the file changed since this plan);
 - a test fails and the cause is not a stale import or renamed symbol;
 - a step would change a user-visible string, a stored file format or a tool schema;
@@ -106,40 +114,31 @@ cd ../llms-refactor
 npm ci
 ```
 
-Baseline, before changing anything:
+If the worktree already exists, use it. Always run `npm ci` in the checkout
+you work in: the tools must match `package-lock.json`. A checkout whose
+`node_modules` predates the ESLint 10 and Svelte 5.61 updates reports a
+different, misleading baseline.
 
-```bash
-npm run lint
-npm test          # builds the plugin first, then runs node --test
-npm test 2>&1 | grep "^not ok" | sed 's/^not ok [0-9]* - //' | sort > /tmp/baseline-failures.txt
-```
+Baseline at commit `dbcc267`, with dependencies installed by `npm ci`:
 
-When this plan was written, lint was clean and `npm test` ran 245 tests with
-four failures. They are in areas this plan does not touch (the registered
-command list, the release workflow and the connection-test token cap), and the
-first and last look like tests left behind by recent feature commits:
+- `npm run lint` reports 13 errors, all from the rule `preserve-caught-error`.
+- `npm test` builds, then fails: ten test files cannot load the built plugin
+  (`ReferenceError: window is not defined`), and two tests in
+  `test/integration/release.test.js` fail.
 
-- `test/chat/chat-context.test.js`: "plugin bootstraps commands and chat
-  session can send and clear a message" (the expected command list lacks
-  `open-skills`)
-- `test/integration/release.test.js`: "release workflow creates missing
-  releases and uploads assets" and "release workflow propagates create and
-  upload failures"
-- `test/models/models-api.test.js`: "connection tests use sample input, report
-  dimensions and restore buttons on failure" (expects 16, gets 256)
+Phase 0 repairs this. After Phase 0, and after every later task:
 
-Ask the owner whether these have been fixed. Do not fix them as part of this
-plan. If lint fails, or if tests other than these four fail, stop and report.
+- `npm run lint` prints no errors;
+- `npm test` reports 245 tests plus any tests added by later tasks, 0 failed,
+  2 skipped (the two live OpenRouter tests, skipped without an API key).
 
-If some of the four still fail when you start, "the tests pass" in this plan
-means: the list of failing tests is exactly the one saved in
-`/tmp/baseline-failures.txt`. Compare after every task:
+If the baseline you see before Phase 0 is different from the one above, or if
+Phase 0 does not produce the result above, stop and report.
 
-```bash
-npm test 2>&1 | grep "^not ok" | sed 's/^not ok [0-9]* - //' | sort | diff /tmp/baseline-failures.txt - && echo "same failures as baseline"
-```
-
-The `sed` step drops the test numbers, which shift whenever a task adds a test.
+One test is timing-sensitive: "discovery timeout covers all pages rather than
+restarting for each page" in `test/mcp/http-client.test.js` failed in about one
+run in three while this plan was being checked. If it is the only failure,
+run `npm test` again; treat it as a real failure only if it fails twice in a row.
 
 ### Checking a task
 
@@ -152,8 +151,143 @@ The `sed` step drops the test numbers, which shift whenever a task adds a test.
   running plugin (`npm run obsidian:e2e -- --visible`, then
   `http://localhost:6080/vnc.html`).
 
-Commit messages follow the existing style: `fix: …` in phase A, `refactor: …`
-in phases B and C.
+Commit messages follow the existing style: `fix: …` or `test: …` in phase 0,
+`fix: …` in phase A, `refactor: …` in phases B and C.
+
+---
+
+## Phase 0: restore the baseline
+
+These three tasks change no plugin behaviour. They make `npm run lint` and
+`npm test` usable as the safety net for everything after them. Until 0.3 is
+done the full check cannot pass, so for these three tasks use the check stated
+at the end of each task.
+
+### 0.1 Lint passes under ESLint 10
+
+ESLint 10 added `preserve-caught-error` to its recommended rules: when a
+`catch` block throws a new error, the caught error must be attached as
+`cause`. Thirteen places break it. Fix each in one of three ways.
+
+**(a) The new error already quotes the caught error's message: add the cause.**
+Change `new Error(MESSAGE)` to `new Error(MESSAGE, { cause: error })`. Find
+each by its message text:
+
+| File | Message starts with |
+|---|---|
+| `scripts/obsidian-e2e.mjs` | `Browser desktop did not become ready:` |
+| `scripts/obsidian-e2e.mjs` | `Obsidian debugging endpoint did not become ready:` |
+| `src/chat/chat-session-manager.js` | `Chat removed from the list, but some snapshots could not be deleted:` |
+| `src/mcp/schema.js` | `Invalid MCP input schema: ${error.message}` |
+| `src/policy/tool-policy.js` | `Privacy rule "${name}" has an invalid RE2 pattern:` |
+| `src/policy/tool-policy.js` | `Could not parse privacy rules JSON:` |
+| `src/retrieval/sqlitestore.js` | `SQLite operation failed:` |
+
+One more in `src/retrieval/sqlitestore.js`, message `sqlite-vec extension
+unavailable:`. It sits in an inner `catch (_)` but reports the outer error,
+`first`. Change that inner `catch (_) {` to `catch {` and add
+`{ cause: first }` to the `new Error(...)`.
+
+**(b) The new error deliberately says nothing about the caught one: drop the
+binding.** These four catch a `JSON.parse` failure. Its message quotes the text
+being parsed, which here is chat history, tool arguments or database rows, so
+it must not travel with the new error. Change `catch (_) {` to `catch {` and
+nothing else:
+
+| File | Message |
+|---|---|
+| `src/chat/chat-queue-store.js` | `Chat queue snapshot ${path} is unreadable. Restore it before continuing.` |
+| `src/chat/chat-session-manager.js` | `Chat session list ${path} is unreadable. Restore it before continuing.` |
+| `src/retrieval/sqlitestore.js` | `SQLite returned invalid JSON.` |
+| `src/tools/tools.js` | `Chat endpoint requested a tool with invalid JSON arguments.` |
+
+**(c) One explicit exception.** In `src/models/http.js`, `streamChatRequest`,
+the `catch (error)` around `fetch` throws `Request could not complete: …`. Put
+this line directly above that `throw`:
+
+```js
+// eslint-disable-next-line preserve-caught-error -- like jsonRequest, pass on only the message, not the original error object
+```
+
+Do not add `cause` there. Task A4 makes that message redacted text, and the
+original error object would carry the unredacted text alongside it.
+
+Check: `npm run lint` prints no errors. No test changes. (`npm test` still
+fails at this point; task 0.2 deals with that.)
+
+### 0.2 Tests can load the plugin bundle built with Svelte 5.61
+
+Since Svelte 5.61, compiled components read `window`, `document` and a few DOM
+prototypes as soon as they are loaded, not when they are first mounted.
+Obsidian provides those; plain Node does not, so every test that loads the
+built `main.js` fails with `ReferenceError: window is not defined`.
+
+In `test-support/obsidian-mock.js`, add this function above the comment that
+starts ``// Loads `modulePath` ``:
+
+```js
+// Svelte's client runtime reads a few DOM globals as soon as the plugin bundle is loaded. Obsidian provides them;
+// plain Node does not, so tests supply the minimum the runtime touches while loading.
+function provideDomGlobals() {
+  if (typeof globalThis.window !== "undefined") return;
+  class Node {
+    get firstChild() { return null; }
+    get nextSibling() { return null; }
+  }
+  class Element extends Node {}
+  class Text extends Node {}
+  Object.assign(globalThis, { window: globalThis, document: {}, Node, Element, Text });
+}
+```
+
+and call it as the first statement of `requireWithMocks`:
+
+```js
+function requireWithMocks(modulePath, replacements) {
+  provideDomGlobals();
+  const original = Module._load;
+```
+
+Do not change `esbuild.config.mjs` or the Svelte version; the bundle is
+correct for Obsidian.
+
+Check: `npm test` now runs 245 tests with four failures, the ones fixed in 0.3.
+
+### 0.3 Four tests match the features they check
+
+Four tests still expect behaviour from before recent feature commits. The
+features are intended; only the expectations are out of date. Change only
+these lines:
+
+1. `test/chat/chat-context.test.js`, test "plugin bootstraps commands and chat
+   session can send and clear a message": in the expected command list, add
+   `"open-skills"` between `"open-chat-sessions"` and `"open-index-jobs"`.
+2. `test/models/models-api.test.js`, test "connection tests use sample input,
+   report dimensions and restore buttons on failure":
+   `assert.equal(body.options.num_predict, 16);` becomes
+   `assert.equal(body.options.num_predict, 256);` (the default of the
+   "Test connection max tokens" setting).
+3. `test/integration/release.test.js`, test "release workflow creates missing
+   releases and uploads assets": the workflow now asks GitHub for the notes
+   and passes them as a file. Replace the expected `create` call
+
+   ```js
+   ["release", "create", "v1.0.0", "--repo", "owner/repo", "--generate-notes"],
+   ```
+
+   with these two calls:
+
+   ```js
+   ["api", "-X", "POST", "repos/owner/repo/releases/generate-notes", "-f", "tag_name=v1.0.0", "--jq", ".body"],
+   ["release", "create", "v1.0.0", "--repo", "owner/repo", "--notes-file", "release-notes.md"],
+   ```
+
+4. Same file, test "release workflow propagates create and upload failures":
+   `["view", "create"]` becomes `["view", "-X", "create"]` (the notes request
+   now comes between the two; its second argument is `-X`). Leave the
+   `["view", "upload"]` assertion below it alone.
+
+Check: `npm run lint` clean; `npm test` reports 245 tests, 0 failed, 2 skipped.
 
 ---
 
@@ -278,6 +412,7 @@ that echoes the request in an error body leaks it into the chat transcript.
 3. In `streamChatRequest`:
    - the `catch` around `fetch` throws
      ``new Error(redactError(`Request could not complete: ${context}. ${error.message}`, key, body))``;
+     keep the `eslint-disable-next-line` comment from task 0.1 directly above it;
    - the error-body line becomes
      `detail = redactError(await response.text(), key, body).slice(0, 500);`.
      Redact first and truncate second, so a secret cut in half by the
@@ -477,7 +612,7 @@ class SnapshotFile {
       if (!(await adapter.exists(path))) continue;
       let record;
       try { record = JSON.parse(await adapter.read(path)); }
-      catch (_) { throw new Error(`${this.label} ${path} is unreadable. Restore it before continuing.`); }
+      catch { throw new Error(`${this.label} ${path} is unreadable. Restore it before continuing.`); }
       if (!record || record.version !== 1 || !Number.isSafeInteger(record.sequence) || record.sequence < 1 ||
           !isValid(record)) {
         throw new Error(`${this.label} ${path} is invalid. Restore it before continuing.`);

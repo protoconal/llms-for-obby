@@ -1,6 +1,6 @@
 const { Plugin, Notice, Modal, Platform } = require("obsidian");
 const { KnowledgeBase, chunkNote } = require("./retrieval/knowledge");
-const { ChatView, ChatSessionsView, SkillsView, CHAT_SESSIONS_VIEW_TYPE, SKILLS_VIEW_TYPE, recommendModel, compactConversation } = require("./chat/chat");
+const { ChatView, ChatSessionsView, SkillsView, CHAT_VIEW_TYPE, CHAT_SESSIONS_VIEW_TYPE, SKILLS_VIEW_TYPE, recommendModel, compactConversation } = require("./chat/chat");
 const { parseArchive } = require("./chat/archive");
 const { isArchivePath } = require("./vault/archive-path");
 const { searchNotes, searchFilenames } = require("./vault/search");
@@ -26,7 +26,6 @@ const { LocalMcpController } = require("./mcp/server-controller");
 const { CONTEXT_MODES, usesActiveNote, usesVault } = require("./chat/context-mode");
 const { pluginDataPath } = require("./plugin-paths");
 
-const VIEW_TYPE = "llms-chat";
 const CHUNK_VERSION = 2;
 
 module.exports = class LLMPlugin extends Plugin {
@@ -59,7 +58,7 @@ module.exports = class LLMPlugin extends Plugin {
     this.subpluginToolRegistry = new SubpluginToolRegistry();
     this.indexJobs = new IndexJobs();
     this.registerView(JOBS_VIEW_TYPE, leaf => new JobsView(leaf, this.indexJobs));
-    this.registerView(VIEW_TYPE, leaf => new ChatView(leaf, this, () => new ModelClient({ ...this.settings }, this.catalog)));
+    this.registerView(CHAT_VIEW_TYPE, leaf => new ChatView(leaf, this, () => new ModelClient({ ...this.settings }, this.catalog)));
     this.registerView(CHAT_SESSIONS_VIEW_TYPE, leaf => new ChatSessionsView(leaf, this, () => new ModelClient({ ...this.settings }, this.catalog)));
     this.registerView(SKILLS_VIEW_TYPE, leaf => new SkillsView(leaf, this, () => new ModelClient({ ...this.settings }, this.catalog)));
     this.addSettingTab(new LLMSettings(this.app, this));
@@ -209,7 +208,7 @@ module.exports = class LLMPlugin extends Plugin {
     }
     this.app.workspace.revealLeaf(leaf);
   }
-  openChat() { return this.activateView(VIEW_TYPE, "chat"); }
+  openChat() { return this.activateView(CHAT_VIEW_TYPE, "chat"); }
   openChatSessions() { return this.activateView(CHAT_SESSIONS_VIEW_TYPE, "chat sessions"); }
   openSkills() { return this.activateView(SKILLS_VIEW_TYPE, "skills"); }
   openJobs() { return this.activateView(JOBS_VIEW_TYPE, "indexing jobs"); }

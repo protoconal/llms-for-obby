@@ -15,8 +15,8 @@ obvious where code lives. Every step moves or renames files and updates
 - [x] 7 Ignore `.worktrees/`
 - [x] 8 Update the docs that describe the layout
 - [x] 9 Split `src/chat/`
-- [ ] 10 Group the root utilities under `src/shared/` (deferred)
-- [ ] 11 Smaller moves and test layout (deferred)
+- [ ] 10 Group the root utilities under `src/shared/`
+- [ ] 11 Smaller moves and test layout
 
 ## Ground rules
 
@@ -78,10 +78,6 @@ its line about `src/types.js` once the `answer()` signature plan lands. Add
 this plan to `docs/README.md`. Update path mentions in `docs/refactor-plan.md`
 only where they name a moved file as a live path.
 
-## Deferred
-
-These are still to do.
-
 ### 9 Split `src/chat/`
 
 Done. 25 files, `chat-session.js` at 633 lines, Svelte panels mixed with logic.
@@ -98,6 +94,8 @@ The layers import downwards only (`ui` → `session` → `loop`):
 `tool-display.js` is in `session/` rather than `ui/`: `chat-session.js` is its
 only caller. `queue-runner.js` is in `session/` because it drives the session's
 queue. The tests stay flat in `test/chat/`.
+
+## Still to do
 
 ### 10 Group the root utilities
 

@@ -81,6 +81,19 @@ test("PII rules support global and per-tool arguments/results and count findings
   ]);
 });
 
+test("nested JSON PII scanning terminates and redacts numbers and object keys", () => {
+  const rules = validatePiiRules([
+    { id: "secret", name: "Secret", pattern: "secret", targets: [ALL_VAULT_CONTENT] },
+    { id: "digits", name: "Digits", pattern: "[0-9]+", targets: [ALL_VAULT_CONTENT] }
+  ], toolNames);
+  const nested = JSON.stringify({ secret: "secret", count: 12345, child: JSON.stringify({ value: "secret" }) });
+  assert.deepEqual(findSensitiveContent([{ role: "user", content: nested }], rules).map(finding => finding.ruleId).sort(),
+    ["digits", "secret"]);
+  const [redacted] = redactSensitiveContent([{ role: "user", content: nested }], rules);
+  assert.equal(findSensitiveContent([redacted], rules).length, 0);
+  assert.doesNotMatch(redacted.content, /secret|12345/);
+});
+
 test("PII findings carry matched text for the approval prompt, grouped by text with the rules it breaks", () => {
   const rules = validatePiiRules([
     { id: "global", name: "Sensitive phrase", pattern: "secret-[0-9]+", targets: [ALL_VAULT_CONTENT] },

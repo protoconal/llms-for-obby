@@ -208,7 +208,7 @@
       renderGatedMarkdown(node, value, (source, staging) => {
         if (current !== generation) return Promise.resolve();
         return MarkdownRenderer.render(app, source, staging, "", owner);
-      }, mediaGate).catch(() => { if (current === generation) node.textContent = value; });
+      }, { ...mediaGate, isCurrent: () => current === generation }).catch(() => { if (current === generation) node.textContent = value; });
     };
     render(text);
     return { update: render };

@@ -73,25 +73,32 @@ class LocalStore {
     let entry = FILES.get(this.filePath);
     if (!entry) {
       entry = { data: { collections: Object.create(null) }, dirty: false, bytes: 0 };
-      let raw = null;
-      try { raw = await this.adapter.read(this.filePath); }
-      catch (_) { /* a missing or unreadable file means an empty index */ }
-      if (raw !== null) {
-        try {
-          const parsed = JSON.parse(raw);
-          if (!parsed || !parsed.collections || typeof parsed.collections !== "object" || Array.isArray(parsed.collections)) {
-            throw new DamagedIndexError("unexpected contents");
-          }
-          hydrate(parsed);
-          entry.data = parsed;
-          entry.bytes = Buffer.byteLength(raw);
-        } catch (error) {
-          if (!lenient) throw error instanceof DamagedIndexError ? error : new DamagedIndexError("not valid JSON");
-          entry.dirty = true;
-        }
-      }
       FILES.set(this.filePath, entry);
+      entry.loading = (async () => {
+        let raw = null;
+        try { raw = await this.adapter.read(this.filePath); }
+        catch (_) { /* a missing or unreadable file means an empty index */ }
+        if (raw !== null) {
+          try {
+            const parsed = JSON.parse(raw);
+            if (!parsed || !parsed.collections || typeof parsed.collections !== "object" || Array.isArray(parsed.collections)) {
+              throw new DamagedIndexError("unexpected contents");
+            }
+            hydrate(parsed);
+            entry.data = parsed;
+            entry.bytes = Buffer.byteLength(raw);
+          } catch (error) {
+            if (!lenient) throw error instanceof DamagedIndexError ? error : new DamagedIndexError("not valid JSON");
+            entry.dirty = true;
+          }
+        }
+        entry.loading = null;
+      })();
+      entry.loading.catch(() => {
+        if (FILES.get(this.filePath) === entry) FILES.delete(this.filePath);
+      });
     }
+    if (entry.loading) await entry.loading;
     return entry;
   }
   async collection(create = false) {
@@ -161,7 +168,8 @@ class LocalStore {
     entry.dirty = false;
   }
   async stats() {
-    const { entry, c } = await this.collection();
+    const entry = await this.file();
+    const c = entry.data.collections[this.collectionName];
     const notes = new Set();
     let chunks = 0, textBytes = 0;
     if (c) for (const id in c.chunks) {
@@ -173,7 +181,7 @@ class LocalStore {
       store: "Built-in local index", chunks, notes: notes.size, textBytes, fileBytes: entry.bytes, canReset: true, embedding: null
     };
     if (c && c.dimensions) {
-      result.embedding = describeEmbedding(c.signature, c.signature, c.dimensions);
+      result.embedding = describeEmbedding(c.signature, this.signatureValue, c.dimensions);
     }
     return result;
   }

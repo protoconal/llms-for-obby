@@ -114,7 +114,10 @@ class ChatSessionManager {
       session.contextMode = data.contextMode;
       for (const trace of data.displayTraces) {
         const message = session.transcript[trace.index];
-        if (trace.requests.length) session.requestTraces.set(message, trace.requests);
+        if (trace.requests.length) {
+          session.requestTraces.set(message, trace.requests);
+          session.requestTraceEntries.push(...trace.requests);
+        }
         if (trace.reasoning) session.reasoningTraces.set(message, trace.reasoning);
       }
       session.emit();

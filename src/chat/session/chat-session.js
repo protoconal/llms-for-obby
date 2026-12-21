@@ -52,6 +52,7 @@ class ChatSession {
     this.unredactedDisclosures = new Map();
     this.sessionToolPolicies = new Map();
     this.requestTraces = new WeakMap();
+    this.requestTraceEntries = [];
     this.reasoningTraces = new WeakMap();
     this.fullContextEvents = [];
     this.fullContextGap = false;
@@ -574,6 +575,8 @@ class ChatSession {
     if (this.busy || this.queue.length || this.storageError) return;
     if (this.dirty) { new Notice("Save the conversation before clearing it."); return; }
     this.history = []; this.messages = []; this.transcript = []; this.summary = ""; this.archive = null;
+    this.requestTraces = new WeakMap();
+    this.requestTraceEntries = [];
     this.fullContextEvents = []; this.fullContextGap = false; this.fullContextPriorDecisions = [];
     this.noteDefaults.clear();
     this.unredactedDisclosures.clear();

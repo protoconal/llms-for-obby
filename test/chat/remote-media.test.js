@@ -11,6 +11,12 @@ test("remote media URLs include network and protocol-relative URLs but not local
   }
 });
 
+test("remote media URL checks ignore embedded whitespace and normalize scheme boundaries", () => {
+  assert.equal(isRemoteUrl("ht\u0009tps://evil.test/a.png"), true);
+  assert.equal(isRemoteUrl("https\u000a://evil.test/a.png"), true);
+  assert.equal(isRemoteUrl(" app://obsidian.md/a.png "), false);
+});
+
 test("srcset and CSS URL extraction finds every candidate", () => {
   assert.deepEqual(srcsetUrls("a.png 1x, https://evil.test/b.png 2x,  c.png"), ["a.png", "https://evil.test/b.png", "c.png"]);
   assert.deepEqual(cssUrls(`background: url("https://evil.test/x"); @import 'https://evil.test/y.css'; b: url(z.png)`),

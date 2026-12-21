@@ -30,7 +30,8 @@ test("chat sends retrieved context and wiki never overwrites an existing page", 
   };
   assert.equal(await plugin.answer("question"), "generated");
   const messages = JSON.parse(h.requests.find(r => r.url.endsWith("/api/chat")).body).messages;
-  assert.match(messages[1].content, /other\.md\nreference/);
+  assert.ok(messages.some(message => /other\.md\nreference/.test(message.content)));
+  assert.ok(messages.some(message => /currently active and actively focused note.*\[\[note\.md\]\]/.test(message.content)));
   await plugin.generateWiki();
   assert.deepEqual(created, { path: "note - Wiki 1.md", text: "generated" });
 });
@@ -369,6 +370,8 @@ test("chat context mode can send the full active note or no vault context", asyn
   h.respond = () => response({ message: { content: "ok" } });
   await plugin.answer("question", { contextMode: "active" });
   const messages = JSON.parse(h.requests[0].body).messages;
+  assert.match(messages[1].content, /currently active and actively focused note/i);
+  assert.match(messages[1].content, /\[ACTIVELY FOCUSED NOTE\] long\.md/);
   assert.match(messages[1].content, /long\.md/);
   assert.ok(messages[1].content.includes("full note ".repeat(200)));
   assert.equal(h.requests.length, 1);
@@ -377,7 +380,10 @@ test("chat context mode can send the full active note or no vault context", asyn
   await assert.rejects(plugin.answer("question", { contextMode: "active", activeNotePath: "missing.md" }), /non-archive/);
   h.requests = [];
   await plugin.answer("question", { contextMode: "none" });
-  assert.equal(JSON.parse(h.requests[0].body).messages.length, 2);
+  const withoutActiveBody = JSON.parse(h.requests[0].body).messages;
+  assert.equal(withoutActiveBody.length, 3);
+  assert.match(withoutActiveBody[1].content, /currently active and actively focused note.*\[\[long\.md\]\]/);
+  assert.match(withoutActiveBody[1].content, /contents are not included/i);
   file.path = "LLM Chat Archives/private.md";
   await assert.rejects(plugin.answer("question", { contextMode: "active" }), /non-archive/);
   await assert.rejects(plugin.answer("question", { contextMode: "bad-mode" }), /Unknown/);

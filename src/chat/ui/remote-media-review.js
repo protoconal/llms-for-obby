@@ -21,8 +21,8 @@ function modelContextTexts(session) {
     if (typeof message.content === "string") texts.push(message.content);
     else if (message.content !== undefined && message.content !== null) texts.push(JSON.stringify(message.content));
   };
-  for (const requests of session.requestTraces?.values?.() || []) {
-    for (const request of requests || []) for (const message of request.messages || []) add(message);
+  for (const request of session.requestTraceEntries || []) {
+    for (const message of request.messages || []) add(message);
   }
   for (const message of session.history || []) add(message);
   if (typeof session.summary === "string" && session.summary) texts.push(session.summary);

@@ -372,6 +372,26 @@ test("built-in LocalStore persists, searches, isolates signatures and resets", a
   assert.deepEqual(await store.list(), []);
 });
 
+test("concurrent LocalStore first loads share one in-memory entry", async t => {
+  t.after(releaseLocalStores);
+  let resolveRead;
+  const adapter = {
+    read: () => new Promise(resolve => { resolveRead = () => resolve(null); }),
+    write: async () => {}
+  };
+  const settings = { ...DEFAULTS, collection: "race" };
+  const first = new LocalStore(settings, adapter, ".obsidian/race-vectors.json");
+  const second = new LocalStore(settings, adapter, ".obsidian/race-vectors.json");
+  const upsert = first.upsert([{ id: "a", path: "a.md", text: "a" }], [[1, 0]]);
+  await Promise.resolve();
+  const list = second.list();
+  resolveRead();
+  await upsert;
+  assert.deepEqual(await list, [{ id: "a", path: "a.md" }]);
+  await first.flush();
+  assert.deepEqual(await second.list(), [{ id: "a", path: "a.md" }]);
+});
+
 test("LocalStore search returns the best matches in order, breaks ties by id and sees replaced chunks", async () => {
   const data = new Map();
   const adapter = { read: async p => { if (!data.has(p)) throw Error("missing"); return data.get(p); }, write: async (p, c) => data.set(p, c) };

@@ -68,15 +68,19 @@ function walkTextValue(text, options, transformSegment) {
     let cursor = 0;
     let changed = false;
     let segments = [];
-    JSON_STRING_TOKEN.lastIndex = 0;
-    for (let match = JSON_STRING_TOKEN.exec(text); match; match = JSON_STRING_TOKEN.exec(text)) {
+    const stringToken = new RegExp(JSON_STRING_TOKEN.source, "g");
+    for (let match = stringToken.exec(text); match; match = stringToken.exec(text)) {
       if (match.index > cursor) {
         const gap = text.slice(cursor, match.index);
         if (transformGap) {
           const gapSources = spanSources(sources, cursor, match.index, gap.length);
-          segments.push(...transformGap(gap, gapSources).segments);
+          const transformedGap = transformGap(gap, gapSources);
+          segments.push(...(transformedGap.segments || []));
+          output += transformedGap.text;
+          changed ||= transformedGap.changed;
+        } else {
+          output += gap;
         }
-        output += gap;
       }
       const innerStart = match.index + 1;
       const innerEnd = match.index + match[0].length - 1;
@@ -96,9 +100,13 @@ function walkTextValue(text, options, transformSegment) {
       const gap = text.slice(cursor);
       if (transformGap) {
         const gapSources = spanSources(sources, cursor, text.length, gap.length);
-        segments.push(...transformGap(gap, gapSources).segments);
+        const transformedGap = transformGap(gap, gapSources);
+        segments.push(...(transformedGap.segments || []));
+        output += transformedGap.text;
+        changed ||= transformedGap.changed;
+      } else {
+        output += gap;
       }
-      output += gap;
     }
     return { text: changed ? output : text, changed, segments };
   }
@@ -280,13 +288,18 @@ function redactString(text, context, sources = []) {
 
 function redactTextValue(text, context, sources = []) {
   if (typeof text !== "string" || !text || !context.activeRules.length) return { text, changed: false };
-  return walkTextValue(text, { sources, transformPrefix: header => redactString(header, context) },
+  const transformGap = (gap, gapSources) => redactString(gap, context, gapSources);
+  return walkTextValue(text, { sources, transformGap, transformPrefix: header => redactString(header, context) },
     (segment, segmentSources) => redactString(segment, context, segmentSources));
 }
 
 // Strings yield { text, changed }; other values { value, changed }. Only `rootMessage.content` carries file sources.
 function redactValue(value, context, rootMessage = null) {
   if (typeof value === "string") return redactTextValue(value, context);
+  if (typeof value === "number" || typeof value === "boolean") {
+    const redacted = redactString(String(value), context);
+    return { value: redacted.changed ? redacted.text : value, changed: redacted.changed };
+  }
   if (!value || typeof value !== "object") return { value, changed: false };
   const redactedChild = child => {
     const redacted = redactValue(child, context);
@@ -300,10 +313,11 @@ function redactValue(value, context, rootMessage = null) {
   let changed = false;
   const next = {};
   for (const [key, child] of Object.entries(value)) {
-    next[key] = rootMessage === value && key === "content" && typeof child === "string"
+    const redactedKey = redactTextValue(key, context).text;
+    next[redactedKey] = rootMessage === value && key === "content" && typeof child === "string"
       ? redactTextValue(child, context, Array.isArray(value.piiFileSources) ? value.piiFileSources : []).text
       : redactedChild(child);
-    if (next[key] !== child) changed = true;
+    if (redactedKey !== key || next[redactedKey] !== child) changed = true;
   }
   return { value: changed ? next : value, changed };
 }

@@ -141,7 +141,10 @@ async function processQueue(session) {
           session.summary = result.summary;
           const assistantEntry = { role: "assistant", content: answer, turnId: job.id };
           session.messages = [...session.messages, ...exchange.slice(0, -1), { ...assistantEntry }];
-          if (result.sentRequests?.length) session.requestTraces.set(assistantEntry, result.sentRequests);
+          if (result.sentRequests?.length) {
+            session.requestTraces.set(assistantEntry, result.sentRequests);
+            session.requestTraceEntries.push(...result.sentRequests);
+          }
           if (result.reasoning) session.reasoningTraces.set(assistantEntry, result.reasoning);
           session.transcript = [...session.transcript,
             ...(result.wasCompacted ? [{ role: "notice", content: "Earlier conversation was summarized for context; the full transcript is retained." }] : []),

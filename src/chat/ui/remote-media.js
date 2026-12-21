@@ -7,12 +7,12 @@
 const INLINE_DOCUMENT = "//srcdoc";
 const LOCAL_PROTOCOLS = new Set(["app:", "data:", "blob:", "capacitor:"]);
 const URL_ATTRIBUTES = ["src", "srcset", "poster", "data", "href", "xlink:href", "background"];
-const MEDIA_SELECTOR = "img, picture, video, audio, source, track, iframe, frame, embed, object, input, image, use, link";
+const MEDIA_SELECTOR = "img, picture, video, audio, source, track, iframe, frame, embed, object, input, image, use, link, table, tbody, thead, tfoot, tr, td, th";
 const CSS_URL = /url\(\s*(['"]?)(.*?)\1\s*\)|@import\s+(['"])(.*?)\3/gi;
 
 function isRemoteUrl(value) {
   if (typeof value !== "string") return false;
-  const url = value.trim();
+  const url = value.replace(/[\t\r\n\f]/g, "").trim();
   if (!url) return false;
   // Protocol-relative URLs inherit a scheme from the document and may reach the network.
   if (url.startsWith("//") || url.startsWith("\\\\")) return true;
@@ -88,10 +88,14 @@ function gateRemoteMedia(root, { allow = () => false, onActivate = loadFull } = 
   const doc = root.ownerDocument;
   let blocked = 0;
   for (const style of [...root.querySelectorAll("style")]) {
-    if (cssUrls(style.textContent).some(isRemoteUrl)) { style.remove(); blocked++; }
+    style.remove();
+    blocked++;
   }
   for (const element of [...root.querySelectorAll("[style]")]) {
-    if (cssUrls(element.getAttribute("style")).some(isRemoteUrl)) { element.removeAttribute("style"); blocked++; }
+    element.removeAttribute("style");
+  }
+  for (const element of [...root.querySelectorAll("[background]")]) {
+    element.removeAttribute("background");
   }
   for (const element of [...root.querySelectorAll(MEDIA_SELECTOR)]) {
     // Descendants of an element that was already handled are no longer under `root` or are inside a kept element.
@@ -186,15 +190,17 @@ async function stagingFrame(doc) {
 // gates remote media, then moves the result into `node`. Returns the number of blocked items.
 //   options.allow   see gateRemoteMedia
 //   options.review  see reviewedActivation; without it a click loads the item as written
-async function renderGatedMarkdown(node, markdown, render, { allow, review } = {}) {
+async function renderGatedMarkdown(node, markdown, render, { allow, review, isCurrent = () => true } = {}) {
   const doc = node.ownerDocument;
   const frame = await stagingFrame(doc);
   try {
+    if (!isCurrent()) return 0;
     const stagingDoc = frame.contentDocument;
     // Created by the panel's document so Obsidian's DOM helpers are present, then moved under the policy.
     const staging = stagingDoc.adoptNode(doc.createElement("div"));
     stagingDoc.body.appendChild(staging);
     await render(markdown, staging);
+    if (!isCurrent()) return 0;
     const blocked = gateRemoteMedia(staging, { allow, ...(review && { onActivate: reviewedActivation(review) }) });
     node.replaceChildren(...[...staging.childNodes].map(child => doc.adoptNode(child)));
     // Allowed media was blocked by the staging policy; a fresh copy in the panel's document loads it.

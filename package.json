@@ -16,6 +16,9 @@
     "lint": "eslint src test test-support scripts esbuild.config.mjs eslint.config.js"
   },
   "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22.19.0"
+  },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.3",
     "fflate": "0.8.4",

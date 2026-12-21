@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("node:http");
 const { gzipSync } = require("node:zlib");
-const { McpHttpClient } = require("../../src/mcp/http-client");
+const { McpHttpClient, assertRuntimeSupport } = require("../../src/mcp/http-client");
 
 async function fixture(t, options = {}) {
   const requests = [];
@@ -102,6 +102,14 @@ test("rejects unsafe URLs and invalid options without leaking input", () => {
   assert.throws(() => new McpHttpClient({ url: "https://example.com", bearerToken: "secret\nx" }), isCode("INVALID_OPTIONS"));
   assert.throws(() => new McpHttpClient({ url: "https://example.com", timeout: 0 }), isCode("INVALID_OPTIONS"));
   assert.throws(() => new McpHttpClient({ url: "https://example.com", authProvider: {} }), isCode("UNSUPPORTED"));
+});
+
+test("an installer too old for undici gets an explanation instead of a TypeError from inside undici", () => {
+  assert.throws(() => assertRuntimeSupport({}),
+    error => error.code === "UNSUPPORTED" && /newer Obsidian installer \(Node\.js 22\.15 or later\)/.test(error.message));
+  assert.doesNotThrow(() => assertRuntimeSupport({ createZstdDecompress() {} }));
+  assert.doesNotThrow(() => assertRuntimeSupport());
+  assert.doesNotThrow(() => new McpHttpClient({ url: "https://example.com" }));
 });
 
 test("rejects redirects before sending credentials to another origin", async t => {

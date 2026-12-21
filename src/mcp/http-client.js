@@ -1,8 +1,17 @@
 const { isLoopbackHost } = require("../shared/loopback");
 
+// undici 8 builds a zstd decompressor when it loads. Obsidian's Electron comes from the installer, which can be older
+// than the app version, so fail with an explanation instead of a TypeError from inside undici.
+function assertRuntimeSupport(zlib = require("node:zlib")) {
+  if (typeof zlib.createZstdDecompress !== "function") {
+    throw failure("UNSUPPORTED", "MCP needs a newer Obsidian installer (Node.js 22.15 or later); download the latest installer from obsidian.md");
+  }
+}
+
 // The MCP SDK, its schema tables and undici are large; they load only when a server is first contacted.
 let loaded = null;
 function dependencies() {
+  assertRuntimeSupport();
   if (!loaded) {
     const { ErrorCode, ListToolsResultSchema, ToolListChangedNotificationSchema } = require("@modelcontextprotocol/sdk/types.js");
     const { fetch, Response } = require("undici");
@@ -327,4 +336,4 @@ class McpHttpClient {
   }
 }
 
-module.exports = { McpHttpClient, McpHttpClientError, validateUrl };
+module.exports = { McpHttpClient, McpHttpClientError, assertRuntimeSupport, validateUrl };

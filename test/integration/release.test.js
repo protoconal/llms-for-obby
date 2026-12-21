@@ -22,7 +22,7 @@ if (process.argv[3] === process.env.FAIL) process.exit(1);
     const result = spawnSync("bash", ["-e", "-c", script], {
       cwd: dir,
       env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, CALLS: path.join(dir, "calls"),
-        EXISTING: String(existing), FAIL: fail, GITHUB_REF_NAME: "v1.0.0", GITHUB_REPOSITORY: "owner/repo" }
+        EXISTING: String(existing), FAIL: fail, RELEASE_TAG: "v1.0.0", GITHUB_REPOSITORY: "owner/repo" }
     });
     const calls = fs.readFileSync(path.join(dir, "calls"), "utf8").trim().split("\n").map(JSON.parse);
     return { status: result.status, calls };
@@ -58,15 +58,49 @@ test("release workflow propagates create and upload failures", () => {
   assert.deepEqual(upload.calls.map(call => call[1]), ["view", "upload"]);
 });
 
+test("workflows run a Node version that satisfies the dependencies' engine requirements", () => {
+  const root = path.join(__dirname, "../..");
+  const minimumMajor = packageName => {
+    const range = JSON.parse(fs.readFileSync(path.join(root, "node_modules", packageName, "package.json"), "utf8")).engines?.node;
+    return Math.max(0, ...[...(range ?? "").matchAll(/>=\s*(\d+)/g)].map(match => Number(match[1])));
+  };
+  const required = Math.max(...["undici", "fast-check", "@modelcontextprotocol/sdk"].map(minimumMajor),
+    Number(JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).engines.node.match(/>=\s*(\d+)/)[1]));
+  const directory = path.join(root, ".github/workflows");
+  const versions = [];
+  for (const file of fs.readdirSync(directory)) {
+    for (const [, version] of fs.readFileSync(path.join(directory, file), "utf8").matchAll(/node-version:\s*(\d+)/g)) {
+      versions.push({ file, major: Number(version) });
+    }
+  }
+  assert.ok(versions.length > 0);
+  assert.deepEqual(versions.filter(({ major }) => major < required), []);
+});
+
 test("every workflow action is pinned to a full commit SHA", () => {
   const directory = path.join(__dirname, "../../.github/workflows");
   const unpinned = [];
   for (const file of fs.readdirSync(directory)) {
     for (const [, action] of fs.readFileSync(path.join(directory, file), "utf8").matchAll(/^\s*(?:-\s+)?uses:\s*(\S+)/gm)) {
-      if (!/@[0-9a-f]{40}$/.test(action)) unpinned.push(`${file}: ${action}`);
+      // Reusable workflows in this repository are referenced by path, not by a pinnable ref.
+      if (!action.startsWith("./") && !/@[0-9a-f]{40}$/.test(action)) unpinned.push(`${file}: ${action}`);
     }
   }
   assert.deepEqual(unpinned, []);
+});
+
+test("the one-button release workflow bumps, tags and calls the bundle and publish workflows", () => {
+  const read = name => fs.readFileSync(path.join(__dirname, "../../.github/workflows", name), "utf8");
+  const release = read("release.yml");
+  assert.match(release, /^on:\n {2}workflow_dispatch:/m);
+  assert.match(release, /scripts\/bump-version\.js/);
+  assert.match(release, /git push --atomic origin HEAD:refs\/heads\/main "refs\/tags\/\$VERSION"/);
+  assert.match(release, /uses: \.\/\.github\/workflows\/bundle\.yml/);
+  assert.match(release, /uses: \.\/\.github\/workflows\/publish-release\.yml/);
+  // Pushes made with GITHUB_TOKEN do not trigger workflows, so both halves must be callable.
+  for (const name of ["bundle.yml", "publish-release.yml"]) assert.match(read(name), /^ {2}workflow_call:/m, name);
+  assert.ok(!fs.existsSync(path.join(__dirname, "../../.github/workflows/codeql.yml")),
+    "CodeQL runs through the repository's default setup; an advanced workflow conflicts with it");
 });
 
 test("releases are created as drafts and published only by the verifying workflow", () => {

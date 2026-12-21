@@ -24,9 +24,14 @@ test("manifest checks reject an obsidian id, a long or unterminated description 
   fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify(manifest));
   fs.writeFileSync(path.join(dir, "versions.json"), "{}");
   const problems = checkManifest(dir).join("\n");
-  for (const expected of [/"id" must not contain "obsidian"/, /longer than 250/, /must end with a period/, /isDesktopOnly/, /versions\.json must map 1\.0\.0 to 1\.5\.0/]) {
+  for (const expected of [/"id" must not contain "obsidian"/, /longer than 250/, /must end with a period/, /isDesktopOnly/,
+    /versions\.json must map 1\.0\.0 to 1\.5\.0/, /"minAppVersion" must be at least 1\.11\.4/]) {
     assert.match(problems, expected);
   }
+  fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify({ ...manifest, minAppVersion: "1.12.0" }));
+  assert.doesNotMatch(checkManifest(dir).join("\n"), /minAppVersion" must be at least/);
+  fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify({ ...manifest, minAppVersion: "1.11.3" }));
+  assert.match(checkManifest(dir).join("\n"), /minAppVersion" must be at least/);
 });
 
 test("the SQLite add-on helper points at this version's release asset only when the extension is missing", t => {

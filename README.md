@@ -5,7 +5,7 @@
 [![GitHub stars](https://img.shields.io/github/stars/protoconal/llms-for-obsidian)](https://github.com/protoconal/llms-for-obsidian/stargazers)
 [![License](https://img.shields.io/github/license/protoconal/llms-for-obsidian)](LICENSE)
 
-A local-first Obsidian plugin for chat, retrieval-augmented search and wiki page generation. It does not download or run models inside Obsidian. The plugin includes a built-in local vector index; ChromaDB and SQLite are optional advanced backends. **Obsidian desktop is required.**
+A local-first Obsidian plugin for chat, retrieval-augmented search and wiki page generation. It does not download or run models inside Obsidian. The plugin includes a built-in local vector index; ChromaDB and SQLite are optional advanced backends. **Obsidian desktop 1.11.4 or later is required.**
 
 ## Features
 
@@ -50,7 +50,7 @@ Use a dedicated collection per vault and embedding model. Switching embedding mo
 
 ## Development
 
-Requires Node.js 18.17 or newer. Install dependencies, run the linter and execute the test suite:
+Requires Node.js 22.19 or newer. Install dependencies, run the linter and execute the test suite:
 
 ```bash
 npm ci

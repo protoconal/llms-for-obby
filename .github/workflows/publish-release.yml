@@ -1,6 +1,7 @@
 name: publish-release
 # Second half of the release process. The bundle workflow creates a DRAFT release for a version tag; run this
 # workflow with that tag to re-verify the draft (version consistency, SHA256SUMS, build provenance) and publish it.
+# The `release` workflow calls it automatically after bundling.
 # Protect the `release` environment with required reviewers to make publishing an explicit, approved step.
 on:
   workflow_dispatch:
@@ -8,6 +9,12 @@ on:
       tag:
         description: Version tag of the draft release to verify and publish (for example 1.2.3, the bare manifest version)
         required: true
+  workflow_call:
+    inputs:
+      tag:
+        description: Version tag of the draft release to verify and publish
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
@@ -26,7 +33,7 @@ jobs:
           ref: ${{ inputs.tag }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 20
+          node-version: 24
       - name: Check the tag and versions agree
         run: node scripts/check-release-version.js --bare "$TAG"
       - name: Verify manifest.json meets the Community directory requirements

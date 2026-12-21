@@ -1,0 +1,124 @@
+name: release
+# One button: releases the latest commit on main. It bumps the version (manifest.json, package.json,
+# package-lock.json, versions.json), commits and tags it, then calls `bundle` to verify, build and draft the release
+# and `publish-release` to re-verify the draft and publish it. Run it from the Actions tab on the `main` branch.
+#
+# Pushes made with GITHUB_TOKEN do not start other workflows, so `bundle` and `publish-release` are called directly
+# instead of being triggered by the tag. If `main` is protected, allow GitHub Actions to push to it.
+#
+# If bundling or publishing fails, the draft release and the tag are removed (a published release is never touched),
+# and the version bump stays on main: run again with `bump` set to `none` to release that same version.
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: How to bump the version in manifest.json ("none" releases the current version as it is)
+        type: choice
+        options: [patch, minor, major, none]
+        default: patch
+      version:
+        description: Exact version x.y.z to release instead of bumping (optional)
+        type: string
+        required: false
+      publish:
+        description: Publish after verification (untick to stop at the draft release)
+        type: boolean
+        default: true
+concurrency:
+  group: release
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.bump.outputs.version }}
+    steps:
+      - name: Require the main branch
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Run this workflow on the main branch (it was started on $GITHUB_REF)."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+      - name: Bump the version
+        id: bump
+        env:
+          BUMP: ${{ inputs.bump }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          version="$(node scripts/bump-version.js "${VERSION:-$BUMP}")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Releasing $version from $(git rev-parse --short HEAD)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Check the versions and manifest
+        env:
+          VERSION: ${{ steps.bump.outputs.version }}
+        run: |
+          node scripts/check-release-version.js --bare "$VERSION"
+          node scripts/check-manifest.js
+      - name: Refuse a version that already has a tag
+        env:
+          VERSION: ${{ steps.bump.outputs.version }}
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/$VERSION" > /dev/null; then
+            echo "::error::Tag $VERSION already exists. Pick a different bump or version, or delete that tag (and its release) first."
+            exit 1
+          fi
+      - name: Commit, tag and push
+        env:
+          VERSION: ${{ steps.bump.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet; then
+            git add manifest.json package.json package-lock.json versions.json
+            git commit -m "chore: release $VERSION"
+          fi
+          git tag "$VERSION"
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/$VERSION"
+  bundle:
+    needs: prepare
+    uses: ./.github/workflows/bundle.yml
+    with:
+      tag: ${{ needs.prepare.outputs.tag }}
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+  publish:
+    if: inputs.publish
+    needs: [prepare, bundle]
+    uses: ./.github/workflows/publish-release.yml
+    with:
+      tag: ${{ needs.prepare.outputs.tag }}
+    permissions:
+      contents: write
+      attestations: read
+  cleanup:
+    if: ${{ !cancelled() && (needs.bundle.result == 'failure' || needs.publish.result == 'failure') }}
+    needs: [prepare, bundle, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Remove the draft release and tag so the release can be run again
+        run: |
+          state="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || echo none)"
+          if [ "$state" = "false" ]; then
+            echo "Release $TAG is already published; leaving it and its tag alone."
+            exit 0
+          fi
+          if [ "$state" = "true" ]; then gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes; fi
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG"
+          echo "Release $TAG failed and was cleaned up. The version bump is still on main; run again with bump set to none." >> "$GITHUB_STEP_SUMMARY"

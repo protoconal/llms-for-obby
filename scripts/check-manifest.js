@@ -4,6 +4,19 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 // Returns a list of problems; an empty list means the manifest is acceptable.
+// 1.11.4 is the first Obsidian release with the SecretStorage API (API keys) and an installer whose Electron 39 bundles
+// Node 22.21, which the bundled undici 8 needs (>=22.19). Lowering minAppVersion below it would break both.
+const MINIMUM_APP_VERSION = "1.11.4";
+
+function atLeast(version, minimum) {
+  const parts = value => String(value).split(".").map(Number);
+  const [a, b] = [parts(version), parts(minimum)];
+  for (let i = 0; i < 3; i++) {
+    if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+  }
+  return true;
+}
+
 function checkManifest(root = path.join(__dirname, "..")) {
   const problems = [];
   let manifest;
@@ -12,6 +25,9 @@ function checkManifest(root = path.join(__dirname, "..")) {
 
   for (const field of ["id", "name", "version", "minAppVersion", "description", "author"]) {
     if (typeof manifest[field] !== "string" || !manifest[field]) problems.push(`manifest.json needs a non-empty "${field}".`);
+  }
+  if (typeof manifest.minAppVersion === "string" && !atLeast(manifest.minAppVersion, MINIMUM_APP_VERSION)) {
+    problems.push(`manifest.json "minAppVersion" must be at least ${MINIMUM_APP_VERSION} (SecretStorage and a Node 22.19+ installer).`);
   }
   if (/obsidian/i.test(manifest.id ?? "")) problems.push('manifest.json "id" must not contain "obsidian".');
   if (/obsidian/i.test(manifest.name ?? "")) problems.push('manifest.json "name" should not contain "Obsidian" (trademark policy).');

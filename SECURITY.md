@@ -13,8 +13,9 @@ binaries the plugin runs.
 
 ## Handling of secrets and binaries
 
-- API keys and the ChromaDB token are kept in Obsidian's secret storage (Obsidian 1.11.4 and later). On older versions
-  they remain in the plugin's `data.json` inside the vault, and the settings say so.
+- API keys and the ChromaDB token are kept in Obsidian's secret storage. The plugin requires Obsidian 1.11.4 or later, which
+  provides it; if the API were ever unavailable the keys would remain in the plugin's `data.json` inside the vault, and
+  the settings say so.
 - Environment variables (`LLM_*_KEY`, `OPENROUTER_API_KEY`) are a testing convenience: they are never saved, and each is
   used only for the endpoint it names.
 - Keys are sent only over HTTPS or to loopback hosts, and authenticated streaming requests refuse redirects.

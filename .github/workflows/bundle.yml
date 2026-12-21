@@ -4,13 +4,23 @@ name: bundle
 # installer downloads (main.js, manifest.json, styles.css) plus a complete zip per platform for manual installs.
 # Nothing is published until the publish-release workflow has re-verified the draft.
 # Tags are the bare manifest version (for example 1.2.3): the Community installer fetches the release whose tag equals it.
+# It runs for a pushed version tag, on demand (build only, no release), and as a called workflow from `release`, which
+# passes the tag it just created.
 on:
   push:
     tags: ["[0-9]+.[0-9]+.[0-9]+"]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      tag:
+        description: Version tag to build and draft a release for (the bare manifest version)
+        required: true
+        type: string
 permissions:
   contents: read
 env:
+  # The tag being released: the caller's input, or the pushed tag. Empty for a manual build-only run.
+  RELEASE_TAG: ${{ inputs.tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name) || '' }}
   SQLITE_VEC_VERSION: 0.1.9
   SQLITE_VEC_AMALGAMATION_SHA256: b87cdda12112657ba5ab8842f0088a4090982eaf41f22b2bd6d495b81765a8c9
   SQLITE_VERSION: 3540100
@@ -20,13 +30,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
       - name: Verify the tag matches manifest.json, package.json and package-lock.json
-        if: startsWith(github.ref, 'refs/tags/')
-        run: node scripts/check-release-version.js --bare "$GITHUB_REF_NAME"
+        if: env.RELEASE_TAG != ''
+        run: node scripts/check-release-version.js --bare "$RELEASE_TAG"
       - name: Verify manifest.json meets the Community directory requirements
         run: node scripts/check-manifest.js
       - name: Verify sqlite-vec pin
@@ -57,9 +69,11 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 20
+          node-version: 24
       - name: Install pinned production dependencies
         run: |
           mkdir dist
@@ -155,7 +169,7 @@ jobs:
           name: addon-${{ matrix.name }}
           path: payload
   release:
-    if: startsWith(github.ref, 'refs/tags/')
+    if: inputs.tag || startsWith(github.ref, 'refs/tags/')
     needs: bundle
     runs-on: ubuntu-latest
     permissions:
@@ -164,9 +178,11 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
       - run: npm ci
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -193,13 +209,13 @@ jobs:
             release/styles.css
             release/*.zip
       - run: |
-          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY"; then
+          if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY"; then
             notes="$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
-              -f tag_name="$GITHUB_REF_NAME" --jq .body)"
+              -f tag_name="$RELEASE_TAG" --jq .body)"
             printf '%s\n\nQuick start guide: https://github.com/%s/blob/%s/README.md#quick-start\n\nVerify a download with `sha256sum -c SHA256SUMS` and `gh attestation verify <file> --repo %s`.\n' \
-              "$notes" "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY" > release-notes.md
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --notes-file release-notes.md
+              "$notes" "$GITHUB_REPOSITORY" "$RELEASE_TAG" "$GITHUB_REPOSITORY" > release-notes.md
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft --notes-file release-notes.md
           fi
-          gh release upload "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$RELEASE_TAG" release/* --repo "$GITHUB_REPOSITORY" --clobber
         env:
           GH_TOKEN: ${{ github.token }}

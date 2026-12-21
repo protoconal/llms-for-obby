@@ -15,13 +15,13 @@ const settings = {
   ]
 };
 
-test("embedding endpoint locality is restricted to literal private and loopback addresses", () => {
-  for (const url of ["http://localhost:11434", "http://127.9.8.7", "http://10.2.3.4",
-    "http://172.31.2.3", "http://192.168.3.4", "http://[::1]", "http://[fd12::1]", "http://[::ffff:192.168.1.1]"]) {
+test("embedding endpoint locality uses the shared loopback host definition", () => {
+  for (const url of ["http://localhost:11434", "http://127.0.0.1", "http://[::1]", "http://LOCALHOST"]) {
     assert.equal(isLocalEmbeddingEndpoint(url), true, url);
   }
-  for (const url of ["https://public.example", "https://localhost.example", "http://172.32.0.1",
-    "http://192.169.1.1", "http://[2001:4860::1]", "http://[::ffff:8.8.8.8]", "http://private-host"]) {
+  for (const url of ["https://public.example", "https://localhost.example", "http://127.9.8.7", "http://10.2.3.4",
+    "http://172.31.2.3", "http://192.168.3.4", "http://[fd12::1]", "http://[::ffff:192.168.1.1]",
+    "http://[2001:4860::1]", "http://private-host"]) {
     assert.equal(isLocalEmbeddingEndpoint(url), false, url);
   }
   assert.throws(() => isLocalEmbeddingEndpoint("https://user:pass@example.com"), /without credentials/);
@@ -39,6 +39,8 @@ test("remote embeddings always scan global rules and require explicit approval",
   assert.deepEqual(prompts[0].rules.map(rule => rule.ruleId), ["secret"]);
   assert.equal(await approveEmbedding(settings, ["SECRET"], { type: "query" }, null), false);
   assert.equal(await approveEmbedding({ ...settings, embeddingUrl: "http://192.168.0.2" },
+    ["SECRET"], { type: "query" }, null), false);
+  assert.equal(await approveEmbedding({ ...settings, embeddingUrl: "http://127.0.0.1:11434" },
     ["SECRET"], { type: "query" }, null), true);
 });
 

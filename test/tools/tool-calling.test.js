@@ -94,11 +94,27 @@ test("tool result observer distinguishes success, denial and execution failure",
 
   requests.length = 0;
   results.length = 0;
-  await assert.rejects(client.chat([], {
+  respond = () => requests.length === 1
+    ? ok({ role: "assistant", tool_calls: [call("broken", "query")] })
+    : ok({ role: "assistant", content: "recovered" });
+  assert.equal(await client.chat([], {
     searchVault: async () => { throw new Error("search failed"); },
     onToolResult: event => results.push(event.status)
-  }), /search failed/);
+  }), "recovered");
   assert.deepEqual(results, ["failed"]);
+  const toolMessage = JSON.parse(requests[1].body).messages.find(message => message.role === "tool");
+  assert.deepEqual(JSON.parse(toolMessage.content), { error: "search failed" });
+});
+
+test("cancelling a turn stops it instead of reporting the tool failure to the model", async t => {
+  quiet(t);
+  const controller = new AbortController();
+  respond = () => ok({ role: "assistant", tool_calls: [call("slow", "query")] });
+  await assert.rejects(new ModelClient(settings).chat([], {
+    signal: controller.signal,
+    searchVault: async () => { controller.abort(); throw new Error("ignored"); }
+  }), error => error.name === "AbortError");
+  assert.equal(requests.length, 1);
 });
 
 test("chat exposes separate filename, directory listing, Obsidian text, embedding and bounded file-read tools", async t => {

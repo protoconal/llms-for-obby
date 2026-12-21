@@ -8,7 +8,21 @@ instead of opening a public issue. Include the plugin version, steps to reproduc
 
 The plugin runs inside Obsidian with access to your vault, so issues involving path traversal, unintended
 disclosure of note content to a model or MCP server, bypassed tool approvals or privacy rules, and unsafe handling of
-imported archives or MCP schemas are treated as security issues.
+imported archives or MCP schemas are treated as security issues. So are credential exposure and the integrity of the
+binaries the plugin runs.
+
+## Handling of secrets and binaries
+
+- API keys and the ChromaDB token are kept in Obsidian's secret storage (Obsidian 1.11.4 and later). On older versions
+  they remain in the plugin's `data.json` inside the vault, and the settings say so.
+- Environment variables (`LLM_*_KEY`, `OPENROUTER_API_KEY`) are a testing convenience: they are never saved, and each is
+  used only for the endpoint it names.
+- Keys are sent only over HTTPS or to loopback hosts, and authenticated streaming requests refuse redirects.
+- Release builds verify `sqlite3` and the sqlite-vec extension against SHA-256 hashes before running or loading them.
+  Releases are created as drafts with `SHA256SUMS` and build provenance, and published only after verification.
+  See [Storage](docs/storage.md#binary-verification) and [Development](docs/development.md#releasing).
+- Local and "private" mean the loopback hosts `localhost`, `127.0.0.1` and `[::1]` everywhere; LAN addresses are
+  treated as remote.
 
 ## Automated checks
 

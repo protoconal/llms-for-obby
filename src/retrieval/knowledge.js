@@ -4,6 +4,10 @@ const { diagnostic, failureDetails } = require("../shared/diagnostics");
 const { CHUNK_SIZE, EMBEDDING_BATCH_SIZE } = require("../shared/constants");
 const { extractFileText, isSupportedFile, vaultFiles } = require("../vault/file-text");
 const { approveEmbedding } = require("./embedding-privacy");
+const { abortError } = require("../models/http");
+
+const EMBEDDING_CONCURRENCY = 3;
+const FLUSH_INTERVAL_MS = 60 * 1000;
 
 const MIN_CHUNK_SIZE = CHUNK_SIZE / 2;
 // Boundaries in order of preference: sentence or line end, then comma-like punctuation, then any whitespace.
@@ -55,38 +59,48 @@ class KnowledgeBase {
     this.embeddingPrivacy = embeddingPrivacy;
     this.requestApproval = requestApproval;
   }
-  async indexFile(file, existing, requestApproval = this.requestApproval) {
+  // `staleCandidates` are the stored chunk IDs for this file; those no longer produced by the file are deleted.
+  async indexFile(file, staleCandidates, requestApproval = this.requestApproval, signal = undefined) {
     const chunks = chunkNote(file.path, await extractFileText(this.vault, file));
     if (chunks.length && this.embeddingPrivacy && !await approveEmbedding(this.embeddingPrivacy,
       chunks.map(chunk => chunk.text), { type: "file", path: file.path }, requestApproval)) return false;
-    const vectors = [];
+    const batches = [];
     for (let start = 0; start < chunks.length; start += EMBEDDING_BATCH_SIZE) {
-      const batch = chunks.slice(start, start + EMBEDDING_BATCH_SIZE);
-      diagnostic("Embedding batch started", { batch: Math.floor(start / EMBEDDING_BATCH_SIZE) + 1,
-        batchSize: batch.length, totalChunks: chunks.length });
+      batches.push(chunks.slice(start, start + EMBEDDING_BATCH_SIZE));
+    }
+    const embedBatch = async (batch, number) => {
+      diagnostic("Embedding batch started", { batch: number, batchSize: batch.length, totalChunks: chunks.length });
       try {
-        vectors.push(...await this.models.embed(batch.map(c => c.text)));
+        return await this.models.embed(batch.map(c => c.text), "document", { signal });
       } catch (error) {
-        diagnostic("Embedding batch failed", { batch: Math.floor(start / EMBEDDING_BATCH_SIZE) + 1,
-          batchSize: batch.length, totalChunks: chunks.length, ...failureDetails(error) }, true);
+        diagnostic("Embedding batch failed", { batch: number, batchSize: batch.length, totalChunks: chunks.length,
+          ...failureDetails(error) }, true);
         throw error;
+      }
+    };
+    const vectors = [];
+    for (let first = 0; first < batches.length; first += EMBEDDING_CONCURRENCY) {
+      const group = batches.slice(first, first + EMBEDDING_CONCURRENCY);
+      for (const result of await Promise.all(group.map((batch, offset) => embedBatch(batch, first + offset + 1)))) {
+        vectors.push(...result);
       }
     }
     await this.store.upsert(chunks, vectors);
     const newIds = new Set(chunks.map(c => c.id));
-    await this.store.delete(existing.filter(e => e.path === file.path && !newIds.has(e.id)).map(e => e.id));
+    await this.store.delete(staleCandidates.filter(id => !newIds.has(id)));
     return true;
   }
   async indexAttachment(file, requestApproval = this.requestApproval) {
     if (!file || file.extension !== "md" || isArchivePath(file.path)) throw new Error("Attachment note is unavailable.");
-    if (!await this.indexFile(file, await this.store.list(), requestApproval)) {
+    const ids = (await this.store.list()).filter(e => e.path === file.path).map(e => e.id);
+    if (!await this.indexFile(file, ids, requestApproval)) {
       throw new Error("Attachment indexing skipped: embedding content was not approved.");
     }
     if (typeof this.store.flush === "function") await this.store.flush();
   }
   // With `state` ({ files: { path: [mtime, size] } }) only files whose TFile.stat changed are
   // re-embedded, unless `full`; a fingerprint is recorded only after that file is fully stored.
-  async index({ state = null, full = false, destination = null, requestApproval = this.requestApproval } = {}) {
+  async index({ state = null, full = false, destination = null, requestApproval = this.requestApproval, signal = undefined } = {}) {
     const files = vaultFiles(this.vault, this.includeBinaryFiles);
     const paths = new Set(files.map(f => f.path));
     const print = f => f.stat ? [f.stat.mtime, f.stat.size] : null;
@@ -103,11 +117,19 @@ class KnowledgeBase {
       const existing = await this.store.list();
       const archives = existing.filter(e => isArchivePath(e.path)).map(e => e.id);
       if (archives.length) await this.store.delete(archives);
+      const idsByPath = new Map();
+      for (const entry of existing) {
+        if (typeof entry.path !== "string") continue;
+        const ids = idsByPath.get(entry.path);
+        if (ids) ids.push(entry.id); else idsByPath.set(entry.path, [entry.id]);
+      }
+      let lastFlush = Date.now();
       for (let index = 0; index < changed.length; index++) {
+        if (signal?.aborted) throw abortError("Indexing cancelled.");
         const file = changed[index];
         activeJob = jobs[index];
         if (activeJob) this.jobs.update(activeJob, "running");
-        if (!await this.indexFile(file, existing, requestApproval)) {
+        if (!await this.indexFile(file, idsByPath.get(file.path) || [], requestApproval, signal)) {
           this.skipped++;
           if (state && full) delete state.files[file.path];
           if (activeJob) this.jobs.update(activeJob, "skipped", "Embedding content was not approved.");
@@ -117,6 +139,11 @@ class KnowledgeBase {
         if (state) { const p = print(file); if (p) state.files[file.path] = p; else delete state.files[file.path]; }
         if (activeJob) this.jobs.update(activeJob, "saving");
         activeJob = null;
+        // A long run persists periodically so an interruption does not discard all embedding work.
+        if (typeof this.store.flush === "function" && Date.now() - lastFlush >= FLUSH_INTERVAL_MS) {
+          await this.store.flush();
+          lastFlush = Date.now();
+        }
       }
       await this.store.delete(existing.filter(e => typeof e.path === "string" && !isArchivePath(e.path) && !paths.has(e.path)).map(e => e.id));
       for (const path of removed) delete state.files[path];
@@ -137,12 +164,12 @@ class KnowledgeBase {
     }
     return files.length;
   }
-  async search(query, requestApproval = this.requestApproval) {
+  async search(query, requestApproval = this.requestApproval, { signal = undefined } = {}) {
     if (this.embeddingPrivacy && !await approveEmbedding(this.embeddingPrivacy, [query],
       { type: "query" }, requestApproval)) {
       throw new Error("Embedding query blocked: content was not approved.");
     }
-    const [vector] = await this.models.embed([query], "query");
+    const [vector] = await this.models.embed([query], "query", { signal });
     return (await this.store.search(vector)).filter(result => isSupportedFile({ path: result.path }, this.includeBinaryFiles));
   }
 }

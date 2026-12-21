@@ -16,6 +16,7 @@ const { NotePrivacyDefaults } = require("./note-privacy-defaults");
 const { displayExternalArgs, displayToolArgs, toolTrace } = require("./tool-display");
 const { toolActionsSummary: summarizeToolActions, noteDefaultsSummary: summarizeNoteDefaults,
   chatModelOptions } = require("./session-summaries");
+const { abortError } = require("../../models/http");
 
 function emptyUsage() {
   return { promptTokens: 0, completionTokens: 0, totalTokens: 0, reportedCost: null, requests: 0,
@@ -42,6 +43,7 @@ class ChatSession {
     this.pendingQuestion = null;
     this.pendingPermission = null;
     this.pendingSensitiveContent = null;
+    this.abortController = null;
     this.noteDefaults = new NotePrivacyDefaults(path => this.fileStamp(path));
     this.notePiiActions = this.noteDefaults.actions;
     this.silencedPiiRules = this.noteDefaults.silenced;
@@ -264,6 +266,14 @@ class ChatSession {
     this.pendingQuestion = null;
     this.emit();
     pending.resolve(answer);
+  }
+  // Cancels the running turn and any prompt it is waiting on. The job then fails as "Chat cancelled." and can be retried.
+  stop() {
+    if (!this.abortController) return;
+    this.abortController.abort(abortError("Chat cancelled."));
+    this.cancelQuestion();
+    this.decideToolPermission(false);
+    this.decideSensitiveContentPermission(false);
   }
   cancelQuestion() {
     if (!this.pendingQuestion) return;

@@ -1,9 +1,12 @@
 name: bundle
-# Builds per-platform plugin bundles containing main.js, the RE2 WebAssembly
-# runtime, and the pinned sqlite-vec extension (integrity-checked by npm).
+# Verifies a version tag, builds a SQLite add-on payload per platform (the pinned sqlite3 CLI and sqlite-vec extension)
+# and creates a DRAFT release with checksums and build provenance. The release holds what the Obsidian Community
+# installer downloads (main.js, manifest.json, styles.css) plus a complete zip per platform for manual installs.
+# Nothing is published until the publish-release workflow has re-verified the draft.
+# Tags are the bare manifest version (for example 1.2.3): the Community installer fetches the release whose tag equals it.
 on:
   push:
-    tags: ["v*"]
+    tags: ["[0-9]+.[0-9]+.[0-9]+"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,32 +16,34 @@ env:
   SQLITE_VERSION: 3540100
   SQLITE_AMALGAMATION_SHA3: 92281c86e2957f9b9305890f9ac04204caa7b677cc868dc326d942689df28e30
 jobs:
-  build:
+  verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 20
           cache: npm
+      - name: Verify the tag matches manifest.json, package.json and package-lock.json
+        if: startsWith(github.ref, 'refs/tags/')
+        run: node scripts/check-release-version.js --bare "$GITHUB_REF_NAME"
+      - name: Verify manifest.json meets the Community directory requirements
+        run: node scripts/check-manifest.js
       - name: Verify sqlite-vec pin
         run: |
           test "$(node -p "require('./package.json').dependencies['sqlite-vec']")" = "$SQLITE_VEC_VERSION"
           test "$(node -p "require('./package-lock.json').packages['node_modules/sqlite-vec'].version")" = "$SQLITE_VEC_VERSION"
+      - run: sudo apt-get update && sudo apt-get install -y sqlite3 tesseract-ocr poppler-utils
       - run: npm ci
-      - run: npm run build
-      - uses: actions/upload-artifact@v7
-        with:
-          name: main-js
-          path: |
-            main.js
-            re2.wasm
-            manifest.json
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npm run lint
+      - run: npm test
   bundle:
-    needs: build
+    needs: verify
     strategy:
       fail-fast: false
       matrix:
+        # `name` must match scripts/package-release.js PLATFORMS and src/retrieval/addon-release.js.
         include:
           - { name: linux-x64, os: ubuntu-latest, sqlite: linux-x64, sha: 555635de98534d87a67ee2e6e1b0d79f494b1b33b223477d3e7a8ea0c66e416f }
           - { name: linux-arm64, os: ubuntu-24.04-arm }
@@ -51,16 +56,13 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 20
-      - uses: actions/download-artifact@v8
-        with:
-          name: main-js
-          path: dist
       - name: Install pinned production dependencies
         run: |
+          mkdir dist
           cp package.json package-lock.json dist/
           cd dist
           npm ci --omit=dev --ignore-scripts
@@ -132,23 +134,28 @@ jobs:
               console.log(p);
             "
           fi
-      - name: Package
+      - name: Assemble the SQLite add-on payload
         run: |
-          mkdir -p out/llms-for-obsidian
-          cp -R dist/. out/llms-for-obsidian/
-          cp README.md out/llms-for-obsidian/
-          cd out
-          node -e "
-            const {execFileSync} = require('child_process');
-            if (process.platform === 'win32') execFileSync('powershell', ['-Command', 'Compress-Archive -Path llms-for-obsidian -DestinationPath ../llms-for-obsidian-${{ matrix.name }}.zip']);
-            else execFileSync('zip', ['-qr', '../llms-for-obsidian-${{ matrix.name }}.zip', 'llms-for-obsidian']);
-          "
-      - uses: actions/upload-artifact@v7
+          mkdir -p payload/bin
+          if [ -d dist/bin ]; then cp -R dist/bin/. payload/bin/; fi
+          if [ "${{ matrix.buildVec }}" != "true" ]; then
+            (cd dist && node -e "
+              const fs = require('fs'), path = require('path');
+              const source = require('sqlite-vec').getLoadablePath();
+              fs.copyFileSync(source, path.join('../payload/bin', 'vec0' + path.extname(source)));
+            ")
+          fi
+          ls payload/bin
+      - name: Record binary checksums
+        run: |
+          hash="$(node scripts/write-bin-checksums.js payload)"
+          echo "${{ matrix.name }} bin-checksums.json sha256: $hash" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: llms-for-obsidian-${{ matrix.name }}
-          path: llms-for-obsidian-${{ matrix.name }}.zip
+          name: addon-${{ matrix.name }}
+          path: payload
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/')
     needs: bundle
     runs-on: ubuntu-latest
     permissions:
@@ -156,23 +163,43 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          pattern: llms-for-obsidian-*
-          merge-multiple: true
-          path: release
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: addon-*
+          path: addons
+      - name: Build main.js and package the release assets
+        run: |
+          # One main.js serves every platform. It embeds each platform's manifest hash, so the plugin can reject a swapped
+          # manifest or binary whichever add-on zip the user installs.
+          hashes="$(node scripts/package-release.js hashes addons)"
+          echo "$hashes" >> "$GITHUB_STEP_SUMMARY"
+          LLMS_BIN_MANIFEST_HASHES="$hashes" npm run build
+          node scripts/package-release.js package addons release
+      - name: Write SHA256SUMS
+        working-directory: release
+        run: sha256sum main.js manifest.json styles.css *.zip > SHA256SUMS
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
-          subject-path: release/*.zip
+          subject-path: |
+            release/main.js
+            release/manifest.json
+            release/styles.css
+            release/*.zip
       - run: |
           if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY"; then
             notes="$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
               -f tag_name="$GITHUB_REF_NAME" --jq .body)"
-            printf '%s\n\nQuick start guide: https://github.com/%s/blob/%s/README.md#quick-start\n' \
-              "$notes" "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" > release-notes.md
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes-file release-notes.md
+            printf '%s\n\nQuick start guide: https://github.com/%s/blob/%s/README.md#quick-start\n\nVerify a download with `sha256sum -c SHA256SUMS` and `gh attestation verify <file> --repo %s`.\n' \
+              "$notes" "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY" > release-notes.md
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --notes-file release-notes.md
           fi
-          gh release upload "$GITHUB_REF_NAME" release/*.zip --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --clobber
         env:
           GH_TOKEN: ${{ github.token }}

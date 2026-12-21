@@ -1,9 +1,10 @@
 {
-  "id": "llms-for-obsidian",
-  "name": "LLMs for Obsidian",
+  "id": "llms-for-obby",
+  "name": "LLMs for Vaults",
   "version": "0.1.0",
   "minAppVersion": "1.5.0",
-  "description": "Local-first chat, retrieval and wiki generation.",
-  "author": "LLMs for Obsidian contributors",
+  "description": "Chat with local or hosted language models, search your vault with embeddings and generate wiki pages, keeping data local by default.",
+  "author": "protoconal",
+  "authorUrl": "https://github.com/protoconal",
   "isDesktopOnly": true
 }

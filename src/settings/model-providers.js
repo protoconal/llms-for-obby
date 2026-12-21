@@ -1,5 +1,6 @@
 const { randomUUID } = require("node:crypto");
 const { endpoint, jsonRequest, isOpenRouter } = require("../models/http");
+const { environmentKey } = require("./env-keys");
 
 const MODEL_KINDS = ["chat", "embedding"];
 
@@ -51,7 +52,7 @@ function applyModelSelection(settings, kind) {
   }
   settings[`${kind}Provider`] = provider.type;
   settings[`${kind}Url`] = provider.url;
-  settings[`${kind}Key`] = provider.key;
+  settings[`${kind}Key`] = provider.key || environmentKey(kind, provider.url);
   settings[`${kind}Model`] = selection.model;
 }
 

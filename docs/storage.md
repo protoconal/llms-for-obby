@@ -10,7 +10,7 @@ Use a dedicated collection per vault and embedding model. Switching stores or co
 
 ## Built-in storage
 
-The built-in store needs no external service or dependencies. It keeps note text, chunks and vectors in the plugin folder. The plugin is desktop-only.
+The built-in store needs no external service or dependencies. It keeps note text, chunks and vectors in the plugin folder. The plugin is desktop-only. If `vectors.json` is damaged (not valid JSON, or chunks that do not match their collection), the plugin reports it instead of quietly starting an empty index; use **Reset collection** on the Storage tab and index again. Long indexing runs write the file about once a minute, so an interruption keeps most of the work.
 
 ## ChromaDB
 
@@ -34,6 +34,12 @@ SQLite stores note text and embeddings unencrypted in `vectors.sqlite3`. New emb
 The plugin keeps one sqlite3 background process per database. It stops when the plugin unloads or Obsidian exits. You can stop it immediately in Settings -> Storage -> SQLite background server -> **Kill server**.
 
 Official sqlite-vec npm packages support Linux and macOS x64/arm64 and Windows x64. Windows arm64 is supported via the `windows-arm64` platform release zip, which bundles `bin/sqlite3.exe` and a compiled `bin/vec0.dll` (manual `npm ci --omit=dev` installs on Windows arm64 do not include a prebuilt sqlite-vec binary). Keep `node_modules/sqlite-vec` and any bundled `bin/` binaries together with the plugin.
+
+### Binary verification
+
+Release zips contain `bin-checksums.json`, which lists the SHA-256 of `bin/sqlite3` (or `.exe`), `bin/vec0.dll` and the platform's `node_modules/sqlite-vec-*/vec0.*`. The hash of that manifest is compiled into the release's `main.js`, so a planted binary cannot be paired with a replaced manifest. Before the plugin runs or loads one of these files it checks the hash and refuses to continue on a mismatch, an unlisted file or a missing manifest. A `bin/` binary with no manifest at all (a build from source or a manual install) is not trusted: the `sqlite3` on `PATH` and the npm-installed sqlite-vec are used instead. Searching is an exact scan over all chunks (`vec_distance_cosine`, no `vec0` index), which is fast for typical vaults; moving to an indexed `vec0` table would need a schema migration and is not done yet.
+
+To verify a download yourself, run `sha256sum -c SHA256SUMS` next to the zips and `gh attestation verify <zip> --repo protoconal/llms-for-obsidian`. See [Development](development.md#releasing) for how releases are built and published.
 
 ## Incremental and scheduled indexing
 

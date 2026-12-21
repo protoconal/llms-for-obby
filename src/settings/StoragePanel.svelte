@@ -28,6 +28,7 @@
   <button onclick={refresh} disabled={loading}>{loading ? "Loading…" : "Refresh"}</button>
   {#if error}
     <p class="llms-error">{error}</p>
+    <button onclick={doReset}>{confirming ? "Click again to delete all indexed data" : "Reset collection"}</button>
   {:else if stats}
     <table>
       <tbody>

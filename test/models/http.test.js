@@ -1,0 +1,99 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { createObsidianMock, requireWithMocks } = require("../../test-support/obsidian-mock");
+
+let handler;
+const obsidian = createObsidianMock({ requestUrl: options => handler(options) });
+const { jsonRequest, streamChatRequest, requestOptionsFor, isAbortError } = requireWithMocks("src/models/http", { obsidian });
+
+const quiet = t => t.mock.method(console, "error", () => {});
+const never = () => new Promise(() => {});
+
+test("requests stop waiting when their timeout elapses", async t => {
+  quiet(t);
+  handler = never;
+  await assert.rejects(jsonRequest("https://example.com/v1/x", "POST", { input: ["secret text"] }, "sk-secret", { timeout: 20 }),
+    error => isAbortError(error) && /timed out after 20 ms/.test(error.message) && !error.message.includes("sk-secret"));
+});
+
+test("a caller's AbortSignal cancels a pending request, including one that is already aborted", async t => {
+  quiet(t);
+  handler = never;
+  const controller = new AbortController();
+  const pending = jsonRequest("https://example.com/v1/x", "POST", {}, "", { signal: controller.signal, timeout: 0 });
+  controller.abort();
+  await assert.rejects(pending, error => isAbortError(error) && /cancelled/.test(error.message));
+  await assert.rejects(jsonRequest("https://example.com/v1/x", "GET", undefined, "", { signal: controller.signal }),
+    error => isAbortError(error));
+});
+
+test("a completed request is unaffected by a later abort or a disabled timeout", async () => {
+  handler = async () => ({ status: 200, json: { ok: true } });
+  const controller = new AbortController();
+  assert.deepEqual(await jsonRequest("https://example.com/v1/x", "GET", undefined, "", { signal: controller.signal, timeout: 0 }), { ok: true });
+  controller.abort();
+});
+
+test("error bodies are truncated before they are processed", async t => {
+  quiet(t);
+  handler = async () => ({ status: 500, text: "x".repeat(5_000_000) });
+  await assert.rejects(jsonRequest("https://example.com/v1/x"), error => error.status === 500 && error.message.length < 2300);
+});
+
+test("timeout settings: seconds, zero disables, default otherwise", () => {
+  assert.equal(requestOptionsFor({ requestTimeoutSeconds: 30 }).timeout, 30000);
+  assert.equal(requestOptionsFor({ requestTimeoutSeconds: 0 }).timeout, 0);
+  assert.equal(requestOptionsFor({}).timeout, 600000);
+  assert.equal(requestOptionsFor({ requestTimeoutSeconds: -1 }).timeout, 600000);
+  const signal = new AbortController().signal;
+  assert.equal(requestOptionsFor({}, signal).signal, signal);
+});
+
+function sseResponse(chunks, { stall = false, signal } = {}) {
+  const encoder = new TextEncoder();
+  return { ok: true, status: 200, body: new ReadableStream({
+    async start(controller) {
+      for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+      if (!stall) controller.close();
+      else signal?.addEventListener("abort", () => controller.error(signal.reason), { once: true });
+    }
+  }) };
+}
+
+test("streaming refuses redirects, passes the abort signal and cancels a stalled stream", async t => {
+  quiet(t);
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  let init;
+  globalThis.fetch = async (_url, options) => {
+    init = options;
+    return sseResponse(['data: {"choices":[{"delta":{"content":"hi"}}]}\n\n', "data: [DONE]\n\n"]);
+  };
+  const result = await streamChatRequest("https://example.com/v1/chat", { model: "m" }, "sk", false, null, { timeout: 0 });
+  assert.equal(result.choices[0].message.content, "hi");
+  assert.equal(init.redirect, "error");
+  assert.ok(init.signal instanceof AbortSignal);
+
+  globalThis.fetch = async (_url, options) => sseResponse(['data: {"choices":[{"delta":{"content":"a"}}]}\n\n'], { stall: true, signal: options.signal });
+  await assert.rejects(streamChatRequest("https://example.com/v1/chat", {}, "", false, null, { timeout: 30 }),
+    error => isAbortError(error) && /timed out/.test(error.message));
+
+  const controller = new AbortController();
+  globalThis.fetch = async (_url, options) => sseResponse([], { stall: true, signal: options.signal });
+  const pending = streamChatRequest("https://example.com/v1/chat", {}, "", false, null, { signal: controller.signal, timeout: 0 });
+  setTimeout(() => controller.abort(), 10);
+  await assert.rejects(pending, error => isAbortError(error) && /cancelled/.test(error.message));
+});
+
+test("streaming error responses are read only up to a bound", async t => {
+  quiet(t);
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  let pulled = 0;
+  globalThis.fetch = async () => ({ ok: false, status: 502, body: new ReadableStream({
+    pull(controller) { pulled++; controller.enqueue(new TextEncoder().encode("e".repeat(1024))); }
+  }) });
+  await assert.rejects(streamChatRequest("https://example.com/v1/chat", {}, "", false, null, { timeout: 0 }),
+    error => error.status === 502);
+  assert.ok(pulled < 20, `read ${pulled} chunks`);
+});

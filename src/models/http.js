@@ -1,8 +1,81 @@
 const { requestUrl } = require("obsidian");
 const { diagnostic } = require("../shared/diagnostics");
-const { LOOPBACK_HOSTS } = require("../shared/constants");
+const { isLoopbackHost } = require("../shared/loopback");
 
 const MIN_REDACTED_LENGTH = 4;
+const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
+const MAX_ERROR_BODY_CHARS = 4096;
+
+function abortError(message) {
+  const error = new Error(message);
+  error.name = "AbortError";
+  return error;
+}
+
+function isAbortError(error) {
+  return error?.name === "AbortError";
+}
+
+// Request options from the user's timeout setting (seconds; 0 disables) and an optional AbortSignal.
+function requestOptionsFor(settings, signal) {
+  const seconds = Number(settings?.requestTimeoutSeconds);
+  return { signal, timeout: settings?.requestTimeoutSeconds === undefined || !Number.isFinite(seconds) || seconds < 0
+    ? DEFAULT_TIMEOUT_MS : seconds * 1000 };
+}
+
+// Combines a caller's AbortSignal with a deadline. `touch()` restarts the deadline, which makes it an idle timeout for streams.
+function requestControl({ signal, timeout = DEFAULT_TIMEOUT_MS } = {}) {
+  const controller = new AbortController();
+  const limit = Number.isFinite(timeout) && timeout > 0 ? Math.min(timeout, 2147483647) : 0;
+  let timer = null;
+  const touch = () => {
+    if (!limit) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      controller.abort(abortError(`Request timed out after ${limit < 1000 ? `${limit} ms` : `${Math.round(limit / 1000)} seconds`}.`));
+    }, limit);
+  };
+  const onAbort = () => controller.abort(abortError("Request cancelled."));
+  if (signal?.aborted) onAbort();
+  else signal?.addEventListener?.("abort", onAbort, { once: true });
+  touch();
+  return {
+    signal: controller.signal,
+    touch,
+    dispose() {
+      clearTimeout(timer);
+      signal?.removeEventListener?.("abort", onAbort);
+    }
+  };
+}
+
+// requestUrl cannot be cancelled, so stop waiting for it instead; the response is ignored.
+function raceAbort(promise, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) { reject(signal.reason); return; }
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
+
+// Reads at most `limit` characters of an error body so a hostile or broken endpoint cannot make us buffer it all.
+async function readBoundedText(response, limit = MAX_ERROR_BODY_CHARS) {
+  if (!response.body || typeof response.body.getReader !== "function") return (await response.text()).slice(0, limit);
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  try {
+    while (text.length < limit) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    try { await reader.cancel(); } catch (_) { /* the body is already closed */ }
+  }
+  return text.slice(0, limit);
+}
 
 // Strings to redact from error text. Built only when a request fails; very short fragments are skipped
 // because redacting them would garble the message without protecting anything.
@@ -34,7 +107,7 @@ function requestContext(method, target, body) {
 function requestHeaders(target, key) {
   const headers = { "Content-Type": "application/json" };
   if (key) {
-    if (target.protocol !== "https:" && !LOOPBACK_HOSTS.includes(target.hostname)) {
+    if (target.protocol !== "https:" && !isLoopbackHost(target.hostname)) {
       throw new Error("Refusing to send an API key over plain HTTP to a non-local host. Use HTTPS.");
     }
     headers.Authorization = "Bearer " + key;
@@ -58,7 +131,7 @@ function parseBaseUrl(base, label = "Endpoint") {
   return url;
 }
 
-async function jsonRequest(url, method = "GET", body, key = "") {
+async function jsonRequest(url, method = "GET", body, key = "", options = {}) {
   const target = new URL(url);
   const context = requestContext(method, target, body);
   const fail = (message, status) => {
@@ -72,19 +145,25 @@ async function jsonRequest(url, method = "GET", body, key = "") {
   const started = Date.now();
   const count = Array.isArray(body?.input) ? body.input.length : undefined;
   diagnostic("API request started", { count });
+  const control = requestControl(options);
   try {
-    response = await requestUrl({
+    response = await raceAbort(requestUrl({
       url, method, headers, body: body === undefined ? undefined : JSON.stringify(body), throw: false
-    });
+    }), control.signal);
   } catch (error) {
     diagnostic("API request failed", { durationMs: Date.now() - started });
+    if (isAbortError(control.signal.reason) && control.signal.aborted) {
+      throw abortError(redactError(`${control.signal.reason.message} ${context}.`, key, body));
+    }
     throw fail(`Request could not complete: ${context}. ${error.message}`);
+  } finally {
+    control.dispose();
   }
   diagnostic("API response received", { httpStatus: response.status, durationMs: Date.now() - started, count });
   if (response.status < 200 || response.status >= 300) {
-    let detail = response.text;
+    let detail = typeof response.text === "string" ? response.text.slice(0, MAX_ERROR_BODY_CHARS) : "";
     if (!detail) {
-      try { detail = JSON.stringify(response.json); }
+      try { detail = (JSON.stringify(response.json) ?? "").slice(0, MAX_ERROR_BODY_CHARS); }
       catch (_) { detail = "Response body was not valid JSON."; }
     }
     throw fail(`Request failed (HTTP ${response.status}): ${context}. ${detail || "No response body. Check endpoint and configuration."}`, response.status);
@@ -103,24 +182,43 @@ function isOpenRouter(base) {
 
 const MAX_STREAM_BYTES = 16 * 1024 * 1024;
 
-async function streamChatRequest(url, body, key = "", ollama = false, onDelta = null) {
+async function streamChatRequest(url, body, key = "", ollama = false, onDelta = null, options = {}) {
   if (typeof fetch !== "function") throw new Error("Streaming requires fetch, which is unavailable in this environment.");
   const target = new URL(url);
   const context = requestContext("POST", target, body);
   const headers = requestHeaders(target, key);
   const started = Date.now();
   diagnostic("API stream started", {});
+  // The timeout is an idle timeout here: it restarts whenever data arrives.
+  const control = requestControl(options);
+  try {
+    const response = await openStream({ url, body, key, headers, context, control, started });
+    return await consumeStream(response, ollama, onDelta, control, started);
+  } catch (error) {
+    if (control.signal.aborted && isAbortError(control.signal.reason)) {
+      throw abortError(redactError(`${control.signal.reason.message} ${context}.`, key, body));
+    }
+    throw error;
+  } finally {
+    control.dispose();
+  }
+}
+
+async function openStream({ url, body, key, headers, context, control, started }) {
   let response;
   try {
-    response = await fetch(url, { method: "POST", headers, body: JSON.stringify({ ...body, stream: true }) });
+    // Redirects are refused so an Authorization header can never be replayed to another host.
+    response = await fetch(url, { method: "POST", headers, body: JSON.stringify({ ...body, stream: true }),
+      redirect: "error", signal: control.signal });
   } catch (error) {
     diagnostic("API stream failed", { durationMs: Date.now() - started });
+    if (control.signal.aborted) throw error;
     // eslint-disable-next-line preserve-caught-error -- like jsonRequest, pass on only the message, not the original error object
     throw new Error(redactError(`Request could not complete: ${context}. ${error.message}`, key, body));
   }
   if (!response.ok) {
     let detail = "";
-    try { detail = redactError(await response.text(), key, body).slice(0, 500); }
+    try { detail = redactError(await readBoundedText(response), key, body).slice(0, 500); }
     catch (_) { /* ignore unreadable error body */ }
     const error = new Error(`Request failed (HTTP ${response.status}): ${context}. ${detail || "No response body."}`);
     error.status = response.status;
@@ -129,7 +227,10 @@ async function streamChatRequest(url, body, key = "", ollama = false, onDelta = 
   if (!response.body || typeof response.body.getReader !== "function") {
     throw new Error(`Streaming response body unavailable: ${context}.`);
   }
+  return response;
+}
 
+async function consumeStream(response, ollama, onDelta, control, started) {
   let content = "";
   let reasoning = "";
   let finishReason = null;
@@ -200,6 +301,7 @@ async function streamChatRequest(url, body, key = "", ollama = false, onDelta = 
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
+      control.touch();
       totalBytes += value.byteLength;
       if (totalBytes > MAX_STREAM_BYTES) throw new Error(`Streaming response exceeded ${MAX_STREAM_BYTES} bytes.`);
       buffer += decoder.decode(value, { stream: true });
@@ -247,4 +349,5 @@ async function streamChatRequest(url, body, key = "", ollama = false, onDelta = 
   };
 }
 
-module.exports = { endpoint, jsonRequest, streamChatRequest, isOpenRouter, parseBaseUrl };
+module.exports = { DEFAULT_TIMEOUT_MS, endpoint, jsonRequest, streamChatRequest, isOpenRouter, parseBaseUrl, isAbortError, abortError,
+  requestOptionsFor };

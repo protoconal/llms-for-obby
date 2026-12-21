@@ -53,6 +53,7 @@
  * @property {Map<string, Set<string>>} [silencedPiiRules] Note path to the rule ids the privacy scan skips for that note.
  * @property {Map<string, Map<string, "allow"|"redact"|"block">>} [notePiiActions] Note path to this chat's default action per rule id.
  * @property {Map<string, "ask"|"allow"|"deny">} [sessionToolPolicies] Built-in tool name to this chat's policy override.
+ * @property {AbortSignal|null} [signal] Cancels the turn: in-flight model, embedding and tool requests stop being awaited.
  */
 
 /**

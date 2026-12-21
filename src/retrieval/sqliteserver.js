@@ -3,6 +3,16 @@ const { randomBytes } = require("node:crypto");
 
 const MAX_OUTPUT = 64 * 1024 * 1024;
 
+// sqlite3's dot-command parser has its own quoting: inside double quotes a backslash escapes the next character, and
+// a doubled quote is not an escape. Paths with `\` or `"` must be escaped that way, and control characters would
+// end the command line, so they are refused.
+function dotCommandArgument(value) {
+  if (typeof value !== "string" || value.split("").some(character => character < " " || character === "\x7f")) {
+    throw new Error("Invalid SQLite extension path.");
+  }
+  return `"${value.replace(/[\\"]/g, "\\$&")}"`;
+}
+
 // One long-lived sqlite3 CLI process per database. Requests are serialized over stdin and delimited by a sentinel line.
 // Any failing statement makes `-bail` exit the process, which rejects the request; the next request starts a fresh one.
 class SQLiteServer {
@@ -14,6 +24,8 @@ class SQLiteServer {
     this.child = null;
     this.startedAt = 0;
     this.requests = 0;
+    // Set once this process has created the persistent tables, so later requests skip the DDL.
+    this.schemaReady = false;
     this.queue = Promise.resolve();
     this.current = null;
     this.stderr = "";
@@ -25,11 +37,10 @@ class SQLiteServer {
   }
   start() {
     if (this.child) return;
-    // Properly escape the extension path for use in sqlite3 .load command
-    const escapedPath = this.extension.replace(/"/g, '""');
-    const child = spawn(this.cli, ["-batch", "-bail", "-json", "-cmd", ".timeout 5000", "-cmd", `.load "${escapedPath}"`, this.databasePath], { windowsHide: true });
+    const child = spawn(this.cli, ["-batch", "-bail", "-json", "-cmd", ".timeout 5000", "-cmd", `.load ${dotCommandArgument(this.extension)}`, this.databasePath], { windowsHide: true });
     this.child = child;
     this.startedAt = Date.now();
+    this.schemaReady = false;
     this.stderr = "";
     this.output = "";
     this.setRef(false);
@@ -50,14 +61,16 @@ class SQLiteServer {
   }
   onData(child, data) {
     if (child !== this.child) return;
+    const marker = `${this.sentinel}\n`;
+    // Only the new tail can complete the marker, so earlier output is not rescanned for every chunk.
+    const searchFrom = Math.max(0, this.output.length - marker.length + 1);
     this.output += data;
     if (this.output.length > MAX_OUTPUT) {
       this.settle(new Error("SQLite output exceeds 64 MiB."));
       this.stop();
       return;
     }
-    const marker = `${this.sentinel}\n`;
-    const end = this.output.indexOf(marker);
+    const end = this.output.indexOf(marker, searchFrom);
     if (end === -1) return;
     const result = this.output.slice(0, end);
     this.output = this.output.slice(end + marker.length);

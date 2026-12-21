@@ -67,6 +67,25 @@ test("queue runs in order and captures full input, active file, skill and conver
   assert.deepEqual(session.queue, []);
 });
 
+test("Stop cancels the running turn, releases pending prompts and leaves a retryable job", async () => {
+  let signal;
+  const { session } = setup(async (_question, request) => {
+    signal = request.signal;
+    await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+  });
+  assert.equal(await session.send("question"), true);
+  await until(() => signal !== undefined);
+  assert.equal(signal.aborted, false);
+  const permission = session.requestToolPermission({ toolName: "vault_read_file", args: {} });
+  session.stop();
+  assert.equal(signal.aborted, true);
+  assert.equal(await permission, false);
+  await until(() => session.queue[0]?.status === "failed" && !session.busy);
+  assert.match(session.queue[0].error, /Chat cancelled\. Retry/);
+  assert.equal(session.abortController, null);
+  session.stop();
+});
+
 test("failure pauses later jobs until explicit retry or removal", async () => {
   let calls = 0;
   const { session } = setup(async () => { if (++calls === 1) throw Error("offline"); return "ok"; });

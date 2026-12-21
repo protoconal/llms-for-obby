@@ -12,7 +12,7 @@ class ModelClient {
   get limitWarnings() { return this.modelLimits.warnings; }
   limits(kind, onLimitWarning = null) { return this.modelLimits.discover(kind, onLimitWarning); }
   chatBudget(onLimitWarning = null) { return this.modelLimits.chatBudget(onLimitWarning); }
-  embed(texts, inputType = "document") { return this.embeddings.embed(texts, inputType); }
+  embed(texts, inputType = "document", options = {}) { return this.embeddings.embed(texts, inputType, options); }
   chat(messages, options = {}) { return runChat(this.settings, this.modelLimits, messages, options); }
 }
 

@@ -1,4 +1,4 @@
-const { LOOPBACK_HOSTS } = require("../shared/constants");
+const { isLoopbackHost } = require("../shared/loopback");
 
 // The MCP SDK, its schema tables and undici are large; they load only when a server is first contacted.
 let loaded = null;
@@ -110,7 +110,7 @@ function validateUrl(value) {
     throw failure("INVALID_URL", "Invalid MCP URL");
   }
   const host = url.hostname;
-  const loopback = LOOPBACK_HOSTS.includes(host);
+  const loopback = isLoopbackHost(host);
   if (url.username || url.password || (url.protocol !== "https:" && !(url.protocol === "http:" && loopback))) {
     throw failure("INVALID_URL", "MCP URL must use HTTPS except on loopback");
   }

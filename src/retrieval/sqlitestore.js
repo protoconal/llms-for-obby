@@ -1,4 +1,6 @@
 const { sqliteManager } = require("./sqliteserver");
+const { verifyBinary } = require("./binary-integrity");
+const { sqliteAddonStatus } = require("./addon-release");
 const { CollectionMismatchError, signatureOf, describeEmbedding } = require("./collection-signature");
 
 function sqlText(value) {
@@ -36,31 +38,40 @@ class SQLiteStore {
     this.signatureValue = signatureOf(settings);
     this.signature = sqlText(this.signatureValue);
   }
-  // Prefer a sqlite3 binary shipped in <plugin>/bin, falling back to PATH.
+  // Prefer a sqlite3 binary shipped in <plugin>/bin, falling back to PATH. A bundled binary runs only when
+  // bin-checksums.json lists it with a matching SHA-256 (a mismatch is an error, not a silent fallback).
   cliPath() {
     const path = require("node:path"), fs = require("node:fs");
-    const bundled = path.join(path.dirname(this.databasePath), "bin", process.platform === "win32" ? "sqlite3.exe" : "sqlite3");
-    const cli = fs.existsSync(bundled) ? bundled : "sqlite3";
+    const pluginDir = path.dirname(this.databasePath);
+    const bundled = path.join(pluginDir, "bin", process.platform === "win32" ? "sqlite3.exe" : "sqlite3");
+    const cli = fs.existsSync(bundled) && verifyBinary(pluginDir, bundled) === "verified" ? bundled : "sqlite3";
     return forwardSlashes(cli);
   }
   // Prefer a vec0 extension shipped in <plugin>/bin, then resolve sqlite-vec from the plugin folder, then fall back to normal resolution.
+  // Extensions inside the plugin folder are checked against bin-checksums.json before they are loaded.
   extensionPath() {
     const path = require("node:path"), fs = require("node:fs");
+    const pluginDir = path.dirname(this.databasePath);
     const suffix = process.platform === "win32" ? "dll" : process.platform === "darwin" ? "dylib" : "so";
-    const bundled = path.join(path.dirname(this.databasePath), "bin", `vec0.${suffix}`);
+    const bundled = path.join(pluginDir, "bin", `vec0.${suffix}`);
     let extension;
-    if (fs.existsSync(bundled)) {
+    if (fs.existsSync(bundled) && verifyBinary(pluginDir, bundled) === "verified") {
       extension = bundled;
     } else {
       try {
         const { createRequire } = require("node:module");
-        extension = createRequire(path.join(path.dirname(this.databasePath), "main.js"))("sqlite-vec").getLoadablePath();
+        extension = createRequire(path.join(pluginDir, "main.js"))("sqlite-vec").getLoadablePath();
       } catch (first) {
         try { extension = require("sqlite-vec").getLoadablePath(); }
         catch {
-          throw new Error(`sqlite-vec extension unavailable: ${first.message}. Install it in ${path.dirname(this.databasePath)} with "npm ci --omit=dev", or use a release zip. See setup instructions.`, { cause: first });
+          const addon = sqliteAddonStatus(pluginDir);
+          const remedy = addon.needed
+            ? `Download ${addon.asset} from ${addon.url} and unzip it into ${path.dirname(pluginDir)}, or install sqlite-vec in ${pluginDir} with "npm ci --omit=dev".`
+            : `Install it in ${pluginDir} with "npm ci --omit=dev".`;
+          throw new Error(`sqlite-vec extension unavailable: ${first.message}. ${remedy} See setup instructions.`, { cause: first });
         }
       }
+      verifyBinary(pluginDir, extension);
     }
     if (/[\r\n]/.test(extension)) throw new Error("Invalid sqlite-vec installation path.");
     return forwardSlashes(extension);
@@ -71,15 +82,16 @@ class SQLiteStore {
   // Starts the background process now rather than on the first query.
   start() { this.server().start(); }
   async execute(sql, guard = true) {
-    const schema = `
+    const server = this.server();
+    // The persistent tables are created once per sqlite3 process; the temporary guard is per request.
+    const schema = (server.schemaReady ? "" : `
       CREATE TABLE IF NOT EXISTS collections (name TEXT PRIMARY KEY, signature TEXT NOT NULL, dimensions INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS chunks (collection TEXT NOT NULL, id TEXT NOT NULL, path TEXT NOT NULL, text TEXT NOT NULL, embedding TEXT NOT NULL, PRIMARY KEY(collection, id));
-    ` + (guard ? `
+    `) + (guard ? `
       DROP TABLE IF EXISTS temp.collection_guard;
       CREATE TEMP TABLE collection_guard (ok INTEGER CHECK(ok=1));
       INSERT INTO collection_guard SELECT CASE WHEN signature=${this.signature} THEN 1 ELSE 0 END FROM collections WHERE name=${this.collection};
     ` : "");
-    const server = this.server();
     let output;
     try { output = await server.run(schema + sql); }
     catch (error) {
@@ -88,6 +100,7 @@ class SQLiteStore {
       if (/^Unable to start|^SQLite output exceeds|^SQLite server was stopped/.test(error.message)) throw error;
       throw new Error(`SQLite operation failed: ${message || error.message}`, { cause: error });
     }
+    server.schemaReady = true;
     try { return output.trim() ? JSON.parse(output) : []; }
     catch { throw new Error("SQLite returned invalid JSON."); }
   }

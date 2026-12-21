@@ -18,17 +18,42 @@ function memoryChunk(path, text, v) {
 }
 const serializeVectors = (_key, value) => value instanceof Float32Array ? encodeVector(value) : value;
 
-// Replaces each persisted base64 vector with its in-memory form; repeated paths share one string.
+class DamagedIndexError extends Error {
+  constructor(reason) {
+    super(`The built-in index file is damaged (${reason}). Use Reset collection on the Storage tab, then index the vault again.`);
+    this.name = "DamagedIndexError";
+  }
+}
+
+// Replaces each persisted base64 vector with its in-memory form; repeated paths share one string. Collections and
+// chunk tables have no prototype, so a collection or chunk ID such as "__proto__" or "constructor" is just a key.
+// Throws DamagedIndexError instead of silently dropping anything that does not have the expected shape.
 function hydrate(data) {
   const paths = new Map();
-  for (const collection of Object.values(data.collections)) {
-    if (!collection || typeof collection.chunks !== "object") continue;
+  const collections = Object.create(null);
+  for (const [name, collection] of Object.entries(data.collections)) {
+    if (!collection || typeof collection !== "object" || typeof collection.signature !== "string" ||
+        !Number.isSafeInteger(collection.dimensions) || collection.dimensions < 0 ||
+        !collection.chunks || typeof collection.chunks !== "object" || Array.isArray(collection.chunks)) {
+      throw new DamagedIndexError(`collection "${name}" is malformed`);
+    }
+    const chunks = Object.create(null);
     for (const [id, chunk] of Object.entries(collection.chunks)) {
+      if (!chunk || typeof chunk.path !== "string" || typeof chunk.text !== "string" || typeof chunk.v !== "string") {
+        throw new DamagedIndexError(`chunk "${id}" is malformed`);
+      }
+      const vector = decodeVector(chunk.v);
+      if (!vector.length || (collection.dimensions && vector.length !== collection.dimensions) ||
+          vector.some(n => !Number.isFinite(n))) {
+        throw new DamagedIndexError(`chunk "${id}" has an invalid vector`);
+      }
       let path = paths.get(chunk.path);
       if (path === undefined) paths.set(chunk.path, path = chunk.path);
-      collection.chunks[id] = memoryChunk(path, chunk.text, decodeVector(chunk.v));
+      chunks[id] = memoryChunk(path, chunk.text, vector);
     }
+    collections[name] = { signature: collection.signature, dimensions: collection.dimensions, chunks };
   }
+  data.collections = collections;
 }
 
 const FILES = new Map();
@@ -41,20 +66,30 @@ class LocalStore {
     this.collectionName = settings.collection;
     this.signatureValue = signatureOf(settings);
   }
-  // One shared in-memory copy per file so short-lived store instances see each other's writes.
-  async file() {
+  // One shared in-memory copy per file so short-lived store instances see each other's writes. A missing or
+  // unreadable file means an empty index; a readable file with the wrong contents is an error, unless `lenient`
+  // (used by reset) which replaces it.
+  async file({ lenient = false } = {}) {
     let entry = FILES.get(this.filePath);
     if (!entry) {
-      entry = { data: { collections: {} }, dirty: false, bytes: 0 };
-      try {
-        const raw = await this.adapter.read(this.filePath);
-        const parsed = JSON.parse(raw);
-        if (parsed && parsed.collections && typeof parsed.collections === "object") {
+      entry = { data: { collections: Object.create(null) }, dirty: false, bytes: 0 };
+      let raw = null;
+      try { raw = await this.adapter.read(this.filePath); }
+      catch (_) { /* a missing or unreadable file means an empty index */ }
+      if (raw !== null) {
+        try {
+          const parsed = JSON.parse(raw);
+          if (!parsed || !parsed.collections || typeof parsed.collections !== "object" || Array.isArray(parsed.collections)) {
+            throw new DamagedIndexError("unexpected contents");
+          }
           hydrate(parsed);
           entry.data = parsed;
+          entry.bytes = Buffer.byteLength(raw);
+        } catch (error) {
+          if (!lenient) throw error instanceof DamagedIndexError ? error : new DamagedIndexError("not valid JSON");
+          entry.dirty = true;
         }
-        entry.bytes = Buffer.byteLength(raw);
-      } catch (_) { /* a missing or unreadable file means an empty index */ }
+      }
       FILES.set(this.filePath, entry);
     }
     return entry;
@@ -65,7 +100,7 @@ class LocalStore {
     if (c && c.signature !== this.signatureValue) {
       throw new CollectionMismatchError();
     }
-    if (!c && create) c = entry.data.collections[this.collectionName] = { signature: this.signatureValue, dimensions: 0, chunks: {} };
+    if (!c && create) c = entry.data.collections[this.collectionName] = { signature: this.signatureValue, dimensions: 0, chunks: Object.create(null) };
     return { entry, c };
   }
   async list() {
@@ -143,7 +178,7 @@ class LocalStore {
     return result;
   }
   async reset() {
-    const entry = await this.file();
+    const entry = await this.file({ lenient: true });
     delete entry.data.collections[this.collectionName];
     entry.dirty = true;
     await this.flush();
@@ -155,4 +190,4 @@ function releaseLocalStores() {
   for (const [path, entry] of FILES) if (!entry.dirty) FILES.delete(path);
 }
 
-module.exports = { LocalStore, releaseLocalStores };
+module.exports = { DamagedIndexError, LocalStore, releaseLocalStores };

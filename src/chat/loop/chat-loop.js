@@ -1,7 +1,7 @@
 const { annotateFileSources } = require("../../policy/pii-scan");
 const { DEFAULT_PII_RULES, validatePiiRules } = require("../../policy/pii-rules");
 const { checkToolCallPolicy } = require("../../policy/tool-policy");
-const { endpoint, jsonRequest, streamChatRequest, isOpenRouter } = require("../../models/http");
+const { endpoint, jsonRequest, streamChatRequest, isOpenRouter, isAbortError, abortError, requestOptionsFor } = require("../../models/http");
 const { estimatedTokens, positiveInteger } = require("../../models/limits");
 const { DEFAULT_MAX_TOOL_CALLS, SUBPLUGIN_SOURCE } = require("../../shared/constants");
 const { TOOL_DEFINITIONS, availableToolEntries, chatInputEstimate, toolArguments } = require("../../tools/tool-catalog");
@@ -169,11 +169,31 @@ async function decideToolCall(task, context) {
   return checkToolCallPolicy(settings, task.name, task.args, requestToolPermission);
 }
 
+const MAX_TOOL_ERROR_CHARS = 500;
+
+// Handler failures are reported to the model so it can retry or explain; approvals, privacy checks and
+// cancellation are not handler failures and still end the turn.
+function toolFailure(error) {
+  const message = String(error?.message ?? error).replace(/\s+/g, " ").slice(0, MAX_TOOL_ERROR_CHARS);
+  return JSON.stringify({ error: message || "Tool failed." });
+}
+
+async function runHandler(signal, run) {
+  try {
+    return { content: await run(), failed: false };
+  } catch (error) {
+    if (signal?.aborted) throw isAbortError(error) ? error : abortError("Chat cancelled.");
+    if (isAbortError(error)) throw error;
+    return { content: toolFailure(error), failed: true };
+  }
+}
+
 async function runToolCall(task, context) {
   const { options, approveExternalArguments, externalPolicy } = context;
   const external = task.tool.external;
   let content;
   let sources = [];
+  let failed = false;
   if (external) {
     await approveExternalArguments(task);
     if (!task.tool.available()) {
@@ -182,21 +202,23 @@ async function runToolCall(task, context) {
     if (task.tool.policy() !== externalPolicy) {
       throw new Error(`${externalLabels(external).origin} tool policy changed; request the tool again.`);
     }
-    content = await task.tool.execute(task.args);
+    ({ content, failed } = await runHandler(options.signal, () => task.tool.execute(task.args)));
     if (typeof content !== "string") throw new Error(`Tool handler returned invalid results: ${task.name}.`);
   } else if (task.tool.interactive) {
     content = task.tool.format(await options[task.tool.option](task.args));
   } else {
     const handler = options[task.tool.option];
     if (typeof handler !== "function") throw new Error(`Tool handler is unavailable: ${task.name}.`);
-    const result = await handler(task.args);
-    if (result && typeof result === "object" && typeof result.content === "string" && Array.isArray(result.sources)) {
+    const outcome = await runHandler(options.signal, () => handler(task.args));
+    failed = outcome.failed;
+    const result = outcome.content;
+    if (!failed && result && typeof result === "object" && typeof result.content === "string" && Array.isArray(result.sources)) {
       content = result.content;
       sources = result.sources;
     } else content = result;
     if (typeof content !== "string") throw new Error(`Tool handler returned invalid results: ${task.name}.`);
   }
-  return { content, sources };
+  return { content, sources, failed };
 }
 
 // Runs one chat turn, executing any tool calls the model requests until it returns text.
@@ -206,7 +228,15 @@ async function runChat(settings, limitsTracker, messages, options = {}) {
     requestToolPermission = null, onToolPolicyDecision = null, onToolResult = null,
     onSensitiveContent = null, onSensitiveContentAutoAction = null, requestExternalToolPermission = null, onContextEvent = null,
     onExternalSensitiveContent = null, enforceBudget = false, silencedPiiRules = new Map(), notePiiActions = new Map(),
-    sessionToolPolicies = new Map() } = options;
+    sessionToolPolicies = new Map(), signal = null } = options;
+  const messageSizes = new WeakMap();
+  // Messages are never mutated once added (redaction replaces them), so their size is measured once.
+  const messageEstimate = message => {
+    if (message === null || typeof message !== "object") return estimatedTokens(JSON.stringify(message ?? {}));
+    let size = messageSizes.get(message);
+    if (size === undefined) messageSizes.set(message, size = estimatedTokens(JSON.stringify(message)));
+    return size;
+  };
   const s = settings;
   const piiRules = privacyRules(s, options.externalTools);
   const maxTokens = positiveInteger(s.chatMaxTokens) || 0;
@@ -226,14 +256,14 @@ async function runChat(settings, limitsTracker, messages, options = {}) {
     onBeforePrivacyScan, onSensitiveContent, onSensitiveContentAutoAction, onExternalSensitiveContent
   });
   while (true) {
+    if (signal?.aborted) throw abortError("Chat cancelled.");
     const available = availableToolEntries(options);
     const tools = available.length && (bypassToolCallLimit || toolCount < maxToolCalls)
       ? available.map(tool => tool.definition) : undefined;
     if (budget !== null && chatInputEstimate(conversation, tools ? options : {}) > budget) {
       throw new Error("Chat input exceeds the estimated prompt budget; reduce the context or increase the configured context limit. No content was omitted.");
     }
-    const estimate = conversation.reduce((sum, message) =>
-      sum + estimatedTokens(JSON.stringify(message ?? {})), 0);
+    const estimate = conversation.reduce((sum, message) => sum + messageEstimate(message), 0);
     if (limits?.promptTokens && estimate > limits.promptTokens) {
       throw new Error(`Chat input may exceed the published ${limits.promptTokens}-token per-request prompt limit; its UTF-8 byte-based estimate is ${estimate} bytes, not an exact token count.`);
     }
@@ -267,13 +297,14 @@ async function runChat(settings, limitsTracker, messages, options = {}) {
       });
     }
     let result;
+    const requestOptions = requestOptionsFor(s, signal);
     try {
       result = streaming
         ? await streamChatRequest(requestUrl, payload, s.chatKey, ollama, delta => {
             if (delta.reasoning && typeof onReasoning === "function") onReasoning(delta.reasoning, { streaming: true });
             if (delta.content && typeof onStreamContent === "function") onStreamContent(delta.content);
-          })
-        : await jsonRequest(requestUrl, "POST", payload, s.chatKey);
+          }, requestOptions)
+        : await jsonRequest(requestUrl, "POST", payload, s.chatKey, requestOptions);
     } catch (error) {
       if (typeof onContextEvent === "function") await onContextEvent({ type: "request-failed", error: error.message });
       throw error;
@@ -346,7 +377,8 @@ async function runChat(settings, limitsTracker, messages, options = {}) {
         content = executed.content;
         sources = executed.sources;
         if (typeof onToolResult === "function") {
-          const failed = typeof task.tool.resultIsError === "function" && task.tool.resultIsError(content);
+          const failed = executed.failed ||
+            (typeof task.tool.resultIsError === "function" && task.tool.resultIsError(content));
           await onToolResult({ status: failed ? "failed" : "success" });
         }
       }

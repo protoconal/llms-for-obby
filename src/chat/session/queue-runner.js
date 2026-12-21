@@ -1,9 +1,11 @@
 const { Notice } = require("obsidian");
 const { diagnostic, failureDetails } = require("../../shared/diagnostics");
 const { MESSAGE_LIMIT, createAttachment } = require("./chat-attachments");
+const { isAbortError } = require("../../models/http");
 
 function clearActivity(session) {
   session.busy = false;
+  session.abortController = null;
   session.toolActivity = "";
   session.streamingReasoning = "";
   session.streamingContent = "";
@@ -18,6 +20,7 @@ async function processQueue(session) {
     while (!session.busy && !session.storageError && session.queue[0] && session.queue[0].status === "queued") {
       const job = session.queue[0];
       session.busy = true;
+      const controller = session.abortController = new AbortController();
       await session.exclusive(async () => {
         job.status = "running";
         if (!job.started) {
@@ -69,7 +72,8 @@ async function processQueue(session) {
             attachmentPaths: job.attachments || [],
             silencedPiiRules: session.silencedPiiRules,
             notePiiActions: session.notePiiActions,
-            sessionToolPolicies: session.sessionToolPolicies
+            sessionToolPolicies: session.sessionToolPolicies,
+            signal: controller.signal
           }, {
             capabilities: {
               askUser: tools ? question => session.askQuestion(question, interactions) : null,
@@ -152,8 +156,9 @@ async function processQueue(session) {
         }
       } catch (error) {
         diagnostic("Chat failed; see chat or API error for details", failureDetails(error), true);
+        const cancelled = isAbortError(error);
         await session.exclusive(async () => {
-          job.status = "failed"; job.error = error.message;
+          job.status = "failed"; job.error = cancelled ? "Chat cancelled. Retry to run it again." : error.message;
           await session.persistQuietly();
         });
       }

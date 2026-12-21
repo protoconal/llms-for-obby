@@ -88,11 +88,44 @@ function runLocalTool(command, args, input) {
   });
 }
 
+const ocrCache = new WeakMap();
+const OCR_CACHE_CHARS = 32 * 1024 * 1024;
+
+// Extracted PDF and image text, keyed by path and the file's modified time and size, so repeated searches, reads and
+// indexing runs do not run OCR on the same unchanged file again. Bounded by total characters; oldest entries go first.
+function cachedExtraction(vault, file) {
+  const entry = ocrCache.get(vault)?.entries.get(file.path);
+  return entry && file.stat && entry.mtime === file.stat.mtime && entry.size === file.stat.size ? entry.text : undefined;
+}
+
+function rememberExtraction(vault, file, text) {
+  if (!file.stat || text.length > OCR_CACHE_CHARS) return;
+  let cache = ocrCache.get(vault);
+  if (!cache) ocrCache.set(vault, cache = { entries: new Map(), chars: 0 });
+  const previous = cache.entries.get(file.path);
+  if (previous) { cache.chars -= previous.text.length; cache.entries.delete(file.path); }
+  cache.entries.set(file.path, { mtime: file.stat.mtime, size: file.stat.size, text });
+  cache.chars += text.length;
+  for (const [path, entry] of cache.entries) {
+    if (cache.chars <= OCR_CACHE_CHARS) break;
+    cache.chars -= entry.text.length;
+    cache.entries.delete(path);
+  }
+}
+
 async function extractFileText(vault, file) {
   const extension = (file.extension || file.path.split(".").pop()).toLowerCase();
   if (extension === "md") return vault.cachedRead(file);
   if (!BINARY_EXTENSIONS.has(extension)) throw new Error("Unsupported file type for text extraction.");
   if (file.stat?.size > MAX_BYTES) throw new Error("File exceeds the 64 MiB text extraction limit.");
+  const cached = cachedExtraction(vault, file);
+  if (cached !== undefined) return cached;
+  const text = await extractBinaryText(vault, file, extension);
+  rememberExtraction(vault, file, text);
+  return text;
+}
+
+async function extractBinaryText(vault, file, extension) {
   const bytes = Buffer.from(await vault.readBinary(file));
   if (bytes.length > MAX_BYTES) throw new Error("File exceeds the 64 MiB text extraction limit.");
   const settings = ocrSettings.get(vault);

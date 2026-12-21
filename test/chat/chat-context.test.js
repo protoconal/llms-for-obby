@@ -91,7 +91,9 @@ test("attachment reads require approval and are restricted to attached note path
   assert.equal(reads, 1);
   requested = "private.md";
   h.requests = [];
-  await assert.rejects(answer(async () => true), /not attached/);
+  assert.equal(await answer(async () => true), "done");
+  assert.deepEqual(JSON.parse(JSON.parse(h.requests[1].body).messages.at(-1).content),
+    { error: "The requested note is not attached to this message." });
   assert.equal(reads, 1);
 });
 
@@ -313,8 +315,9 @@ test("vault file reads require approval and reject archived notes", async () => 
   h.respond = () => ({ status: 200, json: { message: h.requests.length === 1
     ? { role: "assistant", tool_calls: [call(archive.path, "a")] }
     : { role: "assistant", content: "done" } } });
-  await assert.rejects(plugin.answer("read it", { contextMode: "none" },
-    { capabilities: { requestToolPermission: async () => true } }), /unavailable/i);
+  assert.equal(await plugin.answer("read it", { contextMode: "none" },
+    { capabilities: { requestToolPermission: async () => true } }), "done");
+  assert.match(JSON.parse(JSON.parse(h.requests[1].body).messages.at(-1).content).error, /unavailable/i);
   assert.equal(reads, 0);
 });
 

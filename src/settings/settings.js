@@ -12,6 +12,13 @@ const { mcpClientPanel } = require("./mcp-panel");
 const { privacyPanel } = require("./privacy-panel");
 const { saveSetting } = require("./save-setting");
 const { addPolicyOptions } = require("./controls");
+const { secureStorageAvailable } = require("./secrets");
+const { isLoopbackHost } = require("../shared/loopback");
+
+function safeHostname(url) {
+  try { return new URL(url).hostname; }
+  catch { return ""; }
+}
 
 const TABS = [
   ["chat", "Chat"],
@@ -117,6 +124,7 @@ class LLMSettings extends PluginSettingTab {
     this.testConnection(el, "chat");
     new Setting(el).setName("Chat").setHeading();
     this.number(el, "Max reply tokens", "Caps chat reply length; 0 leaves it to the provider.", "chatMaxTokens", true);
+    this.number(el, "Request timeout (seconds)", "How long a chat, embedding or model-list request may run before it is cancelled (for streaming, how long it may stay silent). Default 600; 0 disables the timeout.", "requestTimeoutSeconds", true);
     this.number(el, "Chat context tokens", "Context window for compaction; 0 uses published metadata when available. Set this to the actual configured window for Ollama or other providers without metadata.", "chatContextTokens", true);
     this.toggle(el, "Silence request limit warnings",
       "Hide Request limit notices in chat transcripts. Warnings are still logged to the developer console.",
@@ -154,6 +162,13 @@ class LLMSettings extends PluginSettingTab {
     this.text(el, "Collection", "Use a separate collection for each vault and embedding model.", "collection");
     if (plugin.settings.vectorStore === "chroma") {
       this.text(el, "ChromaDB URL", "ChromaDB v2 server URL.", "chromaUrl");
+      this.text(el, "ChromaDB token", secureStorageAvailable(plugin.app)
+        ? "Optional bearer token for an authenticated server; stored in Obsidian's secret storage. Sent only over HTTPS or to a loopback host."
+        : "Optional bearer token for an authenticated server. This Obsidian version has no secret storage (needs 1.11.4 or later), so it is stored unencrypted in plugin data. Sent only over HTTPS or to a loopback host.",
+      "chromaToken", true);
+      if (/^http:/i.test(plugin.settings.chromaUrl) && !isLoopbackHost(safeHostname(plugin.settings.chromaUrl))) {
+        el.createDiv({ cls: "llms-notice", text: "This ChromaDB URL uses plain HTTP to a non-loopback host, so note text sent for indexing and search is not encrypted in transit. Use HTTPS if the network is not fully trusted." });
+      }
       this.text(el, "ChromaDB tenant", "Existing tenant name.", "chromaTenant");
       this.text(el, "ChromaDB database", "Existing database name.", "chromaDatabase");
     } else if (plugin.settings.vectorStore === "sqlite") {

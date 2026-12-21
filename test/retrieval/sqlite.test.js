@@ -191,5 +191,12 @@ test("SQLiteStore prefers a bundled vec0 extension in <plugin>/bin before node_m
   const bundled = path.join(dir, "bin", `vec0.${suffix}`);
   fs.mkdirSync(path.dirname(bundled), { recursive: true });
   fs.writeFileSync(bundled, "");
+  // Without a checksum manifest the bundled file is not trusted, so resolution falls back to node_modules.
+  assert.equal(store.extensionPath(), fallback);
+  fs.writeFileSync(path.join(dir, "bin-checksums.json"), JSON.stringify({
+    files: { [`bin/vec0.${suffix}`]: require("node:crypto").createHash("sha256").update("").digest("hex") }
+  }));
   assert.equal(store.extensionPath(), process.platform === "win32" ? bundled.replace(/\\/g, "/") : bundled);
+  fs.writeFileSync(bundled, "tampered");
+  assert.throws(() => store.extensionPath(), /failed its SHA-256 integrity check/);
 });

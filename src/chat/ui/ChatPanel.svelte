@@ -626,6 +626,7 @@
         </div>
         <div class="send-actions">
           <span class="character-count">{draft.length} / {MESSAGE_LIMIT}</span>
+          {#if state.busy}<button class="stop" title="Cancel the running request" onclick={() => session.stop()}>Stop</button>{/if}
           <button class="send" disabled={submitting || state.loading || state.storageError || (!draft.trim() && !attachments.length) || attachments.some(item => !item.path)} onclick={submit}>{state.busy || state.queue.length ? "Queue" : "Send"}</button>
         </div>
       </div>

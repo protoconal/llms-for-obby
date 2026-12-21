@@ -104,6 +104,15 @@ CI also runs CodeQL (`codeql.yml`), `npm audit --omit=dev --audit-level=high` (`
 5. Generate a wiki page.
 6. Rename or delete a note, reindex and verify old results are gone.
 
+## Releasing
+
+Releases are built from a version tag and published in two steps, so they can be checked before launch:
+
+1. Set the same version in `manifest.json`, `package.json` and `package-lock.json`, merge, then push a tag such as `v1.2.3`. The **bundle** workflow checks the versions agree (`scripts/check-release-version.js`), lints, tests, builds each platform bundle and creates a **draft** release containing the zips and a `SHA256SUMS` file, with build provenance attested by GitHub. Each platform's `main.js` is built after its binaries are collected: `scripts/write-bin-checksums.js` writes `bin-checksums.json` and the manifest hash is compiled in through `LLMS_BIN_MANIFEST_SHA256` (see `esbuild.config.mjs` and `src/retrieval/binary-integrity.js`).
+2. Review the draft (download a zip, try it in a vault), then run the **publish-release** workflow with the tag. It re-checks the versions, requires the release to still be a draft, verifies `SHA256SUMS` and every zip's attestation, and only then publishes. Give the `release` environment required reviewers in the repository settings to make this an approved step.
+
+All workflow actions are pinned to full commit SHAs (a test enforces it); update the SHA and the version comment together.
+
 ## Live OpenRouter tests
 
 `test/models/openrouter.live.js` calls OpenRouter chat and embeddings with tiny token caps. It is skipped without `OPENROUTER_API_KEY`.

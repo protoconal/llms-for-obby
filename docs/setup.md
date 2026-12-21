@@ -2,6 +2,8 @@
 
 For local development, copy `.env.example` to `.env` and set `OPENROUTER_API_KEY`. The recommended cheap chat model is `google/gemma-3-4b-it`. `.env` is git-ignored; do not commit API keys. OpenRouter chat and embedding requests add `provider.zdr: true`.
 
+Environment keys are a runtime-only testing convenience: they are used automatically but never written to `data.json` or to Obsidian's secret storage. Each is applied only to the endpoint it was meant for. `LLM_CHAT_KEY` / `LLM_EMBEDDING_KEY` apply to the provider whose URL equals `LLM_CHAT_URL` / `LLM_EMBEDDING_URL` (or, when no URL variable is set, to a loopback server such as Ollama), and `OPENROUTER_API_KEY` applies to OpenRouter providers. A key saved on a provider in the settings always takes precedence. Keys you enter in **Providers** are stored in Obsidian's secret storage (Obsidian 1.11.4 or later); older versions keep them unencrypted in the plugin data and the provider dialog says so. Existing plaintext keys move into secret storage the first time the plugin loads on a supported Obsidian version.
+
 1. Install and start [Ollama](https://ollama.com/) and pull a chat model and an embedding model, for example `ollama pull llama3.2` and `ollama pull nomic-embed-text`.
 2. Run `npm ci && npm run build`, or download a release zip. Copy `manifest.json`, `main.js`, `re2.wasm` into `<vault>/.obsidian/plugins/llms-for-obsidian/`, then enable **LLMs for Obsidian** in Obsidian's Community plugins settings.
 3. The default **Built-in** vector store needs no setup. It keeps an exact cosine index in `vectors.json` in the plugin folder. Choose another store under Settings -> Storage if needed.
@@ -44,5 +46,11 @@ The server stores data in the `chroma-data` Docker volume:
 - `docker compose down -v` stops it and deletes the volume and index.
 
 The endpoint is unauthenticated and bound to host loopback. For Obsidian inside the devcontainer, use the devcontainer configuration described in [Development](development.md).
+
+For a ChromaDB server that requires authentication, enter its bearer token under Settings -> Storage -> **ChromaDB token**. It is kept in Obsidian's secret storage and sent only over HTTPS or to a loopback host; the plugin refuses to send it over plain HTTP to any other host. Plain HTTP to a non-loopback ChromaDB server (with or without a token) sends note text unencrypted, so the storage tab warns about it.
+
+## Request timeouts and cancelling
+
+Chat, embedding and model-list requests are cancelled after **Request timeout (seconds)** (Settings -> Chat; default 600, `0` disables). For streamed chat the limit applies to silence between chunks, not to the total time. The **Stop** button next to Send cancels the running chat turn and any approval prompt it is waiting for; the message stays in the queue as failed and can be retried. Disabling the plugin cancels in-flight work as well.
 
 Use **Test connection** in the Chat or Embeddings tab before indexing. Chat sends a short prompt with a 16-token reply cap; embeddings test document and query requests and report vector dimensions.

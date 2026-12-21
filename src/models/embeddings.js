@@ -1,5 +1,5 @@
 const { diagnostic } = require("../shared/diagnostics");
-const { endpoint, jsonRequest, isOpenRouter } = require("./http");
+const { endpoint, jsonRequest, isOpenRouter, requestOptionsFor } = require("./http");
 const { estimatedTokens } = require("./limits");
 const { EMBEDDING_BATCH_SIZE } = require("../shared/constants");
 
@@ -11,7 +11,7 @@ class EmbeddingClient {
     this.embeddingBatchLimit = EMBEDDING_BATCH_SIZE;
   }
 
-  async embed(texts, inputType = "document") {
+  async embed(texts, inputType = "document", { signal } = {}) {
     if (!texts.length) return [];
     const limits = await this.limits.discover("embedding");
     if (this.settings.embeddingProvider !== "ollama") {
@@ -37,7 +37,7 @@ class EmbeddingClient {
       }
       const batch = texts.slice(start, end);
       try {
-        vectors.push(...await this.embedBatch(batch, inputType));
+        vectors.push(...await this.embedBatch(batch, inputType, signal));
         start += batch.length;
       } catch (error) {
         const batchLimitError = error.status === 413 || (error.status === 400 &&
@@ -50,19 +50,20 @@ class EmbeddingClient {
     return vectors;
   }
 
-  async embedBatch(texts, inputType) {
+  async embedBatch(texts, inputType, signal) {
     const s = this.settings;
+    const options = requestOptionsFor(s, signal);
     let vectors;
     if (s.embeddingProvider === "ollama") {
       const result = await jsonRequest(endpoint(s.embeddingUrl, "/api/embed"), "POST",
-        { model: s.embeddingModel, input: texts, truncate: false }, s.embeddingKey);
+        { model: s.embeddingModel, input: texts, truncate: false }, s.embeddingKey, options);
       vectors = result.embeddings;
     } else {
       const openRouterZdr = isOpenRouter(s.embeddingUrl);
       const result = await jsonRequest(endpoint(s.embeddingUrl, "/embeddings"), "POST",
         { model: s.embeddingModel, input: texts,
           ...(/^(?:perplexity\/)?pplx-embed-v2-/.test(s.embeddingModel) && { input_type: inputType }),
-          ...(openRouterZdr && { provider: { zdr: true } }) }, s.embeddingKey);
+          ...(openRouterZdr && { provider: { zdr: true } }) }, s.embeddingKey, options);
       if (Array.isArray(result.data)) {
         const indexed = result.data.some(item => item && item.index !== undefined);
         if (indexed && (result.data.length !== texts.length ||

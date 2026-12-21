@@ -1,29 +1,12 @@
-const { isIP } = require("node:net");
 const { ALL_VAULT_CONTENT, DEFAULT_PII_RULES, validatePiiRules } = require("../policy/pii-rules");
 const { findSensitiveContent, summarizeSensitiveContent } = require("../policy/pii-scan");
 const { TOOL_DEFINITIONS } = require("../tools/tool-catalog");
 const { parseBaseUrl } = require("../models/http");
+const { isLoopbackHost } = require("../shared/loopback");
 
-function privateIpv4(address) {
-  const [a, b] = address.split(".").map(Number);
-  return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
-}
-
+// Same definition of "local" as API keys and MCP URLs use; LAN addresses count as remote.
 function isLocalEmbeddingEndpoint(base) {
-  const url = parseBaseUrl(base, "Embedding endpoint");
-  const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
-  if (host === "localhost" || host === "::1") return true;
-  const family = isIP(host);
-  if (family === 4) return privateIpv4(host);
-  if (family === 6) {
-    if (/^f[cd][0-9a-f]{2}:/.test(host)) return true;
-    const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(host);
-    if (mapped) {
-      const high = parseInt(mapped[1], 16), low = parseInt(mapped[2], 16);
-      return privateIpv4(`${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`);
-    }
-  }
-  return false;
+  return isLoopbackHost(parseBaseUrl(base, "Embedding endpoint").hostname);
 }
 
 async function approveEmbedding(settings, texts, source, requestApproval) {

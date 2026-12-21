@@ -37,7 +37,7 @@ test("release workflow creates missing releases and uploads assets", () => {
   assert.deepEqual(calls, [
     ["release", "view", "v1.0.0", "--repo", "owner/repo"],
     ["api", "-X", "POST", "repos/owner/repo/releases/generate-notes", "-f", "tag_name=v1.0.0", "--jq", ".body"],
-    ["release", "create", "v1.0.0", "--repo", "owner/repo", "--notes-file", "release-notes.md"],
+    ["release", "create", "v1.0.0", "--repo", "owner/repo", "--draft", "--notes-file", "release-notes.md"],
     ["release", "upload", "v1.0.0", "release/bundle.zip", "--repo", "owner/repo", "--clobber"]
   ]);
 });
@@ -56,4 +56,23 @@ test("release workflow propagates create and upload failures", () => {
   const upload = runRelease(true, "upload");
   assert.notEqual(upload.status, 0);
   assert.deepEqual(upload.calls.map(call => call[1]), ["view", "upload"]);
+});
+
+test("every workflow action is pinned to a full commit SHA", () => {
+  const directory = path.join(__dirname, "../../.github/workflows");
+  const unpinned = [];
+  for (const file of fs.readdirSync(directory)) {
+    for (const [, action] of fs.readFileSync(path.join(directory, file), "utf8").matchAll(/^\s*(?:-\s+)?uses:\s*(\S+)/gm)) {
+      if (!/@[0-9a-f]{40}$/.test(action)) unpinned.push(`${file}: ${action}`);
+    }
+  }
+  assert.deepEqual(unpinned, []);
+});
+
+test("releases are created as drafts and published only by the verifying workflow", () => {
+  assert.match(workflow, /gh release create .* --draft /);
+  const publish = fs.readFileSync(path.join(__dirname, "../../.github/workflows/publish-release.yml"), "utf8");
+  for (const step of ["check-release-version.js", "sha256sum -c SHA256SUMS", "gh attestation verify", "--draft=false"]) {
+    assert.ok(publish.includes(step), step);
+  }
 });

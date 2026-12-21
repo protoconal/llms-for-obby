@@ -1,20 +1,35 @@
-import { copyFileSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import esbuild from "esbuild";
 import sveltePlugin from "esbuild-svelte";
 
-const { id } = JSON.parse(readFileSync("manifest.json", "utf8"));
+// Release builds set LLMS_BIN_MANIFEST_SHA256 to the hash of bin-checksums.json so the plugin can authenticate the
+// checksum manifest for the binaries it runs (src/retrieval/binary-integrity.js).
+const manifestHash = process.env.LLMS_BIN_MANIFEST_SHA256;
+if (manifestHash !== undefined && !/^[0-9a-f]{64}$/.test(manifestHash)) {
+  throw new Error("LLMS_BIN_MANIFEST_SHA256 must be a lowercase SHA-256 hex digest.");
+}
 
-// re2-wasm locates re2.wasm from __dirname, which inside Obsidian is Obsidian's own electron.asar rather than the
-// plugin folder. Resolve it from the plugin folder when running in Obsidian; tests and Node keep using __dirname.
-const re2PluginDirectory = {
-  name: "re2-plugin-directory",
+// A single main.js serves every platform in the Community release, so its build can instead set
+// LLMS_BIN_MANIFEST_HASHES to a JSON object mapping "<process.platform>-<process.arch>" to that platform's manifest hash.
+let manifestHashes;
+if (process.env.LLMS_BIN_MANIFEST_HASHES !== undefined) {
+  manifestHashes = JSON.parse(process.env.LLMS_BIN_MANIFEST_HASHES);
+  const valid = manifestHashes && typeof manifestHashes === "object" && !Array.isArray(manifestHashes) &&
+    Object.entries(manifestHashes).every(([key, hash]) => /^(?:linux|darwin|win32)-(?:x64|arm64)$/.test(key) && /^[0-9a-f]{64}$/.test(hash));
+  if (!valid) throw new Error("LLMS_BIN_MANIFEST_HASHES must map platform-arch keys to lowercase SHA-256 hex digests.");
+}
+
+// The Community plugin installer delivers only main.js, manifest.json and styles.css, so re2.wasm is embedded in the
+// bundle instead of being read from beside it.
+const re2EmbeddedWasm = {
+  name: "re2-embedded-wasm",
   setup(build) {
     build.onLoad({ filter: /re2-wasm[\\/]build[\\/]wasm[\\/]re2\.js$/ }, args => {
-      const original = "scriptDirectory = __dirname + '/';";
+      const original = "var wasmBinary;";
       const source = readFileSync(args.path, "utf8");
-      if (!source.includes(original)) throw new Error("re2-wasm changed; update the plugin directory rewrite in esbuild.config.mjs.");
-      const pluginDirectory = `(() => { try { const a = globalThis.app; return a.vault.adapter.getBasePath() + "/" + a.vault.configDir + "/plugins/${id}"; } catch (_) { return __dirname; } })()`;
-      return { contents: source.replace(original, `scriptDirectory = ${pluginDirectory} + '/';`), loader: "js" };
+      if (source.split(original).length !== 2) throw new Error("re2-wasm changed; update the embedded wasm rewrite in esbuild.config.mjs.");
+      const wasm = readFileSync(args.path.replace(/re2\.js$/, "re2.wasm")).toString("base64");
+      return { contents: source.replace(original, () => `var wasmBinary = Buffer.from("${wasm}", "base64");`), loader: "js" };
     });
   }
 };
@@ -29,10 +44,12 @@ await esbuild.build({
   platform: "node",
   format: "cjs",
   external: ["obsidian", "sqlite-vec"],
+  define: {
+    ...(manifestHash && { __BIN_MANIFEST_SHA256__: JSON.stringify(manifestHash) }),
+    ...(manifestHashes && { __BIN_MANIFEST_HASHES__: JSON.stringify(manifestHashes) })
+  },
   conditions: ["svelte", "browser"],
   mainFields: ["svelte", "browser", "module", "main"],
-  plugins: [sveltePlugin({ compilerOptions: { css: "injected" } }), re2PluginDirectory],
+  plugins: [sveltePlugin({ compilerOptions: { css: "injected" } }), re2EmbeddedWasm],
   outfile: "main.js"
 });
-
-copyFileSync("node_modules/re2-wasm/build/wasm/re2.wasm", "re2.wasm");

@@ -2,6 +2,7 @@ const { Modal, Notice, Setting } = require("obsidian");
 const { randomUUID } = require("node:crypto");
 const { MODEL_KINDS, applyModelSelection, fetchProviderModels, validateProvider, modelChoiceValue, selectModel } = require("./model-providers");
 const { saveSetting } = require("./save-setting");
+const { clearProviderSecret, secureStorageAvailable } = require("./secrets");
 
 class DiscoverModelsModal extends Modal {
   constructor(app, plugin, provider, discovered, onSaved) {
@@ -119,7 +120,10 @@ class ProviderModal extends Modal {
         .setValue(provider.type).onChange(value => { provider.type = value; }));
     new Setting(this.contentEl).setName("Base URL").setDesc("Ollama root or OpenAI-compatible API base, including /v1. Changing an active embedding endpoint requires a new collection and reindex.")
       .addText(text => text.setValue(provider.url).onChange(value => { provider.url = value.trim(); }));
-    new Setting(this.contentEl).setName("API key").setDesc("Optional bearer token; stored unencrypted in plugin data.")
+    new Setting(this.contentEl).setName("API key")
+      .setDesc(secureStorageAvailable(this.app)
+        ? "Optional bearer token; stored in Obsidian's secret storage, not in the vault."
+        : "Optional bearer token. This Obsidian version has no secret storage (needs 1.11.4 or later), so it is stored unencrypted in plugin data inside the vault.")
       .addText(text => {
         text.inputEl.type = "password";
         text.setValue(provider.key).onChange(value => { provider.key = value.trim(); });
@@ -195,6 +199,7 @@ function providersTab(el, plugin, refresh) {
         new Notice(`Provider not removed: ${error.message}`, 10000);
         return;
       }
+      clearProviderSecret(plugin.app, provider);
       refresh();
     }));
   }

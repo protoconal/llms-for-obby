@@ -108,6 +108,7 @@
 .llms-rules-table .is-invalid { border-color: var(--text-error); }
 .llms-rules-table .llms-rule-status { color: var(--text-error); font-size: var(--font-ui-smaller); }
 .llms-rules-table .llms-rule-status:empty { display: none; }
+.llms-model-picker-list { max-height: 360px; overflow-y: auto; margin: 8px 0; padding-right: 4px; border-top: 1px solid var(--background-modifier-border); border-bottom: 1px solid var(--background-modifier-border); }
 .llms-rules-table .llms-rule-actions { text-align: right; }
 .llms-rules-table .llms-rules-empty { color: var(--text-muted); text-align: center; }
 .llms-rules-table .llms-rule-targets {

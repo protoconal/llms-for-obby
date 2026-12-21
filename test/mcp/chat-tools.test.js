@@ -168,6 +168,13 @@ test("changed server addresses cannot be displayed as the destination of an exis
   await h.manager.close();
 });
 
+test("the running local MCP endpoint is not exposed back to chat as duplicate tools", async () => {
+  const s = settings();
+  const h = await setup(s);
+  assert.deepEqual(mcpChatTools(s, h.manager, s.mcpServers[0].url), []);
+  await h.manager.close();
+});
+
 test("MCP arguments accept exactly 8 KiB and reject larger JSON without truncation", async () => {
   const s = settings();
   const h = await setup(s);

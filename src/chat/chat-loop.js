@@ -1,4 +1,4 @@
-const { annotateFileSources, checkToolCallPolicy, DEFAULT_PII_RULES, findSensitiveContent, summarizeSensitiveContent, validatePiiRules } = require("../policy/tool-policy");
+const { annotateFileSources, checkToolCallPolicy, DEFAULT_PII_RULES, findSensitiveContent, redactSensitiveContent, summarizeSensitiveContent, validatePiiRules } = require("../policy/tool-policy");
 const { endpoint, jsonRequest, isOpenRouter } = require("../models/http");
 const { estimatedTokens, positiveInteger } = require("../models/limits");
 const { DEFAULT_MAX_TOOL_CALLS } = require("../constants");
@@ -7,9 +7,11 @@ const { mcpToolName } = require("../mcp/chat-tools");
 
 // Runs one chat turn, executing any tool calls the model requests until it returns text.
 async function runChat(settings, limitsTracker, messages, options = {}) {
-  const { onLimitWarning = null, onUsage = null, requestToolPermission = null, onToolPolicyDecision = null,
-    onSensitiveContent = null, requestExternalToolPermission = null, onExternalSensitiveContent = null,
-    enforceBudget = false, silencedPiiRules = new Map() } = options;
+  const { onLimitWarning = null, onUsage = null, onRequestSent = null, onBeforePrivacyScan = null,
+    requestToolPermission = null, onToolPolicyDecision = null,
+    onSensitiveContent = null, onSensitiveContentAutoAction = null, requestExternalToolPermission = null,
+    onExternalSensitiveContent = null, enforceBudget = false, silencedPiiRules = new Map(), notePiiActions = new Map(),
+    sessionToolPolicies = new Map() } = options;
   const s = settings;
   const rememberedSubpluginNames = Object.keys(s.subpluginTools || {})
     .filter(name => /^obsidian_[a-f0-9]{48}$/.test(name));
@@ -43,8 +45,47 @@ async function runChat(settings, limitsTracker, messages, options = {}) {
   const approveSensitiveContent = async () => {
     if (!piiRules.length) return;
     while (true) {
+      if (typeof onBeforePrivacyScan === "function") await onBeforePrivacyScan();
       const findings = findSensitiveContent(conversation, piiRules, approvedSensitiveMessages, silencedPiiRules);
       if (!findings.length) return;
+      const blocked = [];
+      const redactMap = new Map();
+      const autoRedacted = [];
+      for (const finding of findings) {
+        for (const path of finding.paths || []) {
+          const action = notePiiActions?.get(path)?.get(finding.ruleId);
+          if (action === "block") {
+            if (!blocked.some(item => item.path === path && item.ruleId === finding.ruleId)) {
+              blocked.push({ action: "block", path, ruleId: finding.ruleId, ruleName: finding.name });
+            }
+          } else if (action === "redact") {
+            const set = redactMap.get(path) || new Set();
+            set.add(finding.ruleId);
+            redactMap.set(path, set);
+            if (!autoRedacted.some(item => item.path === path && item.ruleId === finding.ruleId)) {
+              autoRedacted.push({ action: "redact", path, ruleId: finding.ruleId, ruleName: finding.name });
+            }
+          }
+        }
+      }
+      if (blocked.length) {
+        if (typeof onSensitiveContentAutoAction === "function") {
+          await onSensitiveContentAutoAction({ action: "block", entries: blocked });
+        }
+        const summary = blocked.map(item => `${item.ruleName} on ${item.path}`).join(", ");
+        throw new Error(`Chat request blocked by default action (${summary}).`);
+      }
+      if (redactMap.size) {
+        const redacted = redactSensitiveContent(conversation, piiRules, approvedSensitiveMessages, silencedPiiRules, redactMap);
+        const changed = redacted.some((msg, idx) => msg !== conversation[idx]);
+        if (changed) {
+          conversation.splice(0, conversation.length, ...redacted);
+          if (typeof onSensitiveContentAutoAction === "function") {
+            await onSensitiveContentAutoAction({ action: "redact", entries: autoRedacted });
+          }
+          continue;
+        }
+      }
       const approval = typeof onSensitiveContent === "function"
         ? await onSensitiveContent(summarizeSensitiveContent(findings))
         : false;
@@ -53,6 +94,11 @@ async function runChat(settings, limitsTracker, messages, options = {}) {
         const rules = silencedPiiRules.get(approval.path) || new Set();
         rules.add(approval.ruleId);
         silencedPiiRules.set(approval.path, rules);
+        continue;
+      }
+      if (approval && typeof approval === "object" && approval.action === "redact") {
+        const redacted = redactSensitiveContent(conversation, piiRules, approvedSensitiveMessages, silencedPiiRules);
+        conversation.splice(0, conversation.length, ...redacted);
         continue;
       }
       if (approval !== true) throw new Error("Chat request blocked: privacy rules matched and the content was not approved.");
@@ -94,11 +140,36 @@ async function runChat(settings, limitsTracker, messages, options = {}) {
       await limitsTracker.warn(`The chat input's UTF-8 byte-based token estimate plus requested reply reaches the published ${limits.context}-token model context; the estimate excludes message framing, is not exact, and the routed provider may have a different limit.`, onLimitWarning);
     }
     await approveSensitiveContent();
+    const requestUrl = ollama ? endpoint(s.chatUrl, "/api/chat") : endpoint(s.chatUrl, "/chat/completions");
+    if (typeof onRequestSent === "function") {
+      let providerOrigin = requestUrl;
+      try { providerOrigin = new URL(requestUrl).origin; } catch (_) { /* keep raw URL if relative */ }
+      const unredacted = new Set();
+      const redacted = new Set();
+      for (const msg of conversation) {
+        if (!Array.isArray(msg?.piiFileSources)) continue;
+        const msgRedacted = msg.piiRedactedPaths instanceof Set ? msg.piiRedactedPaths : null;
+        for (const source of msg.piiFileSources) {
+          if (!source?.path) continue;
+          if (msgRedacted?.has(source.path)) redacted.add(source.path);
+          else unredacted.add(source.path);
+        }
+      }
+      await onRequestSent({
+        url: requestUrl,
+        providerOrigin,
+        model: s.chatModel,
+        messages: JSON.parse(JSON.stringify(conversation)),
+        toolNames: tools ? tools.map(tool => tool.function.name) : [],
+        unredactedPaths: [...unredacted],
+        redactedPaths: [...redacted]
+      });
+    }
     const result = ollama
-      ? await jsonRequest(endpoint(s.chatUrl, "/api/chat"), "POST",
+      ? await jsonRequest(requestUrl, "POST",
         { model: s.chatModel, messages: conversation, stream: false, truncate: false, shift: false,
           ...(tools && { tools }), ...(maxTokens && { options: { num_predict: maxTokens } }) }, s.chatKey)
-      : await jsonRequest(endpoint(s.chatUrl, "/chat/completions"), "POST",
+      : await jsonRequest(requestUrl, "POST",
         { model: s.chatModel, messages: conversation, stream: false, ...(tools && { tools }),
           ...(maxTokens && { max_tokens: maxTokens }), ...(isOpenRouter(s.chatUrl) && {
             provider: { zdr: true, ...(tools && { require_parameters: true }) }
@@ -125,7 +196,18 @@ async function runChat(settings, limitsTracker, messages, options = {}) {
     const calls = message?.tool_calls;
     if (calls !== undefined && !Array.isArray(calls)) throw new Error("Chat endpoint returned invalid tool calls.");
     if (!calls?.length) {
-      if (typeof message?.content !== "string" || !message.content.trim()) throw new Error("Chat endpoint returned no text.");
+      if (typeof message?.content !== "string" || !message.content.trim()) {
+        const finishReason = ollama ? result.done_reason : result.choices?.[0]?.finish_reason;
+        const hasReasoning = (typeof message?.reasoning === "string" && message.reasoning.trim()) ||
+          (typeof message?.reasoning_content === "string" && message.reasoning_content.trim());
+        if (finishReason === "length" && hasReasoning) {
+          throw new Error("Chat endpoint hit the max tokens limit while reasoning before returning text. Increase Max reply tokens or Test connection max tokens.");
+        }
+        if (finishReason === "length") {
+          throw new Error("Chat endpoint hit the max tokens limit before returning text. Increase Max reply tokens or Test connection max tokens.");
+        }
+        throw new Error("Chat endpoint returned no text.");
+      }
       return message.content;
     }
     if (!tools) {
@@ -164,17 +246,25 @@ async function runChat(settings, limitsTracker, messages, options = {}) {
         throw new Error(`${source} is no longer available.`);
       }
       const externalPolicy = external ? task.tool.policy() : null;
+      const sessionPolicy = !external ? sessionToolPolicies?.get(task.name) : null;
       const policyDecision = external ? {
         policy: externalPolicy,
         allowed: externalPolicy === "allow" || (externalPolicy === "ask" &&
           typeof requestExternalToolPermission === "function" &&
           await requestExternalToolPermission({ ...external, args: task.args }) === true),
         reason: externalPolicy === "deny" ? "denied by policy" : "not approved"
+      } : (sessionPolicy === "allow" || sessionPolicy === "deny") ? {
+        policy: sessionPolicy,
+        allowed: sessionPolicy === "allow",
+        scope: "session",
+        reason: sessionPolicy === "allow" ? "allowed by session policy" : "denied by session policy"
       } : await checkToolCallPolicy(s, task.name, task.args, requestToolPermission);
       if (external || task.tool.interactive || policyDecision.policy !== "ask") {
         if (typeof onToolPolicyDecision === "function") await onToolPolicyDecision({
           toolName: external ? `${external.provider}: ${external.toolName}` : task.name,
-          policy: policyDecision.policy, allowed: policyDecision.allowed
+          policy: policyDecision.policy, allowed: policyDecision.allowed,
+          ...(policyDecision.scope && { scope: policyDecision.scope }),
+          ...(policyDecision.allowed && !external && !task.tool.interactive && { args: task.args })
         });
       }
       if (!policyDecision.allowed) {

@@ -142,7 +142,9 @@ class LLMSettings extends PluginSettingTab {
       b.setDisabled(true).setButtonText("Testing...");
       setting.setDesc("Testing...");
       try {
-        const settings = { ...this.plugin.settings, chatMaxTokens: 16 };
+        const configured = this.plugin.settings.testChatMaxTokens;
+        const testMaxTokens = configured === 0 ? 0 : (parsePositiveNumber(configured, true) || DEFAULTS.testChatMaxTokens);
+        const settings = { ...this.plugin.settings, chatMaxTokens: testMaxTokens };
         const models = new ModelClient(settings);
         let result;
         if (kind === "chat") {
@@ -152,8 +154,10 @@ class LLMSettings extends PluginSettingTab {
           });
           result = "Chat API test succeeded.";
         } else {
-          const [document] = await models.embed(["This is a connection test."]);
-          const [query] = await models.embed(["connection test"], "query");
+          const sampleDoc = (this.plugin.settings.testEmbeddingDocument || "").trim() || DEFAULTS.testEmbeddingDocument;
+          const sampleQuery = (this.plugin.settings.testEmbeddingQuery || "").trim() || DEFAULTS.testEmbeddingQuery;
+          const [document] = await models.embed([sampleDoc]);
+          const [query] = await models.embed([sampleQuery], "query");
           if (document.length !== query.length) throw new Error("Document and query embedding dimensions differ.");
           result = `Embedding API test succeeded: ${document.length} dimensions (document and query).`;
         }
@@ -172,10 +176,29 @@ class LLMSettings extends PluginSettingTab {
     const { plugin } = this;
     new Setting(el).setName("Connection").setHeading();
     modelSelector(el, plugin, "chat");
+    new Setting(el).setName("Testing").setHeading();
+    this.number(el, "Test connection max tokens", "Token cap for Test chat API (default 256; 0 leaves it to the provider). Reasoning models need budget for thinking plus output.", "testChatMaxTokens", true);
     this.testConnection(el, "chat");
-    new Setting(el).setName("Behavior").setHeading();
+    new Setting(el).setName("Chat").setHeading();
     this.number(el, "Max reply tokens", "Caps chat reply length; 0 leaves it to the provider.", "chatMaxTokens", true);
     this.number(el, "Chat context tokens", "Context window for compaction; 0 uses published metadata when available. Set this to the actual configured window for Ollama or other providers without metadata.", "chatContextTokens", true);
+    new Setting(el).setName("Silence request limit warnings")
+      .setDesc("Hide Request limit notices in chat transcripts. Warnings are still logged to the developer console.")
+      .addToggle(t => t.setValue(plugin.settings.suppressRequestLimitWarnings === true).onChange(async value => {
+        plugin.settings.suppressRequestLimitWarnings = value;
+        await plugin.saveSettings();
+      }));
+    new Setting(el).setName("Include tool calls in chat exports")
+      .setDesc("Include tool call notices when exporting a chat to Markdown.")
+      .addToggle(t => t.setValue(plugin.settings.includeToolCallsInExport !== false).onChange(async value => {
+        plugin.settings.includeToolCallsInExport = value;
+        await plugin.saveSettings();
+      }));
+    new Setting(el).setName("Enable scheduled indexing").setDesc("Allow scheduled indexing after a manual index. Chat context is controlled by its toggles.")
+      .addToggle(t => t.setValue(plugin.settings.useRetrieval).onChange(async value => {
+        plugin.settings.useRetrieval = value; await plugin.saveSettings();
+      }));
+    new Setting(el).setName("Tools").setHeading();
     this.number(el, "Max tool calls", "Maximum tool calls allowed per chat message; 0 uses the default of 5.", "maxToolCalls", true);
     new Setting(el).setName("Bypass tool call limit")
       .setDesc("When enabled, the Max tool calls limit is ignored. This can allow unbounded provider tool loops.")
@@ -183,15 +206,14 @@ class LLMSettings extends PluginSettingTab {
         plugin.settings.bypassToolCallLimit = value;
         await plugin.saveSettings();
       }));
-    new Setting(el).setName("Enable scheduled indexing").setDesc("Allow scheduled indexing after a manual index. Chat context is controlled by its toggles.")
-      .addToggle(t => t.setValue(plugin.settings.useRetrieval).onChange(async value => {
-        plugin.settings.useRetrieval = value; await plugin.saveSettings();
-      }));
   }
   embeddingsTab(el) {
     const { plugin } = this;
-    new Setting(el).setName("Embedding connection").setHeading();
+    new Setting(el).setName("Connection").setHeading();
     modelSelector(el, plugin, "embedding");
+    new Setting(el).setName("Testing").setHeading();
+    this.text(el, "Test document text", "Sample document text sent by Test embedding API (leave blank for default).", "testEmbeddingDocument");
+    this.text(el, "Test query text", "Sample query text sent by Test embedding API (leave blank for default).", "testEmbeddingQuery");
     this.testConnection(el, "embeddings");
   }
   providersTab(el) { providersTab(el, this.plugin, () => this.display()); }

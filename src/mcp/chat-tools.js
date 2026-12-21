@@ -52,7 +52,7 @@ function sanitizeMcpInputSchema(schema) {
     ["title", "description", "examples", "default"].includes(key) ? undefined : value));
 }
 
-function mcpChatTools(settings, connections) {
+function mcpChatTools(settings, connections, localServerUrl = null) {
   if (!Array.isArray(settings.mcpServers)) throw new Error("Invalid MCP server settings.");
   const entries = [];
   const serverIds = new Set();
@@ -61,10 +61,11 @@ function mcpChatTools(settings, connections) {
         serverIds.has(server.id)) throw new Error("Invalid MCP server settings.");
     serverIds.add(server.id);
     const { url } = validateServer(server.name, server.url);
+    const configured = validateToolSettings(server);
+    if (url === localServerUrl) continue;
     const serverId = server.id;
     const serverName = server.name;
     const serverUrl = server.url;
-    const configured = validateToolSettings(server);
     if (connections.state(serverId).status !== "connected") continue;
     for (const snapshot of connections.snapshotTools(serverId)) {
       if (snapshot.destination !== url) throw new Error("MCP server address changed; disconnect and reconnect.");

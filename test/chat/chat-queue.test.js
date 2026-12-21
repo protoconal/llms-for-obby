@@ -328,14 +328,29 @@ test("previously queued jobs retain their original no-tools behavior", async () 
 test("searches require a decision unless the session-only guard is bypassed", async () => {
   const { session, files } = setup(async () => "unused");
   await session.ready;
-  const denied = session.requestSearchPermission({ toolName: "vault_read_file" });
+  const denied = session.requestSearchPermission({ toolName: "vault_read_file", args: { path: "Notes/a.md", offset: 0 } });
   await until(() => !!session.pendingPermission);
+  assert.equal(session.pendingPermission.argsDisplay, "File: Notes/a.md");
   session.decideSearchPermission(false);
   assert.equal(await denied, false);
-  assert.match(session.transcript.at(-1).content, /Tool vault_read_file denied/);
+  assert.match(session.transcript.at(-1).content, /Tool vault_read_file denied\./);
+  const queryApproved = session.requestSearchPermission({ toolName: "vault_obsidian_search", args: "meeting notes" });
+  await until(() => !!session.pendingPermission);
+  assert.equal(session.pendingPermission.argsDisplay, "Query: meeting notes");
+  session.decideSearchPermission(true);
+  assert.equal(await queryApproved, true);
+  assert.equal(session.transcript.at(-1).content, "Tool vault_obsidian_search approved (Query: meeting notes).");
   session.toggleSearchGuards();
-  assert.equal(await session.requestSearchPermission({ toolName: "vault_read_file" }), true);
-  assert.match(session.transcript.at(-1).content, /Ask-policy bypass/);
+  assert.equal(await session.requestSearchPermission({ toolName: "vault_read_file", args: { path: "Notes/a.md", offset: 4000 } }), true);
+  assert.equal(session.transcript.at(-1).content, "Tool vault_read_file automatically approved (Ask-policy bypass) (File: Notes/a.md (offset 4000)).");
+  await session.reportToolPolicyDecision({ toolName: "vault_read_file", policy: "allow", allowed: true, args: { path: "Notes/b.md", offset: 0 } });
+  assert.equal(session.transcript.at(-1).content, "Tool vault_read_file allowed by allow policy (File: Notes/b.md).");
+  await session.reportLimitWarning("Remote chat providers may truncate inputs.");
+  await session.reportLimitWarning("Remote chat providers may truncate inputs.");
+  assert.equal(session.transcript.filter(m => m.content === "Request limit: Remote chat providers may truncate inputs.").length, 1);
+  session.plugin.settings = { ...(session.plugin.settings || {}), suppressRequestLimitWarnings: true };
+  await session.reportLimitWarning("Another limit warning.");
+  assert.equal(session.transcript.some(m => m.content === "Request limit: Another limit warning."), false);
   const restored = setup(async () => "unused", files);
   await restored.session.ready;
   assert.equal(restored.session.ignoreSearchGuards, false);
@@ -344,6 +359,128 @@ test("searches require a decision unless the session-only guard is bypassed", as
   await until(() => !!session.pendingPermission);
   session.toggleSearchGuards();
   assert.equal(await pending, true);
+});
+
+test("chat session lists configured chat models and persists model changes with rollback on error", async () => {
+  const { session } = setup(async () => "unused");
+  await session.ready;
+  let saved = 0;
+  let failSave = false;
+  session.plugin.settings = {
+    chatProvider: "openai", chatUrl: "https://a.test/v1", chatKey: "k1", chatModel: "model-a",
+    chatSelection: { providerId: "p1", model: "model-a" },
+    modelProviders: [
+      { id: "p1", name: "Alpha", type: "openai", url: "https://a.test/v1", key: "k1", chatModels: ["model-a", "model-b"], embeddingModels: [] },
+      { id: "p2", name: "Beta", type: "ollama", url: "http://127.0.0.1:11434", key: "", chatModels: ["llama3.2"], embeddingModels: [] }
+    ]
+  };
+  session.plugin.saveSettings = async () => {
+    if (failSave) throw new Error("disk full");
+    saved++;
+  };
+  assert.deepEqual(session.chatModels().map(option => option.label), [
+    "Alpha: model-a", "Alpha: model-b", "Beta: llama3.2"
+  ]);
+  assert.equal(session.selectedChatModel(), JSON.stringify(["p1", "model-a"]));
+  await session.selectChatModel(JSON.stringify(["p2", "llama3.2"]));
+  assert.equal(saved, 1);
+  assert.equal(session.plugin.settings.chatProvider, "ollama");
+  assert.equal(session.plugin.settings.chatModel, "llama3.2");
+  assert.equal(session.selectedChatModel(), JSON.stringify(["p2", "llama3.2"]));
+  failSave = true;
+  await session.selectChatModel(JSON.stringify(["p1", "model-b"]));
+  assert.equal(session.plugin.settings.chatModel, "llama3.2");
+  assert.equal(session.selectedChatModel(), JSON.stringify(["p2", "llama3.2"]));
+});
+
+test("privacy redaction and sent-request traces work without persisting sensitive payload data", async () => {
+  const rules = [{ ruleId: "email", name: "Email address", count: 1, paths: ["note.md"], matches: ["secret@example.com"] }];
+  const decisions = [];
+  const { session, files } = setup(async (_, options) => {
+    decisions.push(await options.onSensitiveContent(rules));
+    await options.onRequestSent({
+      url: "https://example.test/v1/chat/completions",
+      model: "model-a",
+      messages: [{ role: "user", content: "Email [REDACTED: Email address]" }],
+      toolNames: ["vault_read_file"]
+    });
+    return "reply";
+  });
+  await session.send("question");
+  await until(() => !!session.pendingSensitiveContent);
+  session.redactSensitiveContentPermission();
+  await until(() => !session.busy && !session.queue.length);
+  await session.operations;
+  assert.deepEqual(decisions, [{ action: "redact" }]);
+  assert.ok(session.transcript.some(entry => entry.content === "Privacy scan redacted: Email address (1)."));
+  const assistantEntry = session.transcript.find(entry => entry.role === "assistant");
+  assert.equal(session.requestTraces.get(assistantEntry)[0].messages[0].content, "Email [REDACTED: Email address]");
+  assert.equal([...files.values()].some(content => /secret@example\.com|sentRequests/.test(String(content))), false);
+});
+
+test("default actions remember per-note privacy choices and session/global tool policies with reset", async () => {
+  const { session } = setup(async () => "unused");
+  await session.ready;
+  let saved = 0;
+  session.plugin.settings = { toolPolicies: { vault_read_file: "ask" } };
+  session.plugin.saveSettings = async () => { saved++; };
+
+  const blockPending = session.requestSensitiveContentPermission([
+    { ruleId: "payment-card", name: "Payment card number", count: 1, paths: ["pii test.md"], matches: ["5010"] }
+  ]);
+  await until(() => !!session.pendingSensitiveContent);
+  session.decideSensitiveContentPermission(false, true);
+  assert.equal(await blockPending, false);
+  await session.operations;
+  assert.equal(session.notePiiActions.get("pii test.md").get("payment-card"), "block");
+  const blockNotice = session.transcript.at(-1);
+  assert.equal(session.activeNoticeActions(blockNotice).length, 1);
+  session.resetNotePiiAction("payment-card", "pii test.md");
+  assert.equal(session.notePiiActions.has("pii test.md"), false);
+  assert.equal(session.activeNoticeActions(blockNotice).length, 0);
+
+  const sessionTool = session.requestSearchPermission({ toolName: "vault_obsidian_search", args: "notes" });
+  await until(() => !!session.pendingPermission);
+  session.decideSearchPermission(true, "session");
+  assert.equal(await sessionTool, true);
+  assert.equal(session.sessionToolPolicies.get("vault_obsidian_search"), "allow");
+  const sessionNotice = session.transcript.at(-1);
+  assert.equal(session.activeNoticeActions(sessionNotice)[0].scope, "session");
+  await session.resetToolPolicy("vault_obsidian_search", "session");
+  assert.equal(session.sessionToolPolicies.has("vault_obsidian_search"), false);
+  assert.equal(session.activeNoticeActions(sessionNotice).length, 0);
+
+  const globalTool = session.requestSearchPermission({ toolName: "vault_read_file", args: { path: "a.md", offset: 0 } });
+  await until(() => !!session.pendingPermission);
+  session.decideSearchPermission(false, "global");
+  assert.equal(await globalTool, false);
+  assert.equal(saved, 1);
+  assert.equal(session.plugin.settings.toolPolicies.vault_read_file, "deny");
+  const globalNotice = session.transcript.at(-1);
+  assert.equal(session.activeNoticeActions(globalNotice)[0].scope, "global");
+  await session.resetToolPolicy("vault_read_file", "global");
+  assert.equal(saved, 2);
+  assert.equal(session.plugin.settings.toolPolicies.vault_read_file, "ask");
+  assert.equal(session.activeNoticeActions(globalNotice).length, 0);
+
+  let stat = { mtime: 100, size: 50 };
+  session.plugin.app.vault.getAbstractFileByPath = path => path === "pii test.md" ? { path, stat } : null;
+  const allowPending = session.requestSensitiveContentPermission([
+    { ruleId: "payment-card", name: "Payment card number", count: 1, paths: ["pii test.md"], matches: ["5010"] }
+  ]);
+  await until(() => !!session.pendingSensitiveContent);
+  session.decideSensitiveContentPermission(true, true);
+  assert.equal(await allowPending, true);
+  assert.equal(session.silencedPiiRules.get("pii test.md").has("payment-card"), true);
+  session.pruneStaleNoteDefaults();
+  assert.equal(session.silencedPiiRules.get("pii test.md").has("payment-card"), true);
+  stat = { mtime: 200, size: 70 };
+  session.pruneStaleNoteDefaults();
+  assert.equal(session.silencedPiiRules.has("pii test.md"), false);
+  assert.equal(session.notePiiActions.has("pii test.md"), false);
+
+  session.recordUnredactedDisclosure(["pii test.md"], "https://openrouter.ai");
+  assert.deepEqual([...session.unredactedDisclosures.get("pii test.md")], ["https://openrouter.ai"]);
 });
 
 test("external tool permission always requires a decision and never saves arguments", async () => {

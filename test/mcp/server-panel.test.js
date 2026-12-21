@@ -47,9 +47,11 @@ test("local server tool selection persists and start runs only on explicit actio
   };
   serverPanel(el, plugin, () => { redrawn++; });
   assert.equal(started, 0);
+  await find("vault_embeddings_search").toggle.change(true);
+  assert.deepEqual(plugin.settings.localMcpTools, ["vault_embeddings_search"]);
   await find("vault_read_file").toggle.change(true);
-  assert.deepEqual(plugin.settings.localMcpTools, ["vault_read_file"]);
-  assert.equal(saved, 1);
+  assert.deepEqual(plugin.settings.localMcpTools, ["vault_embeddings_search", "vault_read_file"]);
+  assert.equal(saved, 2);
   await find("Stopped").button.click();
   assert.equal(started, 1);
   assert.equal(redrawn, 1);

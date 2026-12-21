@@ -41,11 +41,15 @@ manually retrying a failed chat can repeat a call. OAuth is not yet available.
 ### Optional local MCP server
 
 On desktop, the **MCP** tab can start a local Streamable HTTP server after you
-select at least one built-in read-only filename search, text search or file-read
-tool. It binds to `127.0.0.1` on an automatically assigned port, validates Host
-and Origin, and requires the displayed session-only bearer credential. Configure
+select at least one built-in read-only semantic embeddings search, filename
+search, text search or file-read tool. Embeddings search requires an indexed
+vault and uses the configured embedding provider, subject to embedding privacy
+approval. It binds to `127.0.0.1` on an automatically assigned port, validates
+Host and Origin, and requires the displayed session-only bearer credential. Configure
 the client with the displayed URL and `Authorization: Bearer <credential>`.
 The credential is not saved; stopping the server revokes it and closes sessions.
+If you also add this endpoint to the plugin's MCP client connections, its tools
+are omitted from chat to avoid duplicating the built-in vault tools.
 The server never starts automatically.
 
 Each call requires a separate Obsidian approval. Results are checked against
@@ -65,7 +69,7 @@ The model has separate read-only tools for semantic **vault embeddings search**,
 
 The **OCR** setting **Include PDFs and images** opts in to local text extraction for PDF, PNG and JPEG files in indexing, retrieval and vault search/read tools. It is off by default. PDF pages without embedded text are OCRed; pages with embedded text do not have their images separately OCRed. OCR uses the locally installed English Tesseract data and can be inaccurate. Extracted text, not the original binary, is used as context. Active-note context and chat attachments remain Markdown-only.
 
-Each model-requested tool call follows its configurable **Policy** setting: **Ask**, **Allow** or **Deny**. New tools use the **Default policy**, which is Ask unless changed. **Ignore Ask policies** automatically approves Ask decisions for the current chat session; it does not override Deny or personal-information approval. The initial automatic embedding search is authorized by the **Vault embeddings** toggle. The `vault_embeddings_search` tool is only available when vault embeddings are enabled; the local filename, text search and file-read tools do not require embeddings. Denied calls tell the model that no operation was performed. Tool names and policy decisions appear in the chat, without logging tool arguments.
+Each model-requested tool call follows its configurable **Policy** setting: **Ask**, **Allow** or **Deny**. New tools use the **Default policy**, which is Ask unless changed (except `ask_user`, which defaults to Allow). Ask prompts show the requested query or file path. **Ignore Ask policies** automatically approves Ask decisions for the current chat session; it does not override Deny or personal-information approval. The initial automatic embedding search is authorized by the **Vault embeddings** toggle. The `vault_embeddings_search` tool is only available when vault embeddings are enabled; the local filename, text search and file-read tools do not require embeddings. Denied calls tell the model that no operation was performed. Tool names and policy decisions appear in the chat, with a short bounded query or file trace for approved built-in calls (external tool arguments are never logged).
 
 The **Policy** settings tab also controls the personal-information scan for outgoing chat requests, manual compaction and wiki generation. When enabled, matching content must be approved before it is sent unless the rule is silenced for the source file in the chat session; privacy approval is separate from tool policies. The **Privacy** tab lets you edit named RE2 patterns, choose whether each applies to all outbound content or selected tools, and import or export JSON rules. The default rules cover email, phone, street-address-like, Canadian postal-code, SSN/SIN and payment-card-like patterns. Detection is pattern-based and can produce false positives or miss sensitive data.
 

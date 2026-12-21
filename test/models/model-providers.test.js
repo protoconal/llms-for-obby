@@ -3,8 +3,9 @@ const assert = require("node:assert/strict");
 const { createObsidianMock, requireWithMocks } = require("../../test-support/obsidian-mock");
 const { h, response, api: { DEFAULTS, ModelClient } } = require("../../test-support/plugin-harness");
 
-const obsidian = createObsidianMock();
-const { migrateModelProviders, applyModelSelection, validateProvider } =
+let mockRequestUrl = async () => { throw new Error("unexpected request"); };
+const obsidian = createObsidianMock({ requestUrl: (...args) => mockRequestUrl(...args) });
+const { migrateModelProviders, applyModelSelection, validateProvider, fetchProviderModels } =
   requireWithMocks("src/settings/model-providers.js", { obsidian });
 
 test("migrates existing connections without losing independent keys or models", () => {
@@ -110,4 +111,97 @@ test("provider panel saves multiple model IDs and reports failed persistence", a
   assert.equal(settings.chatModel, "second");
   assert.equal(settings.chatKey, "secret");
   assert.equal(field("Chat model").value, JSON.stringify([settings.modelProviders[1].id, "second"]));
+});
+
+test("fetchProviderModels queries Ollama, OpenAI, and OpenRouter endpoints and surfaces errors", async () => {
+  const calls = [];
+  mockRequestUrl = async options => {
+    calls.push(options);
+    if (options.url.endsWith("/api/tags")) {
+      return { status: 200, json: { models: [{ name: "qwen3:8b" }, { name: "llama3.2" }] } };
+    }
+    if (options.url === "https://openrouter.ai/api/v1/models") {
+      return { status: 200, json: { data: [{ id: "anthropic/claude-sonnet" }, { id: "z-ai/glm-5.3-flash" }] } };
+    }
+    if (options.url === "https://openrouter.ai/api/v1/embeddings/models") {
+      return { status: 200, json: { data: [{ id: "perplexity/pplx-embed" }] } };
+    }
+    if (options.url === "https://empty.example/v1/models") {
+      return { status: 200, json: { data: [] } };
+    }
+    return { status: 500, text: "boom" };
+  };
+  const ollama = await fetchProviderModels({ type: "ollama", url: "http://127.0.0.1:11434", key: "" });
+  assert.deepEqual(ollama.chat, ["llama3.2", "qwen3:8b"]);
+  assert.deepEqual(ollama.embedding, ["llama3.2", "qwen3:8b"]);
+
+  const openrouter = await fetchProviderModels({ type: "openai", url: "https://openrouter.ai/api/v1", key: "or-key" });
+  assert.deepEqual(openrouter.chat, ["anthropic/claude-sonnet", "z-ai/glm-5.3-flash"]);
+  assert.deepEqual(openrouter.embedding, ["perplexity/pplx-embed"]);
+  assert.equal(calls.find(c => c.url === "https://openrouter.ai/api/v1/models").headers.Authorization, "Bearer or-key");
+
+  await assert.rejects(fetchProviderModels({ type: "openai", url: "https://empty.example/v1", key: "" }), /No models/);
+  await assert.rejects(fetchProviderModels({ type: "openai", url: "https://broken.example/v1", key: "" }), /500|failed/i);
+});
+
+test("provider item Add models button fetches models, opens picker modal, and adds selected models", async () => {
+  const notices = [];
+  class Notice { constructor(message) { notices.push(message); } }
+  class Element {
+    empty() {}
+    createDiv() { return new Element(); }
+  }
+  class Modal {
+    constructor() { Modal.current = this; this.titleEl = { setText() {} }; this.contentEl = new Element(); }
+    open() { this.onOpen(); }
+    close() { this.onClose(); }
+  }
+  class Setting {
+    constructor() { Setting.instances.push(this); }
+    setName(name) { this.name = name; return this; }
+    setDesc(desc) { this.desc = desc; return this; }
+    setHeading() { return this; }
+    addButton(callback) { return this.addControl(callback); }
+    addText(callback) { return this.addControl(callback); }
+    addToggle(callback) { return this.addControl(callback); }
+    addDropdown(callback) { return this.addControl(callback); }
+    addControl(callback) {
+      const control = { inputEl: {}, addOption() { return this; }, setPlaceholder() { return this; },
+        setValue(value) { this.value = value; return this; },
+        setButtonText(text) { this.text = text; return this; }, setCta() { return this; },
+        setDisabled(disabled) { this.disabled = disabled; return this; },
+        onChange(fn) { this.change = fn; return this; }, onClick(fn) { this.click = fn; return this; } };
+      (this.controls ||= []).push(control); callback(control); return this;
+    }
+  }
+  Setting.instances = [];
+  let failFetch = false;
+  mockRequestUrl = async () => failFetch
+    ? { status: 503, text: "unavailable" }
+    : { status: 200, json: { models: [{ name: "llama3.2" }, { name: "gemma3:4b" }] } };
+  const ui = { ...obsidian, Modal, Setting, Notice };
+  delete require.cache[require.resolve("../../src/settings/providers-panel.js")];
+  const { providersTab } = requireWithMocks("src/settings/providers-panel.js", { obsidian: ui });
+  const settings = { ...DEFAULTS };
+  migrateModelProviders(settings);
+  let saved = 0;
+  let refreshed = 0;
+  const plugin = { app: {}, settings, saveSettings: async () => { saved++; } };
+  providersTab({}, plugin, () => { refreshed++; });
+
+  const providerRow = Setting.instances.find(s => s.name === "Current chat");
+  const addModelsBtn = providerRow.controls.find(c => c.text === "Add models");
+  failFetch = true;
+  await addModelsBtn.click();
+  assert.ok(notices.some(n => /Could not fetch models/.test(n)));
+
+  failFetch = false;
+  await addModelsBtn.click();
+  const gemmaRow = Setting.instances.findLast(s => s.name === "gemma3:4b");
+  gemmaRow.controls[0].change(true);
+  const saveBtn = Setting.instances.findLast(s => s.controls?.some(c => c.text === "Add selected")).controls[0];
+  await saveBtn.click();
+  assert.equal(saved, 1);
+  assert.equal(refreshed, 1);
+  assert.deepEqual(settings.modelProviders[0].chatModels, ["llama3.2", "gemma3:4b"]);
 });

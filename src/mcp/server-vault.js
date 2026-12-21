@@ -1,10 +1,13 @@
 const { TOOL_DEFINITIONS, toolByName } = require("../tools/tools");
-const { vaultTools } = require("../tools/vault-tools");
+const { contextMessage, vaultTools } = require("../tools/vault-tools");
 const { findSensitiveContent, summarizeSensitiveContent, validatePiiRules } = require("../policy/tool-policy");
 
-const SERVER_TOOL_NAMES = ["vault_filenames_search", "vault_obsidian_search", "vault_read_file"];
+const SERVER_TOOL_NAMES = [
+  "vault_embeddings_search", "vault_filenames_search", "vault_obsidian_search", "vault_read_file"
+];
 const MAX_RESULT_BYTES = 128 * 1024;
 const OPTIONS = {
+  vault_embeddings_search: "searchVault",
   vault_filenames_search: "searchFilenames",
   vault_obsidian_search: "searchNotes",
   vault_read_file: "readFile"
@@ -20,8 +23,10 @@ function localServerTools(plugin) {
           const parsed = toolByName(name).parse(args);
           const handlers = vaultTools({
             vault: plugin.app.vault,
+            ...(name === "vault_embeddings_search" && { knowledge: plugin.knowledge() }),
             attachmentPaths: [],
             requestToolPermission: () => false,
+            contextMessage,
             includeSourceMetadata: true,
             includeBinaryFiles: plugin.settings.includeBinaryFiles === true
           });

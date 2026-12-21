@@ -30,6 +30,7 @@ async function processQueue(session) {
             await session.plugin.indexChatAttachment(path);
           }
           const interactions = [];
+          const sentRequests = [];
           let compacted = { history: session.history, summary: session.summary };
           let wasCompacted = false;
           const tools = job.toolsEnabled;
@@ -46,17 +47,28 @@ async function processQueue(session) {
             requestExternalToolPermission: tools ? request => session.requestExternalToolPermission(request) : null,
             onLimitWarning: message => session.reportLimitWarning(message),
             onUsage: usage => session.reportUsage(usage),
+            onRequestSent: request => {
+              sentRequests.push(request);
+              session.recordUnredactedDisclosure(request.unredactedPaths, request.providerOrigin);
+            },
+            onBeforePrivacyScan: () => session.pruneStaleNoteDefaults(),
             onCompaction: context => { compacted = context; wasCompacted = true; },
             onCompactionUsage: usage => session.reportUsage(usage, false),
             onSensitiveContent: rules => session.requestSensitiveContentPermission(rules),
+            onSensitiveContentAutoAction: event => session.reportSensitiveContentAutoAction(event),
             onExternalSensitiveContent: (rules, destination) =>
               session.requestSensitiveContentPermission(rules, destination ?? "the external tool destination"),
             silencedPiiRules: session.silencedPiiRules,
+            notePiiActions: session.notePiiActions,
+            sessionToolPolicies: session.sessionToolPolicies,
             onToolPolicyDecision: decision => session.reportToolPolicyDecision(decision)
           });
-          result = { answer, history: compacted.history, summary: compacted.summary, interactions, wasCompacted };
+          result = { answer, history: compacted.history, summary: compacted.summary, interactions, wasCompacted, sentRequests };
           if (answer.length > MESSAGE_LIMIT) {
-            job.pendingResult = result;
+            job.pendingResult = {
+              answer: result.answer, history: result.history, summary: result.summary,
+              interactions: result.interactions, wasCompacted: result.wasCompacted
+            };
             await session.exclusive(() => session.persist());
           }
         }
@@ -73,9 +85,11 @@ async function processQueue(session) {
           session.history = [...result.history, { role: "user", content: job.question }, ...result.interactions, { role: "assistant", content: answer }];
           session.summary = result.summary;
           session.messages = [...session.messages, { role: "user", content: job.question }, ...result.interactions, { role: "assistant", content: answer }];
+          const assistantEntry = { role: "assistant", content: answer };
+          if (result.sentRequests?.length) session.requestTraces.set(assistantEntry, result.sentRequests);
           session.transcript = [...session.transcript,
             ...(result.wasCompacted ? [{ role: "notice", content: "Earlier conversation was summarized for context; the full transcript is retained." }] : []),
-            { role: "assistant", content: answer }];
+            assistantEntry];
           session.dirty = true;
           session.queue.shift();
           await session.persistQuietly();

@@ -1,6 +1,103 @@
 const { Modal, Notice, Setting } = require("obsidian");
 const { randomUUID } = require("node:crypto");
-const { applyModelSelection, validateProvider } = require("./model-providers");
+const { applyModelSelection, fetchProviderModels, validateProvider } = require("./model-providers");
+
+class DiscoverModelsModal extends Modal {
+  constructor(app, plugin, provider, discovered, onSaved) {
+    super(app);
+    this.plugin = plugin;
+    this.provider = provider;
+    this.discovered = discovered;
+    this.onSaved = onSaved;
+    this.kind = "chat";
+    this.filter = "";
+    this.selected = { chat: new Set(), embedding: new Set() };
+  }
+  onOpen() {
+    this.titleEl.setText(`Add models from ${this.provider.name}`);
+    new Setting(this.contentEl).setName("Model type")
+      .setDesc("Choose whether to add selected IDs to chat models or embedding models.")
+      .addDropdown(dropdown => dropdown
+        .addOption("chat", "Chat models")
+        .addOption("embedding", "Embedding models")
+        .setValue(this.kind)
+        .onChange(value => { this.kind = value; this.renderList(); }));
+    new Setting(this.contentEl).setName("Filter")
+      .addText(text => text.setPlaceholder("Filter model IDs…").onChange(value => {
+        this.filter = value.trim().toLowerCase();
+        this.renderList();
+      }));
+    this.listEl = this.contentEl.createDiv({ cls: "llms-model-picker-list" });
+    this.statusSetting = new Setting(this.contentEl);
+    this.statusSetting.addButton(button => {
+      this.saveButton = button;
+      button.setButtonText("Add selected").setCta().onClick(() => this.saveSelected());
+    });
+    this.renderList();
+  }
+  renderList() {
+    this.listEl.empty();
+    const existing = new Set(this.provider[`${this.kind}Models`] || []);
+    const all = this.discovered[this.kind] || [];
+    const matching = this.filter ? all.filter(id => id.toLowerCase().includes(this.filter)) : all;
+    if (!matching.length) {
+      this.listEl.createDiv({ cls: "setting-item-description", text: all.length ? "No models match the current filter." : "No models available for this type." });
+    } else {
+      for (const id of matching) {
+        const already = existing.has(id);
+        new Setting(this.listEl).setName(id).setDesc(already ? "Already added" : "")
+          .addToggle(toggle => toggle
+            .setValue(already || this.selected[this.kind].has(id))
+            .setDisabled(already)
+            .onChange(checked => {
+              if (checked) this.selected[this.kind].add(id);
+              else this.selected[this.kind].delete(id);
+              this.updateSummary();
+            }));
+      }
+    }
+    this.updateSummary();
+  }
+  updateSummary() {
+    const total = this.selected.chat.size + this.selected.embedding.size;
+    this.statusSetting.setDesc(total ? `${total} new model${total === 1 ? "" : "s"} selected.` : "Select one or more models to add.");
+    this.saveButton.setDisabled(total === 0);
+  }
+  async saveSelected() {
+    const total = this.selected.chat.size + this.selected.embedding.size;
+    if (!total) return;
+    this.saveButton.setDisabled(true);
+    const settings = this.plugin.settings;
+    const previous = {
+      ...settings,
+      modelProviders: settings.modelProviders.map(item => ({
+        ...item, chatModels: [...item.chatModels], embeddingModels: [...item.embeddingModels]
+      }))
+    };
+    try {
+      const target = settings.modelProviders.find(item => item.id === this.provider.id);
+      if (!target) throw new Error("Provider no longer exists.");
+      for (const kind of ["chat", "embedding"]) {
+        const property = `${kind}Models`;
+        const additions = [...this.selected[kind]].filter(id => !target[property].includes(id));
+        target[property] = [...target[property], ...additions];
+      }
+      validateProvider(target, settings);
+      for (const kind of ["chat", "embedding"]) applyModelSelection(settings, kind);
+      await this.plugin.saveSettings();
+    } catch (error) {
+      Object.assign(settings, previous);
+      this.statusSetting.setDesc(error.message);
+      new Notice(`Models not added: ${error.message}`, 10000);
+      this.saveButton.setDisabled(false);
+      return;
+    }
+    this.close();
+    new Notice(`Added ${total} model${total === 1 ? "" : "s"} to ${this.provider.name}.`);
+    this.onSaved();
+  }
+  onClose() { this.contentEl.empty(); }
+}
 
 class ProviderModal extends Modal {
   constructor(app, plugin, provider, onSaved) {
@@ -75,6 +172,17 @@ function providersTab(el, plugin, refresh) {
     const active = ["chat", "embedding"].filter(kind => plugin.settings[`${kind}Selection`]?.providerId === provider.id);
     const setting = new Setting(el).setName(provider.name)
       .setDesc(`${provider.type === "ollama" ? "Ollama" : "OpenAI-compatible"} · ${provider.url}${active.length ? ` · Active: ${active.join(", ")}` : ""}`);
+    setting.addButton(button => button.setButtonText("Add models").onClick(async () => {
+      button.setDisabled(true).setButtonText("Loading...");
+      try {
+        const discovered = await fetchProviderModels(provider);
+        new DiscoverModelsModal(plugin.app, plugin, provider, discovered, refresh).open();
+      } catch (error) {
+        new Notice(`Could not fetch models from ${provider.name}: ${error.message}`, 10000);
+      } finally {
+        button.setDisabled(false).setButtonText("Add models");
+      }
+    }));
     setting.addButton(button => button.setButtonText("Edit").onClick(() => new ProviderModal(plugin.app, plugin, provider, refresh).open()));
     setting.addButton(button => button.setButtonText("Remove").setDisabled(active.length > 0).onClick(async () => {
       if (["chat", "embedding"].some(kind => plugin.settings[`${kind}Selection`]?.providerId === provider.id)) {

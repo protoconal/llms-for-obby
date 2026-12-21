@@ -16,27 +16,52 @@
   let copied = $state(-1);
   let submitting = $state(false);
   let toolActivityMode = $state("collapsed");
+  let permissionScope = $state("once");
+  let rememberPrivacyDefault = $state(false);
   function utf8Bytes(text) {
     return encoder.encode(text).length;
   }
 
   function snapshot() {
+    const noteDefaults = [];
+    for (const [path, actions] of session.notePiiActions || []) {
+      for (const [ruleId, action] of actions) noteDefaults.push({ path, ruleId, action });
+    }
+    for (const [path, rules] of session.silencedPiiRules || []) {
+      for (const ruleId of rules) {
+        if (!noteDefaults.some(item => item.path === path && item.ruleId === ruleId)) {
+          noteDefaults.push({ path, ruleId, action: "allow" });
+        }
+      }
+    }
     return {
-      transcript: session.transcript, busy: session.busy, dirty: session.dirty, contextMode: session.contextMode,
+      transcript: session.transcript.map(message => ({
+        ...message,
+        sentRequests: session.requestTraces?.get(message) || null,
+        resetActions: session.activeNoticeActions ? session.activeNoticeActions(message) : []
+      })),
+      busy: session.busy, dirty: session.dirty, contextMode: session.contextMode,
       skillId: session.skillId, skills: session.skills, results: session.results, hasMessages: session.messages.length > 0,
       queue: session.queue.map(job => ({ ...job })), loading: session.loading, storageError: session.storageError,
       loadFailed: session.loadFailed, toolActivity: session.toolActivity, pendingQuestion: session.pendingQuestion,
       pendingPermission: session.pendingPermission, ignoreSearchGuards: session.ignoreSearchGuards,
       pendingSensitiveContent: session.pendingSensitiveContent,
-      silencedPiiRules: [...session.silencedPiiRules].flatMap(([path, rules]) =>
-        [...rules].map(ruleId => ({ path, ruleId }))),
+      noteDefaults,
+      unredactedDisclosures: Object.fromEntries([...(session.unredactedDisclosures || [])].map(([path, origins]) => [path, [...origins]])),
+      sessionToolPolicies: [...(session.sessionToolPolicies || [])].map(([toolName, policy]) => ({ toolName, policy })),
       usage: { ...session.usage },
+      chatModels: session.chatModels(),
+      selectedChatModel: session.selectedChatModel(),
       conversationBytes: utf8Bytes(session.summary || "") + session.history.reduce(
         (total, message) => total + utf8Bytes(typeof message.content === "string" ? message.content : ""), 0)
     };
   }
   $effect(() => session.subscribe(async () => {
+    const previousPermission = state.pendingPermission;
+    const previousSensitive = state.pendingSensitiveContent;
     state = snapshot();
+    if (state.pendingPermission !== previousPermission) permissionScope = "once";
+    if (state.pendingSensitiveContent !== previousSensitive) rememberPrivacyDefault = false;
     await tick();
     if (scroller) scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
   }));
@@ -121,7 +146,7 @@
     return `$${usage.reportedCost.toFixed(6)} reported`;
   }
   function costBadge(usage) {
-    return usage.reportedCost === null ? "$:—" : `$:${usage.reportedCost.toFixed(2)}`;
+    return usage.reportedCost === null ? "$—" : `$${usage.reportedCost.toFixed(2)}`;
   }
 </script>
 
@@ -173,8 +198,46 @@
             <div class="plain">{message.content}</div>
           {/if}
         </div>
+        {#if message.role === "notice" && message.resetActions?.length}
+          <div class="notice-actions">
+            {#each message.resetActions as action, actionIndex (actionIndex)}
+              {#if action.kind === "privacy"}
+                <button class="reset-action" onclick={() => session.resetNotePiiAction(action.ruleId, action.path)}>
+                  Reset default ({action.action} {action.ruleName} on {action.path})
+                </button>
+              {:else if action.kind === "tool"}
+                <button class="reset-action" onclick={() => session.resetToolPolicy(action.toolName, action.scope)}>
+                  Reset {action.scope} policy ({action.toolName})
+                </button>
+              {/if}
+            {/each}
+          </div>
+        {/if}
         {#if message.role === "assistant"}
           <button class="copy" onclick={() => copy(message.content, i)}>{copied === i ? "Copied" : "Copy"}</button>
+          {#if message.sentRequests?.length}
+            <details class="sent-payload">
+              <summary>Sent to provider ({message.sentRequests.length} request{message.sentRequests.length === 1 ? "" : "s"} · {message.sentRequests.at(-1).model})</summary>
+              {#each message.sentRequests as req, reqIndex (reqIndex)}
+                <div class="sent-request">
+                  <div class="sent-request-meta">
+                    <strong>Request {reqIndex + 1}</strong> · {req.model} · {req.messages.length} message{req.messages.length === 1 ? "" : "s"}{#if req.toolNames?.length} · {req.toolNames.length} tool{req.toolNames.length === 1 ? "" : "s"}{/if}
+                    {#if req.unredactedPaths?.length}
+                      <span class="disclosure-badge unredacted">Unredacted: {req.unredactedPaths.join(", ")} -> {req.providerOrigin}</span>
+                    {:else if req.redactedPaths?.length}
+                      <span class="disclosure-badge redacted">Redacted: {req.redactedPaths.join(", ")}</span>
+                    {/if}
+                  </div>
+                  {#each req.messages as sentMsg, msgIndex (msgIndex)}
+                    <details class="sent-message">
+                      <summary>[{msgIndex + 1}] {sentMsg.role}{sentMsg.tool_name ? ` (${sentMsg.tool_name})` : ""}{sentMsg.tool_calls?.length ? ` (${sentMsg.tool_calls.length} tool call${sentMsg.tool_calls.length === 1 ? "" : "s"})` : ""}</summary>
+                      <pre class="plain sent-message-body">{typeof sentMsg.content === "string" && !sentMsg.tool_calls?.length ? sentMsg.content : JSON.stringify(sentMsg, null, 2)}</pre>
+                    </details>
+                  {/each}
+                </div>
+              {/each}
+            </details>
+          {/if}
         {/if}
       </div>
     {/each}
@@ -222,10 +285,21 @@
         <pre class="plain external-args">{state.pendingPermission.argsDisplay}</pre>
       {:else}
         <div class="plain">{state.pendingPermission.toolName}</div>
+        {#if state.pendingPermission.argsDisplay}
+          <pre class="plain external-args">{state.pendingPermission.argsDisplay}</pre>
+        {/if}
         <p class="muted">The tool result may be included in the next chat request. Potential personal information is checked separately.</p>
+        <div class="scope-row" role="radiogroup" aria-label="Tool decision scope">
+          <label><input type="radio" name="tool-scope-{tooltipId}" value="once" bind:group={permissionScope} /> This call only</label>
+          <label><input type="radio" name="tool-scope-{tooltipId}" value="session" bind:group={permissionScope} /> Session default</label>
+        </div>
       {/if}
-      <button onclick={() => session.decideSearchPermission(true)}>Allow once</button>
-      <button onclick={() => session.decideSearchPermission(false)}>Deny</button>
+      <button onclick={() => session.decideSearchPermission(true, state.pendingPermission.external ? "once" : permissionScope)}>
+        {state.pendingPermission.external || permissionScope === "once" ? "Allow once" : "Allow for session"}
+      </button>
+      <button onclick={() => session.decideSearchPermission(false, state.pendingPermission.external ? "once" : permissionScope)}>
+        {state.pendingPermission.external || permissionScope === "once" ? "Deny" : "Deny for session"}
+      </button>
     </section>
   {/if}
   {#if state.pendingSensitiveContent}
@@ -246,22 +320,34 @@
         <p class="muted">More matches were found than are shown here.</p>
       {/if}
       {#if state.pendingSensitiveContent.destination === undefined}
-        {#each state.pendingSensitiveContent.rules as rule (rule.ruleId)}
-          {#each rule.paths || [] as path (path)}
-            <button onclick={() => session.silenceSensitiveRule(rule.ruleId, path)}>Silence {rule.name} on {path} for this session</button>
-          {/each}
+        {#each [...new Set(state.pendingSensitiveContent.rules.flatMap(rule => rule.paths || []))] as path (path)}
+          {#if state.unredactedDisclosures[path]?.length}
+            <p class="disclosure-warning">Already sent unredacted to {state.unredactedDisclosures[path].join(", ")} in this session: {path}</p>
+          {/if}
         {/each}
+        {#if state.pendingSensitiveContent.rules.some(rule => rule.paths?.length)}
+          <label class="default-check">
+            <input type="checkbox" bind:checked={rememberPrivacyDefault} />
+            Set as default action for {[...new Set(state.pendingSensitiveContent.rules.flatMap(rule => rule.paths || []))].join(", ")} in this session
+          </label>
+        {/if}
+        <button onclick={() => session.redactSensitiveContentPermission(rememberPrivacyDefault)}>Redact and send</button>
       {/if}
-      <button onclick={() => session.decideSensitiveContentPermission(true)}>Approve once</button>
-      <button onclick={() => session.decideSensitiveContentPermission(false)}>Block request</button>
+      <button onclick={() => session.decideSensitiveContentPermission(true, rememberPrivacyDefault)}>Approve once</button>
+      <button onclick={() => session.decideSensitiveContentPermission(false, rememberPrivacyDefault)}>Block request</button>
     </section>
   {/if}
-  {#if state.silencedPiiRules.length}
-    <section class="queue" aria-label="Silenced privacy rules">
-      <strong>Privacy rules silenced for this session</strong>
-      {#each state.silencedPiiRules as silence (`${silence.path}:${silence.ruleId}`)}
-        <div>{silence.ruleId} · {silence.path}
-          <button onclick={() => session.unsilenceSensitiveRule(silence.ruleId, silence.path)}>Restore rule</button>
+  {#if state.noteDefaults.length || state.sessionToolPolicies.length}
+    <section class="queue" aria-label="Session default actions">
+      <strong>Session default actions</strong>
+      {#each state.noteDefaults as item (`${item.path}:${item.ruleId}`)}
+        <div>Privacy ({item.action}) · {item.ruleId} · {item.path}
+          <button onclick={() => session.resetNotePiiAction(item.ruleId, item.path)}>Reset default</button>
+        </div>
+      {/each}
+      {#each state.sessionToolPolicies as item (item.toolName)}
+        <div>Tool ({item.policy}) · {item.toolName}
+          <button onclick={() => session.resetToolPolicy(item.toolName, "session")}>Reset default</button>
         </div>
       {/each}
     </section>
@@ -323,6 +409,19 @@
           <span>{costLabel(state.usage)}. <br>Includes chat and compaction requests only.</span>
         </div>
       </div>
+      {#if state.chatModels.length}
+        <select class="model-select" aria-label="Chat model"
+          title={state.chatModels.find(item => item.value === state.selectedChatModel)?.title || "Chat model"}
+          value={state.selectedChatModel}
+          disabled={state.chatModels.length <= 1 && !state.selectedChatModel}
+          onfocus={() => { state = snapshot(); }}
+          onpointerdown={() => { state = snapshot(); }}
+          onchange={e => session.selectChatModel(e.currentTarget.value)}>
+          {#each state.chatModels as option (option.value)}
+            <option value={option.value} title={option.title}>{option.label}</option>
+          {/each}
+        </select>
+      {/if}
     </section>
     <div class="chips">
       <div class="segmented" role="group" aria-label="Chat context">
@@ -418,6 +517,23 @@
   .md :global(pre) { overflow-x: auto; }
   .copy { background: transparent; box-shadow: none; border: none; height: auto; padding: 0 6px; font-size: var(--font-ui-smaller); color: var(--text-faint); cursor: pointer; opacity: 0; transition: opacity 0.15s; }
   .row:hover .copy, .copy:focus-visible { opacity: 1; }
+  .sent-payload { max-width: 94%; margin-top: 2px; padding: 4px 8px; border: 1px solid var(--background-modifier-border);
+    border-radius: 8px; background: var(--background-primary); color: var(--text-muted); font-size: var(--font-ui-smaller); }
+  .sent-payload > summary { cursor: pointer; }
+  .sent-request { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--background-modifier-border); display: flex; flex-direction: column; gap: 4px; }
+  .sent-request-meta { color: var(--text-muted); overflow-wrap: anywhere; }
+  .sent-message { padding: 3px 6px; border: 1px solid var(--background-modifier-border); border-radius: 6px; background: var(--background-secondary); }
+  .sent-message > summary { cursor: pointer; color: var(--text-normal); }
+  .sent-message-body { margin: 4px 0 0; max-height: 16em; overflow: auto; overflow-wrap: anywhere; user-select: text; font-size: var(--font-ui-smaller); }
+  .notice-actions { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; margin-top: 2px; }
+  .reset-action { height: auto; padding: 2px 8px; font-size: var(--font-ui-smaller); }
+  .scope-row { display: flex; flex-wrap: wrap; gap: 10px; margin: 6px 0; font-size: var(--font-ui-smaller); }
+  .scope-row label, .default-check { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+  .default-check { display: flex; margin: 6px 0; font-size: var(--font-ui-smaller); }
+  .disclosure-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 10px; font-size: var(--font-ui-smaller); }
+  .disclosure-badge.unredacted { color: var(--text-warning, var(--text-error)); border: 1px solid currentColor; }
+  .disclosure-badge.redacted { color: var(--color-green, #4caf50); border: 1px solid currentColor; }
+  .disclosure-warning { margin: 4px 0; color: var(--text-warning, var(--text-error)); font-size: var(--font-ui-smaller); }
   .typing { display: flex; gap: 4px; padding: 12px 14px; }
   .typing span { width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted); animation: bounce 1.2s infinite ease-in-out; }
   .typing span:nth-child(2) { animation-delay: 0.15s; }
@@ -443,6 +559,10 @@
     background: var(--background-secondary); box-shadow: none; color: var(--text-muted); font-size: var(--font-ui-smaller); }
   .stat-button:hover, .stat-button:focus-visible { color: var(--text-normal); border-color: var(--interactive-accent); }
   .stat-button.cost { min-width: 28px; color: var(--text-accent); font-variant-numeric: tabular-nums; }
+  .model-select { margin-left: auto; height: 28px; padding: 0 24px 0 10px; max-width: 220px;
+    border: 1px solid var(--background-modifier-border); border-radius: 999px;
+    background-color: var(--background-secondary); color: var(--text-normal); font-size: var(--font-ui-smaller); }
+  .model-select:hover, .model-select:focus-visible { border-color: var(--interactive-accent); }
   .stat-tooltip { display: none; position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 20; width: min(320px, 100%);
     box-sizing: border-box; flex-direction: column; gap: 4px; padding: 10px; border: 1px solid var(--background-modifier-border);
     border-radius: 8px; background: var(--background-primary); box-shadow: var(--shadow-s); color: var(--text-muted);

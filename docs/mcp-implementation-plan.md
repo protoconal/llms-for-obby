@@ -103,5 +103,6 @@ code with the host plugin's existing privileges and is not a sandbox. The
 supported JSON Schema subset and remaining limitations are documented in
 [features.md](features.md) and [development.md](development.md). The optional
 desktop local server binds to loopback with a session-only credential, exposes
-only selected built-in read-only tools, and requires per-call and separate
-privacy approvals. It is started manually and shuts down with the plugin.
+only selected built-in read-only tools, including semantic embeddings search,
+and requires per-call and separate privacy approvals. It is started manually
+and shuts down with the plugin.

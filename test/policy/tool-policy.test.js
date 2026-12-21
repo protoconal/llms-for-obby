@@ -4,7 +4,7 @@ const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const {
   ALL_VAULT_CONTENT, DEFAULT_PII_RULES, annotateFileSources, checkToolCallPolicy, exportPiiRules, findSensitiveContent,
-  getToolPolicy, groupMatchesByText, importPiiRules, summarizeSensitiveContent, upgradeDefaultPiiRules, validatePiiRules
+  getToolPolicy, groupMatchesByText, importPiiRules, redactSensitiveContent, summarizeSensitiveContent, upgradeDefaultPiiRules, validatePiiRules
 } = require("../../src/policy/tool-policy");
 
 const toolNames = ["vault_read_file", "vault_embeddings_search"];
@@ -19,8 +19,64 @@ test("default and legacy email rules detect lowercase addresses without changing
   assert.equal(findSensitiveContent(["test@example.com"], DEFAULT_PII_RULES).some(rule => rule.ruleId === "email-address"), true);
 });
 
-test("unknown tool policies default to Ask and Deny cannot be approved", async () => {
+test("PII detection handles newline- and tab-prefixed matches in plain text and JSON tool payloads", () => {
+  const cardRule = DEFAULT_PII_RULES.find(rule => rule.id === "payment-card");
+  const noteText = "[1] pii test.md\n416-929-3021\n\n5010 2900 0290 3092";
+  const start = noteText.indexOf("416-929-3021");
+  const activeNote = annotateFileSources({ role: "system", content: noteText }, [
+    { path: "pii test.md", start, end: noteText.length }
+  ]);
+  const noteFindings = findSensitiveContent([activeNote], [cardRule]);
+  assert.equal(noteFindings.length, 1);
+  assert.deepEqual(noteFindings[0].matches, ["5010 2900 0290 3092"]);
+  assert.deepEqual(noteFindings[0].paths, ["pii test.md"]);
+  assert.equal(findSensitiveContent([activeNote], [cardRule], new WeakMap(),
+    new Map([["pii test.md", new Set(["payment-card"])]])).length, 0);
+
+  const filePayload = JSON.stringify({
+    path: "pii test.md", offset: 0, text: "416-929-3021\n\t5010 2900 0290 3092", nextOffset: null
+  });
+  const textField = `"text":${JSON.stringify("416-929-3021\n\t5010 2900 0290 3092")}`;
+  const textStart = filePayload.indexOf(textField) + '"text":"'.length;
+  const textEnd = textStart + JSON.stringify("416-929-3021\n\t5010 2900 0290 3092").length - 2;
+  const readResult = annotateFileSources({ role: "tool", content: filePayload }, [
+    { path: "pii test.md", start: textStart, end: textEnd }
+  ]);
+  Object.defineProperty(readResult, "piiToolName", { value: "vault_read_file" });
+  const readFindings = findSensitiveContent([readResult], [cardRule]);
+  assert.equal(readFindings.length, 1);
+  assert.deepEqual(readFindings[0].matches, ["5010 2900 0290 3092"]);
+  assert.deepEqual(readFindings[0].paths, ["pii test.md"]);
+  assert.equal(findSensitiveContent([readResult], [cardRule], new WeakMap(),
+    new Map([["pii test.md", new Set(["payment-card"])]])).length, 0);
+  const targeted = { ...cardRule, targets: ["vault_read_file"] };
+  assert.equal(findSensitiveContent([readResult], [targeted]).length, 1);
+
+  const toolCall = { role: "assistant", tool_calls: [{ function: {
+    name: "vault_obsidian_search", arguments: JSON.stringify({ query: "line1\n5010 2900 0290 3092" })
+  } }] };
+  assert.equal(findSensitiveContent([toolCall], [cardRule]).length, 1);
+
+  const [redactedNote] = redactSensitiveContent([activeNote], [cardRule]);
+  assert.equal(redactedNote.content, "[1] pii test.md\n416-929-3021\n\n[REDACTED: Payment card number]");
+  assert.equal(activeNote.content, noteText);
+  assert.equal(findSensitiveContent([redactedNote], [cardRule]).length, 0);
+
+  const [redactedRead] = redactSensitiveContent([readResult], [cardRule]);
+  assert.deepEqual(JSON.parse(redactedRead.content), {
+    path: "pii test.md", offset: 0, text: "416-929-3021\n\t[REDACTED: Payment card number]", nextOffset: null
+  });
+  assert.equal(findSensitiveContent([redactedRead], [cardRule]).length, 0);
+
+  const [silencedNote] = redactSensitiveContent([activeNote], [cardRule], new WeakMap(),
+    new Map([["pii test.md", new Set(["payment-card"])]]));
+  assert.equal(silencedNote.content, noteText);
+});
+
+test("unknown tool policies default to Ask, ask_user defaults to Allow, and Deny cannot be approved", async () => {
   assert.equal(getToolPolicy({}, "vault_read_file"), "ask");
+  assert.equal(getToolPolicy({}, "ask_user"), "allow");
+  assert.equal(getToolPolicy({ toolPolicies: { ask_user: "ask" } }, "ask_user"), "ask");
   assert.equal(getToolPolicy({ defaultToolPolicy: "allow" }, "vault_read_file"), "allow");
   assert.equal(getToolPolicy({ defaultToolPolicy: "bogus" }, "vault_read_file"), "ask");
   assert.equal(getToolPolicy({ defaultToolPolicy: "allow", toolPolicies: { vault_read_file: "deny" } }, "vault_read_file"), "deny");

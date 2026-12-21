@@ -18,7 +18,9 @@ With defaults, note contents stay on local services. Changing an endpoint to a r
   could. Results may be included in later chat requests.
 - The optional local MCP server can return selected read-only vault tool
   results to any local client possessing its session credential, after
-  per-call approval and a separate privacy check.
+  per-call approval and a separate privacy check. If semantic embeddings search
+  is enabled, its query also goes to the configured embedding endpoint and is
+  subject to embedding privacy approval.
 
 MCP tools are disabled until individually enabled and default to Ask regardless
 of the built-in default policy. The session bypass cannot approve MCP Ask

@@ -21,9 +21,18 @@ class ChatArchives {
     while (this.vault.getAbstractFileByPath(path)) path = `${ARCHIVE_FOLDER}/${stamp}-${suffix++}.${extension}`;
     return this.vault.create(path, content);
   }
-  async exportMarkdown(messages) {
-    const content = "# Chat conversation\n\n" + messages.map(message =>
-      `## ${message.role === "user" ? "User" : "Assistant"}\n\n${message.content}`).join("\n\n") + "\n";
+  async exportMarkdown(messages, { includeToolCalls = false, transcript = null } = {}) {
+    const entries = includeToolCalls && Array.isArray(transcript)
+      ? transcript.filter(message => message && (
+        message.role === "user" || message.role === "assistant" ||
+        (message.role === "notice" && typeof message.content === "string" && message.content.startsWith("Tool "))
+      ))
+      : messages;
+    const content = "# Chat conversation\n\n" + entries.map(message =>
+      message.role === "notice"
+        ? `> ${message.content}`
+        : `## ${message.role === "user" ? "User" : "Assistant"}\n\n${message.content}`
+    ).join("\n\n") + "\n";
     return this.create(content, "md");
   }
   list() {

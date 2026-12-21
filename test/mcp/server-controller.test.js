@@ -82,3 +82,34 @@ test("local server stops safely while starting and requires explicit tool select
   assert.equal(controller.state().running, false);
   await assert.rejects(controller.start(), /cannot start/);
 });
+
+test("local server exposes semantic search only when selected and executes it through knowledge search", async t => {
+  Modal.shown = [];
+  Modal.decisions = [true];
+  const testPlugin = plugin();
+  const queries = [];
+  testPlugin.settings.localMcpTools = ["vault_embeddings_search"];
+  testPlugin.knowledge = () => ({
+    search: async query => {
+      queries.push(query);
+      return [{ path: "note.md", text: "A relevant passage." }];
+    }
+  });
+  const controller = new LocalMcpController(testPlugin);
+  t.after(() => controller.close());
+  await controller.start();
+  const client = new Client({ name: "semantic-search-test", version: "1" }, { capabilities: {} });
+  t.after(() => client.close());
+  const state = controller.state();
+  await client.connect(new StreamableHTTPClientTransport(new URL(state.url), {
+    requestInit: { headers: { authorization: `Bearer ${state.token}` } }
+  }));
+  assert.deepEqual((await client.listTools()).tools.map(tool => tool.name), ["vault_embeddings_search"]);
+  const result = await client.callTool({
+    name: "vault_embeddings_search", arguments: { query: "related topic" }
+  });
+  assert.equal(result.isError, undefined);
+  assert.match(result.content[0].text, /A relevant passage/);
+  assert.deepEqual(queries, ["related topic"]);
+  assert.deepEqual(Modal.shown, ["call"]);
+});

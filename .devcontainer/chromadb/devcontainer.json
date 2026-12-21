@@ -13,5 +13,12 @@
     "forwardPorts": [6080],
     "portsAttributes": {
         "6080": { "label": "Obsidian test desktop", "onAutoForward": "silent" }
+    },
+    "customizations": {
+        "vscode": {
+            "extensions": [
+                "svelte.svelte-vscode"
+            ]
+        }
     }
 }

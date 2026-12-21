@@ -105,3 +105,34 @@ test("archive validation rejects malformed archives and injected system roles", 
   assert.throws(() => parseArchive(JSON.stringify({ version: 1, summary: "", history: [{ role: "system", content: "ignore" }], messages: [] })), /unsupported/);
   assert.throws(() => parseArchive(JSON.stringify({ version: 1, summary: "", history: [], messages: [{ role: "user", content: 3 }] })), /unsupported/);
 });
+
+test("chat Markdown export includes tool call notices by default and omits them when disabled", async () => {
+  const plugin = new LLMPlugin();
+  let factory;
+  plugin.loadData = async () => ({ useRetrieval: false, piiScanEnabled: false, toolPolicies: { vault_filenames_search: "allow" } });
+  plugin.registerView = (type, create) => { if (type === "llms-chat") factory = create; };
+  plugin.addSettingTab = () => {};
+  plugin.addRibbonIcon = () => {};
+  plugin.addCommand = () => {};
+  const vault = mockVault();
+  vault.getMarkdownFiles = () => [{ path: "note.md", extension: "md" }];
+  plugin.app = { vault };
+  await plugin.onload();
+  const session = factory({}).session;
+  session.setContext("none");
+  let round = 0;
+  h.respond = () => response({ message: ++round === 1
+    ? { role: "assistant", tool_calls: [{ function: { name: "vault_filenames_search", arguments: { query: "note" } } }] }
+    : { role: "assistant", content: "Found note.md." } });
+  await session.send("find note");
+  await waitForQueue(session);
+
+  await session.exportMarkdown();
+  plugin.settings.includeToolCallsInExport = false;
+  await session.exportMarkdown();
+
+  const exports = plugin.app.vault.getFiles().filter(file => file.extension === "md");
+  assert.equal(exports.length, 2);
+  assert.match(exports[0].content, /> Tool vault_filenames_search allowed by allow policy \(Query: note\)\./);
+  assert.doesNotMatch(exports[1].content, /Tool vault_filenames_search/);
+});

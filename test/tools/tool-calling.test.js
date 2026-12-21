@@ -366,3 +366,87 @@ test("PII approval separately checks tool arguments and results before the next 
     matches: ["private-token-XYZ"], moreMatches: false }]);
   assert.equal(JSON.parse(requests[1].body).messages.at(-1).content, "private-token-XYZ");
 });
+
+test("redacting PII replaces matches before sending and reports the redacted payload to onRequestSent", async t => {
+  quiet(t);
+  const sent = [];
+  respond = () => ok({ role: "assistant", content: "safe reply" });
+  const client = new ModelClient({ ...settings, piiScanEnabled: true, piiRules: [{
+    id: "email", name: "Email address", pattern: String.raw`(?i)\b\S+@\S+\.\S+\b`, targets: ["all_vault_content"]
+  }] });
+  const original = [{ role: "user", content: "Email me at secret@example.com please." }];
+  assert.equal(await client.chat(original, {
+    onSensitiveContent: () => ({ action: "redact" }),
+    onRequestSent: payload => sent.push(payload)
+  }), "safe reply");
+  assert.equal(requests.length, 1);
+  assert.equal(JSON.parse(requests[0].body).messages[0].content, "Email me at [REDACTED: Email address] please.");
+  assert.equal(original[0].content, "Email me at secret@example.com please.");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].model, settings.chatModel);
+  assert.equal(sent[0].messages[0].content, "Email me at [REDACTED: Email address] please.");
+});
+
+test("note privacy defaults auto-block or auto-redact attributed files and session tool policies override Ask", async t => {
+  quiet(t);
+  const { annotateFileSources } = require("../../src/policy/tool-policy");
+  const emailRule = { id: "email", name: "Email address", pattern: String.raw`(?i)\b\S+@\S+\.\S+\b`, targets: ["all_vault_content"] };
+  const noteMsg = annotateFileSources({ role: "system", content: "Note: secret@example.com" }, [
+    { path: "secret.md", start: 6, end: 24 }
+  ]);
+  const client = new ModelClient({ ...settings, piiScanEnabled: true, piiRules: [emailRule] });
+
+  const autoEvents = [];
+  await assert.rejects(client.chat([noteMsg], {
+    notePiiActions: new Map([["secret.md", new Map([["email", "block"]])]]),
+    onSensitiveContentAutoAction: event => autoEvents.push(event),
+    onSensitiveContent: () => { throw new Error("should not prompt"); }
+  }), /blocked by default action.*Email address on secret\.md/);
+  assert.equal(requests.length, 0);
+  assert.equal(autoEvents[0].action, "block");
+
+  respond = () => ok({ role: "assistant", content: "ok" });
+  const sentPayloads = [];
+  assert.equal(await client.chat([noteMsg], {
+    notePiiActions: new Map([["secret.md", new Map([["email", "redact"]])]]),
+    onSensitiveContentAutoAction: event => autoEvents.push(event),
+    onRequestSent: payload => sentPayloads.push(payload),
+    onSensitiveContent: () => { throw new Error("should not prompt"); }
+  }), "ok");
+  assert.equal(requests.length, 1);
+  assert.equal(JSON.parse(requests[0].body).messages[0].content, "Note: [REDACTED: Email address]");
+  assert.equal(autoEvents[1].action, "redact");
+  assert.deepEqual(sentPayloads[0].redactedPaths, ["secret.md"]);
+  assert.deepEqual(sentPayloads[0].unredactedPaths, []);
+
+  assert.equal(await client.chat([noteMsg], {
+    onSensitiveContent: () => true,
+    onRequestSent: payload => sentPayloads.push(payload)
+  }), "ok");
+  assert.deepEqual(sentPayloads[1].unredactedPaths, ["secret.md"]);
+  assert.equal(sentPayloads[1].providerOrigin, "https://example.com");
+
+  requests.length = 0;
+  let searched = 0;
+  respond = () => requests.length === 1
+    ? ok({ role: "assistant", tool_calls: [call("s1", "q")] })
+    : ok({ role: "assistant", content: "done" });
+  const decisions = [];
+  assert.equal(await new ModelClient({ ...settings, toolPolicies: { vault_embeddings_search: "ask" } }).chat([], {
+    searchVault: async () => { searched++; return "hit"; },
+    sessionToolPolicies: new Map([["vault_embeddings_search", "allow"]]),
+    requestToolPermission: () => { throw new Error("should not prompt"); },
+    onToolPolicyDecision: decision => decisions.push(decision)
+  }), "done");
+  assert.equal(searched, 1);
+  assert.equal(decisions[0].scope, "session");
+  assert.equal(decisions[0].allowed, true);
+});
+
+test("chat reports max_tokens exhaustion while reasoning clearly when no text is returned", async t => {
+  quiet(t);
+  respond = () => ({ status: 200, json: { choices: [{ finish_reason: "length", message: { role: "assistant", content: "", reasoning: "Thinking..." } }] } });
+  await assert.rejects(new ModelClient(settings).chat([]), /hit the max tokens limit while reasoning/);
+  respond = () => ({ status: 200, json: { choices: [{ finish_reason: "length", message: { role: "assistant", content: "" } }] } });
+  await assert.rejects(new ModelClient(settings).chat([]), /hit the max tokens limit before returning text/);
+});

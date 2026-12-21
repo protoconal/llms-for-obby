@@ -12,6 +12,12 @@ function plugin() {
     settings: { piiScanEnabled: false, piiRules: [
       { id: "email", name: "Email", pattern: String.raw`\b\S+@\S+\b`, targets: ["all_vault_content"] }
     ] },
+    knowledge: () => ({
+      search: async query => {
+        assert.equal(query, "related idea");
+        return [{ path: "note.md", text: "A semantically related passage." }];
+      }
+    }),
     app: { vault: {
       getMarkdownFiles: () => files,
       getAbstractFileByPath: path => files.find(file => file.path === path),
@@ -23,7 +29,15 @@ function plugin() {
 test("local server exposes only bounded built-in vault tools and excludes archives", async () => {
   const tools = localServerTools(plugin());
   assert.deepEqual(tools.map(tool => tool.definition.function.name).sort(),
-    ["vault_filenames_search", "vault_obsidian_search", "vault_read_file"]);
+    ["vault_embeddings_search", "vault_filenames_search", "vault_obsidian_search", "vault_read_file"]);
+  const semanticSearch = tools.find(tool => tool.definition.function.name === "vault_embeddings_search");
+  const semanticResult = await semanticSearch.execute({ query: "related idea" });
+  assert.match(semanticResult.content, /A semantically related passage/);
+  assert.equal(semanticResult.content.slice(
+    semanticResult.sources[0].start, semanticResult.sources[0].end
+  ), "A semantically related passage.");
+  assert.equal(semanticResult.sources[0].path, "note.md");
+
   const read = tools.find(tool => tool.definition.function.name === "vault_read_file");
   await assert.rejects(read.execute({ path: "LLM Chat Archives/secret.md" }), /unavailable/);
   await assert.rejects(read.execute({ path: "note.md", unexpected: true }), /invalid/);
@@ -32,6 +46,8 @@ test("local server exposes only bounded built-in vault tools and excludes archiv
   assert.equal(result.sources[0].path, "note.md");
   const search = tools.find(tool => tool.definition.function.name === "vault_filenames_search");
   assert.deepEqual(JSON.parse((await search.execute({ query: "secret" })).content).paths, []);
+  const textSearch = tools.find(tool => tool.definition.function.name === "vault_obsidian_search");
+  assert.match((await textSearch.execute({ query: "Contact" })).content, /test@example\.com/);
 });
 
 test("local server scans results even if chat scanning is disabled and applies targeted rules", () => {

@@ -394,6 +394,29 @@ test("embeddings search is unavailable when vault context is disabled but local 
   ]);
 });
 
+test("in-flight chat turn snapshots settings so concurrent model changes do not affect it", async () => {
+  const plugin = new LLMPlugin();
+  plugin.settings = { ...DEFAULTS, chatModel: "model-initial", piiScanEnabled: false };
+  const vault = mockVault();
+  vault.getMarkdownFiles = () => [];
+  plugin.app = { vault };
+  h.requests = [];
+  h.respond = () => response({ message: h.requests.length === 1
+    ? { role: "assistant", tool_calls: [{ function: { name: "vault_filenames_search", arguments: { query: "note" } } }] }
+    : { role: "assistant", content: "done" } });
+  const answer = await plugin.answer("question", {
+    contextMode: "none",
+    requestToolPermission: async () => {
+      plugin.settings.chatModel = "model-changed";
+      return true;
+    }
+  });
+  assert.equal(answer, "done");
+  assert.equal(h.requests.length, 2);
+  assert.equal(JSON.parse(h.requests[0].body).model, "model-initial");
+  assert.equal(JSON.parse(h.requests[1].body).model, "model-initial");
+});
+
 test("text search button opens a result and context selection reaches chat", async () => {
   const plugin = new LLMPlugin();
   let factory, opened;

@@ -95,22 +95,21 @@
                 <button type="button" disabled={working} onclick={() => editingId = ""}>Cancel</button>
               </div>
             </form>
-          {:else if deletingId === item.id}
-            <div class="session-form" role="group" aria-label="Confirm chat deletion">
-              <span>Delete this chat and its draft and queue snapshots? Saved archives remain.</span>
-              <div class="form-actions">
-                <button class="danger" disabled={working || !canDelete(session)} onclick={() => act(() => manager.remove(item.id))}>Confirm delete</button>
-                <button disabled={working} onclick={() => deletingId = ""}>Cancel</button>
-              </div>
-            </div>
           {:else}
             <div class="card-actions">
               <button disabled={working || !canExport(session)} aria-label="Export {item.name} to Markdown"
                 onclick={() => manager.getSession(item.id).exportMarkdown()}>Export</button>
               <button disabled={working} aria-label="Rename {item.name}" onclick={() => startRename(item)}>Rename</button>
-              <button class="danger" disabled={working || !canDelete(session)}
-                title={!canDelete(session) ? "Keep at least one chat; chats with active, queued, or unsaved work cannot be deleted." : "Delete chat"}
-                aria-label="Delete {item.name}" onclick={() => { deletingId = item.id; editingId = ""; error = ""; }}>Delete</button>
+              {#if deletingId === item.id}
+                <button class="danger" disabled={working || !canDelete(session)}
+                  aria-label="Confirm delete {item.name}"
+                  onclick={() => act(() => manager.remove(item.id))}>Confirm delete?</button>
+                <button disabled={working} onclick={() => deletingId = ""}>Cancel</button>
+              {:else}
+                <button class="danger" disabled={working || !canDelete(session)}
+                  title={!canDelete(session) ? "Keep at least one chat; chats with active, queued, or unsaved work cannot be deleted." : "Delete chat"}
+                  aria-label="Delete {item.name}" onclick={() => { deletingId = item.id; editingId = ""; error = ""; }}>Delete</button>
+              {/if}
             </div>
           {/if}
         </section>

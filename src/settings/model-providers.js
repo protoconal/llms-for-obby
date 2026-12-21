@@ -1,5 +1,5 @@
 const { randomUUID } = require("node:crypto");
-const { endpoint } = require("../models/http");
+const { endpoint, jsonRequest, isOpenRouter } = require("../models/http");
 
 function migrateModelProviders(settings) {
   if (settings.modelProviders !== undefined) return;
@@ -48,4 +48,39 @@ function validateProvider(provider, settings) {
   }
 }
 
-module.exports = { migrateModelProviders, applyModelSelection, validateProvider };
+function extractModelIds(items, field = "id") {
+  if (!Array.isArray(items)) return null;
+  const ids = items
+    .map(item => (item && typeof item[field] === "string" ? item[field].trim() : ""))
+    .filter(Boolean);
+  return [...new Set(ids)].sort((a, b) => a.localeCompare(b));
+}
+
+async function fetchProviderModels(provider) {
+  if (!provider || typeof provider !== "object") throw new Error("Invalid provider.");
+  if (!["ollama", "openai"].includes(provider.type)) throw new Error("Unsupported provider API type.");
+  if (provider.type === "ollama") {
+    const result = await jsonRequest(endpoint(provider.url, "/api/tags"), "GET", undefined, provider.key || "");
+    const models = extractModelIds(result?.models, "name");
+    if (!models) throw new Error("Provider returned an unexpected model list format.");
+    if (!models.length) throw new Error("No models were returned by this Ollama endpoint.");
+    return { chat: models, embedding: models };
+  }
+  const result = await jsonRequest(endpoint(provider.url, "/models"), "GET", undefined, provider.key || "");
+  const chat = extractModelIds(result?.data, "id");
+  if (!chat) throw new Error("Provider returned an unexpected model list format.");
+  let embedding = chat;
+  if (isOpenRouter(provider.url)) {
+    try {
+      const embedResult = await jsonRequest(endpoint(provider.url, "/embeddings/models"), "GET", undefined, provider.key || "");
+      const embedIds = extractModelIds(embedResult?.data, "id");
+      if (embedIds?.length) embedding = embedIds;
+    } catch (_) {
+      // Fall back to the main OpenRouter /models list if /embeddings/models is unavailable.
+    }
+  }
+  if (!chat.length && !embedding.length) throw new Error("No models were returned by this endpoint.");
+  return { chat, embedding };
+}
+
+module.exports = { migrateModelProviders, applyModelSelection, validateProvider, fetchProviderModels };

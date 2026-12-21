@@ -35,9 +35,23 @@ function createObsidianMock(overrides = {}) {
   return { Plugin, PluginSettingTab, ItemView, Modal, FuzzySuggestModal, Notice, Setting, ...overrides };
 }
 
+// Svelte's client runtime reads a few DOM globals as soon as the plugin bundle is loaded. Obsidian provides them;
+// plain Node does not, so tests supply the minimum the runtime touches while loading.
+function provideDomGlobals() {
+  if (typeof globalThis.window !== "undefined") return;
+  class Node {
+    get firstChild() { return null; }
+    get nextSibling() { return null; }
+  }
+  class Element extends Node {}
+  class Text extends Node {}
+  Object.assign(globalThis, { window: globalThis, document: {}, Node, Element, Text });
+}
+
 // Loads `modulePath` (relative to the repository root, e.g. "src/chat") while `require` calls matching a key of `replacements` (exact name or suffix) return the
 // given value. The `obsidian` entry is mandatory; pass extras such as { svelte: {} } for other modules.
 function requireWithMocks(modulePath, replacements) {
+  provideDomGlobals();
   const original = Module._load;
   Module._load = function (name, ...args) {
     for (const [key, value] of Object.entries(replacements)) if (name === key || name.endsWith(key)) return value;

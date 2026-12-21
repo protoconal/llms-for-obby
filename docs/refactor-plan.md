@@ -14,7 +14,7 @@ Tick a box in the same commit that completes the task.
 
 Phase 0, restore the baseline
 - [x] 0.1 Lint passes under ESLint 10
-- [ ] 0.2 Tests can load the plugin bundle built with Svelte 5.61
+- [x] 0.2 Tests can load the plugin bundle built with Svelte 5.61
 - [ ] 0.3 Four tests match the features they check
 
 Phase A, bug fixes

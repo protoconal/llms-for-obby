@@ -90,8 +90,13 @@ class JobsView extends ItemView {
     el.empty();
     this.rows = new Map();
     const root = el.createEl("div", { cls: "llms-jobs" });
-    const head = root.createEl("div", { cls: "llms-jobs-head" });
-    head.createEl("h3", { text: "Embedding jobs" });
+    // Same page header as the Chat sessions view.
+    const page = root.createEl("header", { cls: "llms-jobs-page-head" });
+    page.createEl("div", { cls: "llms-jobs-eyebrow", text: "YOUR WORKSPACE" });
+    page.createEl("h2", { text: "Embedding jobs" });
+    page.createEl("p", { text: "Track indexing progress and approve content before it is embedded." });
+    // The summary card only appears when there is a destination or progress to show.
+    const head = this.jobs.destination || this.jobs.items.length ? root.createEl("div", { cls: "llms-jobs-head" }) : null;
     if (this.jobs.destination) head.createEl("div", { text: `Destination: ${this.jobs.destination}`, cls: "llms-jobs-destination" });
     if (this.jobs.items.length) {
       const line = head.createEl("div", { cls: "llms-jobs-progress-line" });

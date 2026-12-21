@@ -13,6 +13,14 @@ function parseArchive(content) {
   return { summary: data.summary, history: data.history, messages: data.messages };
 }
 
+// The chat's linked archive file can no longer be overwritten safely: it was moved, deleted or edited elsewhere.
+class StaleArchiveError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "StaleArchiveError";
+  }
+}
+
 class ChatArchives {
   constructor(vault) { this.vault = vault; }
   async create(content, extension) {
@@ -49,10 +57,10 @@ class ChatArchives {
     if (previous) {
       if (!isArchivePath(previous.file.path) || previous.file.extension !== "json" ||
           this.vault.getAbstractFileByPath(previous.file.path) !== previous.file) {
-        throw new Error("The archive was moved or deleted. Restore it again before saving.");
+        throw new StaleArchiveError("The linked archive was moved or deleted.");
       }
       await this.vault.process(previous.file, current => {
-        if (current !== previous.content) throw new Error("The archive changed externally. Restore it again before saving.");
+        if (current !== previous.content) throw new StaleArchiveError("The linked archive changed outside the plugin.");
         return content;
       });
       return { file: previous.file, content };
@@ -74,4 +82,4 @@ class ArchivePicker extends FuzzySuggestModal {
   onChooseItem(file) { return this.onChoose(file); }
 }
 
-module.exports = { ARCHIVE_FOLDER, isArchivePath, parseArchive, ChatArchives, ArchivePicker };
+module.exports = { ARCHIVE_FOLDER, isArchivePath, parseArchive, ChatArchives, ArchivePicker, StaleArchiveError };

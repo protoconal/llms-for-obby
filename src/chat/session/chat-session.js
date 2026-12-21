@@ -1,5 +1,5 @@
 const { Notice } = require("obsidian");
-const { ChatArchives, ArchivePicker } = require("./archive");
+const { ChatArchives, ArchivePicker, StaleArchiveError } = require("./archive");
 const { ChatQueueStore } = require("./chat-queue-store");
 const { MESSAGE_LIMIT, createAttachment } = require("./chat-attachments");
 const { QUESTION_ANSWER_LIMIT } = require("../../shared/constants");
@@ -555,7 +555,10 @@ class ChatSession {
   }
   async trySave() {
     try { await this.saveArchive(); }
-    catch (error) { new Notice(`Chat archive not saved: ${error.message}`); }
+    catch (error) {
+      new Notice(`Chat archive not saved: ${error.message}` +
+        (error instanceof StaleArchiveError ? " Use Sync Chat to Archives to save the chat to a new archive." : ""));
+    }
   }
   async compactHistory() {
     const result = await compactConversation(this.models(), this.summary, this.history,
@@ -590,17 +593,30 @@ class ChatSession {
       this.setBusy(false);
     }
   }
+  // Sync: overwrite the linked archive. If it was moved, deleted or edited elsewhere, that file is left as it is and
+  // the chat is saved to a new archive, which it syncs to from then on.
   async save() {
     if (!this.idle) return;
-    await this.withBusy("Chat archive not saved", async () => { await this.saveArchive(); new Notice("Chat archive saved."); });
+    await this.withBusy("Chat archive not saved", async () => {
+      try {
+        await this.saveArchive();
+        new Notice("Chat archive saved.");
+      } catch (error) {
+        if (!(error instanceof StaleArchiveError) || !this.messages.length) throw error;
+        this.archive = await this.archives.save(this, null);
+        this.dirty = false;
+        new Notice(`${error.message} The chat was saved to a new archive instead, ${this.archive.file.path}, and syncs to it from now on.`);
+      }
+    });
   }
+  // Snapshot: a new archive file that is never updated again. The chat stays linked to its own archive and keeps
+  // its unsaved state.
   async saveCopy() {
     if (!this.idle || !this.messages.length) return;
-    await this.withBusy("Chat archive not saved", async () => {
-      this.archive = await this.archives.save(this, null);
-      this.dirty = false;
-      new Notice("New chat archive saved.");
-    });
+    await this.withBusy("Snapshot not saved", async () => {
+      const snapshot = await this.archives.save(this, null);
+      new Notice(`Snapshot saved to ${snapshot.file.path}.`);
+    }, { persist: false });
   }
   async exportMarkdown() {
     if (!this.idle || !this.messages.length) return;

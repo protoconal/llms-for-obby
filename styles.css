@@ -243,3 +243,9 @@ body {
 .llms-media-review .llms-media-signals { margin: 6px 0 0; padding-left: 18px; font-size: var(--font-ui-small); }
 .llms-media-review .llms-media-signals .is-high { color: var(--llms-text-error); }
 .llms-media-review .llms-media-signals .is-medium { color: var(--llms-text-warning); }
+
+/* Embedding jobs page header, matching the Chat sessions view's "Your workspace" header. */
+.llms-jobs-page-head { padding: 4px 2px 8px; }
+.llms-jobs-eyebrow { color: var(--text-muted); font-size: var(--font-ui-smaller); font-weight: var(--font-semibold); letter-spacing: .08em; }
+.llms-jobs-page-head h2 { margin: 4px 0; font-size: var(--font-ui-large); }
+.llms-jobs-page-head p { margin: 0; color: var(--text-muted); font-size: var(--font-ui-small); }

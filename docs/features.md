@@ -78,13 +78,13 @@ The **Policy** settings tab also controls the personal-information scan for outg
 
 The model may ask structured questions: free text, single choice, multiple choice or yes/no. Canceling a question pauses the job. The model can make at most five tool calls per message by default; configure this under Settings -> **Max tool calls**.
 
-Set **Max tool calls** to `0` to restore the default of five. The **Bypass tool call limit** toggle is disabled by default. The built-in tools cannot edit notes or run commands; external MCP tools have the capabilities granted by their servers. Tool calling requires a compatible chat model and provider.
+Set **Max tool calls** to `0` to restore the default of 20. The **Bypass tool call limit** toggle is disabled by default. The built-in tools cannot edit notes or run commands; external MCP tools have the capabilities granted by their servers. Tool calling requires a compatible chat model and provider.
 
 Enter a literal phrase in the chat input and choose **Search vault text** for a local, case-insensitive linear scan of Markdown contents and, when enabled, extracted PDF/image text. Results include an excerpt and open the matching file. The first 50 matching files are shown. This search does not require embeddings or an index.
 
 Open **Sessions** at the top of chat, or use **Open LLM chat sessions**, to create, open, rename or delete conversations. Each chat has its own conversation, queue and usage totals. Switching chats does not stop a running request in another chat.
 
-Use **Branch** on a completed response to start an independent chat from that point, or **Branch conversation** in the conversation menu to branch from the latest completed conversation. Finish or remove queued work first; the original does not need to be saved, so a branch can itself be branched straight away. Older chats without recorded turn boundaries support branching from their latest completed conversation only. A branch starts with an empty queue, new usage totals and no session-specific tool or privacy approvals; linked attachment notes are shared, not copied. The branch is saved as a session immediately and gets its own archive when saved or continued.
+Use **Branch** on a completed response to start an independent chat from that point. Finish or remove queued work first; the original does not need to be saved, so a branch can itself be branched straight away. Responses from older chats without recorded turn boundaries have no **Branch** button. A branch starts with an empty queue, new usage totals and no session-specific tool or privacy approvals; linked attachment notes are shared, not copied. The branch is saved as a session immediately and gets its own archive when saved or continued.
 
 The branch rebuilds model history from the full messages up to the chosen response rather than reusing a summary that might include later turns. Its context may therefore differ from the original chat's compacted context and may need compaction before the next request.
 
@@ -101,7 +101,7 @@ Tool-call notices show the approval and scope separately from the execution stat
 
 ## Archives
 
-Successful chat turns are saved as JSON in `LLM Chat Archives/`, including the full transcript and compacted context needed to continue. **Restore archive** opens a picker. **Clear conversation** starts a new chat without deleting the archive.
+Successful chat turns are saved as JSON in `LLM Chat Archives/`, including the full transcript and compacted context needed to continue. In the conversation menu, **Sync Chat to Archives** saves the chat to its linked archive file (creating it the first time; if that file was moved, deleted or edited outside the plugin, it is left unchanged and the chat is saved to a new archive that it syncs to from then on), **Backup Snapshot to Archives** writes the chat to a new archive file that is never updated afterwards (the chat stays linked to its own archive), and **Restore Chat from Archives** opens a picker and loads an archive into the current chat. **Clear conversation** starts a new chat without deleting the archive.
 
 Use **Export chat to Markdown** in the chat header menu to create a readable note in `LLM Chat Archives/`. Each export creates a new file and is not a restorable JSON archive.
 

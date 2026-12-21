@@ -183,17 +183,17 @@ test("chat rejects an over-budget tool result before the next provider request",
   assert.equal(requests.length, 1);
 });
 
-test("chat stops offering tools after five searches and rejects excessive calls", async t => {
+test("chat stops offering tools after 20 searches and rejects excessive calls", async t => {
   quiet(t);
-  respond = () => requests.length <= 5
+  respond = () => requests.length <= 20
     ? ok({ role: "assistant", tool_calls: [call(String(requests.length), "query")] })
     : ok({ role: "assistant", content: "done" });
   const client = new ModelClient(settings);
   assert.equal(await client.chat([{ role: "user", content: "q" }], { searchVault: async () => "result" }), "done");
-  assert.equal(requests.length, 6);
-  assert.equal(JSON.parse(requests[5].body).tools, undefined);
+  assert.equal(requests.length, 21);
+  assert.equal(JSON.parse(requests[20].body).tools, undefined);
   requests.length = 0;
-  respond = () => ok({ role: "assistant", tool_calls: Array.from({ length: 6 }, (_, i) => call(String(i), "query")) });
+  respond = () => ok({ role: "assistant", tool_calls: Array.from({ length: 21 }, (_, i) => call(String(i), "query")) });
   let executed = false;
   await assert.rejects(client.chat([], { searchVault: async () => { executed = true; return ""; } }), /tool call limit/);
   assert.equal(executed, false);

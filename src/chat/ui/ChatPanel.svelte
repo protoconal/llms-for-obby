@@ -302,18 +302,16 @@
         </svg>
       </button>
       {#if menuOpen}
-        <div class="menu" role="menu" tabindex="-1" onclick={e => e.stopPropagation()} onkeydown={e => e.key === "Escape" && (menuOpen = false)}>
+        <div class="chat-menu" role="menu" tabindex="-1" onclick={e => e.stopPropagation()} onkeydown={e => e.key === "Escape" && (menuOpen = false)}>
           <button role="menuitem" disabled={state.busy || state.queue.length || state.loading || state.storageError} onclick={() => menu(() => session.compact())}>Compact conversation</button>
-          <button role="menuitem" disabled={state.busy || state.queue.length || state.loading || state.storageError || !state.hasMessages} onclick={() => menu(() => session.save())}>Save archive</button>
-          <button role="menuitem" disabled={state.busy || state.queue.length || state.loading || state.storageError || !state.hasMessages} onclick={() => menu(() => session.saveCopy())}>Save as new copy</button>
+          <button role="menuitem" disabled={state.busy || state.queue.length || state.loading || state.storageError || !state.hasMessages} onclick={() => menu(() => session.save())}>Sync Chat to Archives</button>
+          <button role="menuitem" disabled={state.busy || state.queue.length || state.loading || state.storageError || !state.hasMessages} onclick={() => menu(() => session.saveCopy())}>Backup Snapshot to Archives</button>
           <button role="menuitem" disabled={state.busy || state.queue.length || state.loading || state.storageError || !state.hasMessages} onclick={() => menu(() => session.exportMarkdown())}>Export chat to Markdown</button>
           <button role="menuitem" disabled={archiveWorking || state.busy || state.loading || state.storageError}
             onclick={() => menu(() => fullContext(onFullExport))}>Export full context (zip)…</button>
           <button role="menuitem" disabled={archiveWorking || state.loading}
             onclick={() => menu(() => fullContext(onFullImport))}>Import full context (zip)…</button>
-          <button role="menuitem" disabled={branching || state.busy || state.queue.length || state.loading || state.storageError || !state.hasMessages}
-            onclick={() => menu(() => branch())}>Branch conversation</button>
-          <button role="menuitem" disabled={state.busy || state.queue.length || state.loading || state.storageError} onclick={() => menu(() => session.restore())}>Restore archive…</button>
+          <button role="menuitem" disabled={state.busy || state.queue.length || state.loading || state.storageError} onclick={() => menu(() => session.restore())}>Restore Chat from Archives</button>
           <button role="menuitem" onclick={() => menu(() => owner.plugin.openSkills())}>Skills</button>
           <hr />
           <button role="menuitem" class="danger" disabled={state.busy || state.queue.length || state.loading || state.storageError} onclick={() => menu(() => session.clear())}>Clear conversation</button>
@@ -621,13 +619,14 @@
   .icon { background: transparent; box-shadow: none; border: none; font-size: 18px; line-height: 1; padding: 4px 8px; color: var(--text-muted); cursor: pointer; }
   .icon:hover { color: var(--text-normal); background: var(--background-modifier-hover); }
   .icon.small { font-size: 12px; padding: 2px 6px; }
-  .menu { position: absolute; right: 0; top: 100%; z-index: 10; min-width: 190px; padding: 4px; display: flex; flex-direction: column;
+  /* Not ".menu": Obsidian styles that class globally for its context menus (max-height: 100%, overflow: hidden). */
+  .chat-menu { position: absolute; right: 0; top: 100%; z-index: 10; min-width: 190px; padding: 4px; display: flex; flex-direction: column;
     background: var(--background-primary); border: 1px solid var(--background-modifier-border); border-radius: 8px; box-shadow: var(--shadow-s); }
-  .menu button { text-align: left; background: transparent; box-shadow: none; border: none; padding: 6px 10px; height: auto; border-radius: 5px; cursor: pointer; }
-  .menu button:hover:not(:disabled) { background: var(--background-modifier-hover); }
-  .menu button:disabled { opacity: 0.45; cursor: default; }
-  .menu .danger { color: var(--llms-text-error); }
-  .menu hr { margin: 4px 0; border: none; border-top: 1px solid var(--background-modifier-border); }
+  .chat-menu button { text-align: left; background: transparent; box-shadow: none; border: none; padding: 6px 10px; height: auto; border-radius: 5px; cursor: pointer; }
+  .chat-menu button:hover:not(:disabled) { background: var(--background-modifier-hover); }
+  .chat-menu button:disabled { opacity: 0.45; cursor: default; }
+  .chat-menu .danger { color: var(--llms-text-error); }
+  .chat-menu hr { margin: 4px 0; border: none; border-top: 1px solid var(--background-modifier-border); }
 
   .mode-buttons { display: flex; flex: none; flex-direction: column; align-items: flex-end; margin: 0 4px; }
   .tool-activity-mode { background: transparent; box-shadow: none; border: none; height: auto; padding: 4px 6px;

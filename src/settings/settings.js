@@ -137,7 +137,7 @@ class LLMSettings extends PluginSettingTab {
       "Allow scheduled indexing after a manual index. Chat context is controlled by its toggles.",
       "useRetrieval");
     new Setting(el).setName("Tools").setHeading();
-    this.number(el, "Max tool calls", "Maximum tool calls allowed per chat message; 0 uses the default of 5.", "maxToolCalls", true);
+    this.number(el, "Max tool calls", "Maximum tool calls allowed per chat message; 0 uses the default of 20.", "maxToolCalls", true);
     this.toggle(el, "Bypass tool call limit",
       "When enabled, the Max tool calls limit is ignored. This can allow unbounded provider tool loops.",
       "bypassToolCallLimit");

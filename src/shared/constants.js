@@ -6,7 +6,7 @@ module.exports = {
   WIKI_SOURCE_CHARS: 1500,
   QUESTION_ANSWER_LIMIT: 4000,
   INDEX_TICK_MS: 5 * 60 * 1000,
-  DEFAULT_MAX_TOOL_CALLS: 5,
+  DEFAULT_MAX_TOOL_CALLS: 20,
   EXTERNAL_ARGS_BYTE_LIMIT: 8192,
   LOOPBACK_HOSTS: Object.freeze(["localhost", "127.0.0.1", "[::1]"]),
   SUBPLUGIN_SOURCE: "trusted Obsidian subplugin"

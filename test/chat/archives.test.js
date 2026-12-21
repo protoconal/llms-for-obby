@@ -94,8 +94,21 @@ test("archive save conflict preserves unsaved chat and blocks clear", async () =
   assert.equal(view.dirty, true);
   await view.clear();
   assert.equal(view.messages.length, 4);
+  // A snapshot is a separate file: the chat keeps its link and stays unsaved.
+  const linked = view.archive;
   await view.saveCopy();
   assert.equal(plugin.app.vault.getFiles().length, 2);
+  assert.equal(view.archive, linked);
+  assert.equal(view.dirty, true);
+  // Sync leaves the externally edited file alone and moves the chat to a new archive.
+  await view.save();
+  assert.equal(plugin.app.vault.getFiles().length, 3);
+  assert.equal(file.content, "edited elsewhere");
+  assert.notEqual(view.archive.file, file);
+  assert.equal(view.dirty, false);
+  await view.send("third");
+  await waitForQueue(view);
+  assert.equal(plugin.app.vault.getFiles().length, 3);
   assert.equal(view.dirty, false);
   await view.clear();
   assert.equal(view.messages.length, 0);

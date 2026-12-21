@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 const root = process.cwd();
 const state = path.join(root, ".e2e");
 const vault = path.join(state, "vault");
-const plugin = path.join(vault, ".obsidian", "plugins", "llms-for-obsidian");
+const plugin = path.join(vault, ".obsidian", "plugins", "llms-for-obby");
 const config = path.join(state, "config");
 const visible = process.argv.includes("--visible");
 const smoke = process.argv.includes("--smoke");
@@ -118,7 +118,7 @@ async function connect(app) {
 async function fullContextSmoke(page) {
   await page.bringToFront();
   await page.evaluate(() => {
-    const session = globalThis.app.plugins.plugins["llms-for-obsidian"].chatManager.current;
+    const session = globalThis.app.plugins.plugins["llms-for-obby"].chatManager.current;
     const user = { role: "user", content: "Synthetic archive question" };
     const reply = { role: "assistant", content: "Synthetic archive answer", turnId: "archive-test-turn" };
     session.messages = [user, reply];
@@ -144,7 +144,7 @@ async function fullContextSmoke(page) {
   await modalPage.getByLabel("Full-context zip archive").setInputFiles(path.join(vault, archivePath));
   await modalPage.locator(".modal").getByRole("button", { name: "Import", exact: true }).click();
   await page.waitForFunction(() => {
-    const manager = globalThis.app.plugins.plugins["llms-for-obsidian"].chatManager;
+    const manager = globalThis.app.plugins.plugins["llms-for-obby"].chatManager;
     return manager.items.length === 2 && manager.current?.messages.at(-1)?.turnId === "archive-test-turn";
   });
   assert.equal(await page.getByText("Synthetic archive answer", { exact: true }).count(), 1);
@@ -155,8 +155,8 @@ async function fullContextSmoke(page) {
 async function main() {
   await mkdir(plugin, { recursive: true });
   await mkdir(path.join(config, "obsidian"), { recursive: true });
-  for (const file of ["main.js", "re2.wasm", "manifest.json", "styles.css"]) await copyFile(path.join(root, file), path.join(plugin, file));
-  await writeFile(path.join(vault, ".obsidian", "community-plugins.json"), JSON.stringify(["llms-for-obsidian"]));
+  for (const file of ["main.js", "manifest.json", "styles.css"]) await copyFile(path.join(root, file), path.join(plugin, file));
+  await writeFile(path.join(vault, ".obsidian", "community-plugins.json"), JSON.stringify(["llms-for-obby"]));
   await writeFile(path.join(config, "obsidian", "obsidian.json"), JSON.stringify({
     vaults: { e2e: { path: vault, ts: Date.now(), open: true } }
   }));
@@ -391,7 +391,7 @@ async function main() {
     assert.equal(await configurer.getAttribute("aria-expanded"), "false");
     await page.getByRole("button", { name: "Collapse", exact: true }).click();
     await page.evaluate(async () => {
-      const session = globalThis.app.plugins.plugins["llms-for-obsidian"].chatManager.current;
+      const session = globalThis.app.plugins.plugins["llms-for-obby"].chatManager.current;
       const before = new Set(session.transcript);
       const reply = { role: "assistant", content: "Example reply" };
       session.reasoningTraces.set(reply, "Reasoning example.\n".repeat(40));
@@ -439,7 +439,7 @@ async function main() {
     await privacy.scrollIntoViewIfNeeded();
     if (process.argv.includes("--screenshot")) await page.screenshot({ path: path.join(state, "tool-calls.png") });
     await page.evaluate(async () => {
-      const session = globalThis.app.plugins.plugins["llms-for-obsidian"].chatManager.current;
+      const session = globalThis.app.plugins.plugins["llms-for-obby"].chatManager.current;
       session.transcript = session.transcript.filter(notice => !globalThis.__toolSmokeNotices.includes(notice));
       delete globalThis.__toolSmokeNotices;
       await session.persist();

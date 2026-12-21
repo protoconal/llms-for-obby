@@ -2,12 +2,14 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createRequire } = require("node:module");
 
+const { PLUGIN_ID } = require("../shared/plugin-paths");
+
 const RELEASE_REPOSITORY = "protoconal/llms-for-obsidian";
 
-// Release asset holding the SQLite add-on (bin/ and bin-checksums.json) for a Node platform and architecture.
-// Keep in step with the matrix names in .github/workflows/bundle.yml.
+// Release asset holding the complete plugin plus its SQLite add-on for a Node platform and architecture.
+// Keep in step with scripts/package-release.js and the matrix names in .github/workflows/bundle.yml.
 function addonAssetName(platform = process.platform, arch = process.arch) {
-  return `sqlite-addon-${platform === "win32" ? "windows" : platform}-${arch}.zip`;
+  return `${PLUGIN_ID}-${platform === "win32" ? "windows" : platform}-${arch}.zip`;
 }
 
 function loadableExtension(platform) {

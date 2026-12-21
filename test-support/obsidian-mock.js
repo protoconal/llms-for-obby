@@ -5,7 +5,7 @@ const path = require("node:path");
 function createObsidianMock(overrides = {}) {
   class Plugin {
     constructor() {
-      this.manifest = { id: "llms-for-obsidian" };
+      this.manifest = { id: "llms-for-obby" };
     }
     registerInterval(interval) { interval?.unref?.(); }
   }

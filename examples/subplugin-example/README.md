@@ -12,7 +12,7 @@ It registers one provider:
 ## Install
 
 Copy this directory into
-`<vault>/.obsidian/plugins/llms-for-obsidian-example/`, enable
+`<vault>/.obsidian/plugins/llms-for-obby-example/`, enable
 **LLMs for Obsidian Tool Example** in Obsidian community plugin settings, and
 enable the LLM plugin as well.
 

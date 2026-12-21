@@ -11,7 +11,13 @@ npm test
 
 Use Node.js 18.17 or newer, an extension-enabled `sqlite3` CLI, Poppler (`pdftotext` and `pdftoppm`) and Tesseract with English language data on `PATH`. The latter tools are required for PDF/image extraction tests.
 
-The source modules are in `src/`. `npm run build` runs esbuild with Svelte for the chat and settings panels and generates the git-ignored `main.js` and `re2.wasm`. They must sit together in the plugin folder; the build rewrites re2-wasm so it looks there instead of in Obsidian's own `electron.asar` folder, and fails if the package text it patches changes. `npm test` rebuilds the plugin before running the Node test suite.
+The source modules are in `src/`. `npm run build` runs esbuild with Svelte for the chat and settings panels and generates the git-ignored `main.js`. The bundle is self-contained: the build embeds `re2.wasm` in `main.js` (the Community installer delivers only `main.js`, `manifest.json` and `styles.css`) and fails if the re2-wasm source it patches changes. `npm test` rebuilds the plugin before running the Node test suite.
+
+## Releasing to the Community directory
+
+The plugin `id` (`llms-for-obby`) must not contain "obsidian", and `scripts/check-manifest.js` enforces the other manifest rules (description, `isDesktopOnly`, `versions.json`). Tag a release with the bare manifest version, for example `0.2.0`, with no `v` prefix: the installer downloads the release whose tag equals `manifest.json`'s `version`. Pushing such a tag runs the `bundle` workflow, which builds each platform's SQLite add-on payload, then builds one `main.js` embedding every platform's `bin-checksums.json` hash (`LLMS_BIN_MANIFEST_HASHES`) and creates a draft release. The draft holds `main.js`, `manifest.json`, `styles.css`, one complete zip per platform (`scripts/package-release.js`), `SHA256SUMS` and attestations. Run `publish-release` with the tag to verify and publish it.
+
+Community plugins may not install or update their own dependencies, so the plugin never downloads the SQLite add-on. `src/retrieval/addon-release.js` detects when the sqlite-vec extension is missing and the SQLite error then names the platform zip in this version's release for the user to unzip.
 
 `npm run lint` runs ESLint over the sources, tests and scripts. Empty `catch` blocks must carry a comment explaining why the error is safe to ignore.
 
@@ -30,11 +36,11 @@ Tests in `test/` follow the same responsibility folders, with `test/integration/
 
 The host plugin instance exposes a versioned in-process API named
 `registerToolProvider`. A subplugin can find it through
-`app.plugins.plugins["llms-for-obsidian"]` and register stable provider/tool
+`app.plugins.plugins["llms-for-obby"]` and register stable provider/tool
 identities, JSON Schema input definitions and handlers:
 
 ```js
-const host = this.app.plugins.plugins["llms-for-obsidian"];
+const host = this.app.plugins.plugins["llms-for-obby"];
 if (!host || typeof host.registerToolProvider !== "function") {
   throw new Error("LLMs for Obsidian tool API is unavailable");
 }

@@ -5,14 +5,19 @@
   import ToolActionsPanel from "./ToolActionsPanel.svelte";
   import NoteDefaultsPanel from "./NoteDefaultsPanel.svelte";
   import { MESSAGE_LIMIT } from "../session/chat-attachments";
-  import { groupMatchesByText } from "../../policy/pii-scan";
   import { skillCommand } from "../../vault/skills";
   import { SUBPLUGIN_SOURCE } from "../../shared/constants";
   import { usesActiveNote, usesVault } from "../session/context-mode";
   import { MORE_MATCHES_TEXT } from "../../settings/sensitive-matches-view";
-  import { toolNoticeDetails } from "../session/tool-display";
+  import { ruleColor } from "../../settings/rule-colors";
+  import { readableTextColor } from "../../shared/color-contrast";
+  // A rule is identified by the colour set for it under Settings > Privacy (or its deterministic default), as its circle there.
+  const colorOf = rule => ruleColor(session.plugin.settings.piiRuleColors, rule.ruleId);
+  import { toolNoticeDetails, compactToolArgument } from "../session/tool-display";
+  import { isPrivacyNotice } from "../session/notice-kind";
 
-  let { session, app, owner, onBranch, onFullExport, onFullImport, draft = $bindable(""), attachments = $bindable([]) } = $props();
+  let { session, app, owner, onBranch, onFullExport, onFullImport, title = "LLM Chat", sessionCount = 1, onOpenSessions = null,
+    draft = $bindable(""), attachments = $bindable([]) } = $props();
   const tooltipId = $props.id();
 
   const encoder = new TextEncoder();
@@ -31,6 +36,7 @@
   let archiveWorking = $state(false);
   let archiveError = $state("");
   let toolActivityMode = $state("collapsed");
+  let privacyNoticesHidden = $state(false);
   let permissionScope = $state("once");
   let rememberPrivacyDefault = $state(false);
   function utf8Bytes(text) {
@@ -236,6 +242,9 @@
     return toolActivityMode === "visible" ? "Tool calls: visible"
       : toolActivityMode === "collapsed" ? "Tool calls: collapsed" : "Tool calls: hidden";
   }
+  // Obsidian styles a global .notice class (toast margins), so the transcript uses its own name.
+  const cssRole = (role) => (role === "notice" ? "chat-notice" : role);
+
   function isToolCallNotice(message) {
     return message?.role === "notice" && typeof message.content === "string" && /^Tool\s+/.test(message.content);
   }
@@ -267,11 +276,22 @@
 <div class="chat">
   <header>
     <div class="title">
-      <span class="dot" class:busy={state.busy}></span>
-      <strong>LLM Chat</strong>
+      <span class="dot" class:busy={state.busy} aria-hidden="true"></span>
+      {#if onOpenSessions}
+        <button class="sessions-launcher" title="Open chat sessions" aria-label="Current chat: {title}. Open chat sessions ({sessionCount})" onclick={onOpenSessions}>
+          <strong class="chat-name">{title}</strong>
+          <span class="session-count">{sessionCount} <span aria-hidden="true">↗</span></span>
+        </button>
+      {:else}
+        <strong class="chat-name">{title}</strong>
+      {/if}
       {#if state.dirty}<span class="badge" title="Unsaved changes">unsaved</span>{/if}
     </div>
-    <button class="tool-activity-mode" title="Change tool call display" onclick={cycleToolActivity}>{toolActivityLabel()}</button>
+    <div class="mode-buttons">
+      <button class="tool-activity-mode" title="Change tool call display" onclick={cycleToolActivity}>{toolActivityLabel()}</button>
+      <button class="tool-activity-mode" title="Show or hide privacy scan notices in the chat" aria-pressed={privacyNoticesHidden}
+        onclick={() => privacyNoticesHidden = !privacyNoticesHidden}>Privacy notices: {privacyNoticesHidden ? "hidden" : "visible"}</button>
+    </div>
     <div class="menu-wrap">
       <button class="icon" aria-label="Conversation actions" aria-haspopup="menu" aria-expanded={menuOpen}
         onclick={e => { e.stopPropagation(); menuOpen = !menuOpen; }}>
@@ -289,7 +309,7 @@
             onclick={() => menu(() => fullContext(onFullExport))}>Export full context (zip)…</button>
           <button role="menuitem" disabled={archiveWorking || state.loading}
             onclick={() => menu(() => fullContext(onFullImport))}>Import full context (zip)…</button>
-          <button role="menuitem" disabled={branching || state.busy || state.queue.length || state.loading || state.storageError || state.dirty || !state.hasMessages}
+          <button role="menuitem" disabled={branching || state.busy || state.queue.length || state.loading || state.storageError || !state.hasMessages}
             onclick={() => menu(() => branch())}>Branch conversation</button>
           <button role="menuitem" disabled={state.busy || state.queue.length || state.loading || state.storageError} onclick={() => menu(() => session.restore())}>Restore archive…</button>
           <button role="menuitem" onclick={() => menu(() => owner.plugin.openSkills())}>Skills</button>
@@ -323,7 +343,7 @@
     />
     <div class="subpanels-footer" aria-hidden="true"><span>Chat</span></div>
 
-    <div class="transcript" bind:this={scroller} aria-live="polite">
+    <div class="transcript" class:hide-privacy={privacyNoticesHidden} bind:this={scroller} aria-live="polite">
     {#if !state.transcript.length}
       <div class="empty">
         <div class="empty-icon">💬</div>
@@ -337,19 +357,20 @@
           {@const tool = toolNoticeDetails(message.content)}
           <details class="tool-activity" open={toolActivityMode === "visible"}>
             <summary>
+              {#if tool.argument}<span class="tool-argument" title={tool.argument}>{compactToolArgument(tool.argument)}</span>{/if}
               <span>Tool call: {tool.name}</span>
               <span class="tool-status {message.toolStatus || 'unknown'}">{toolStatusLabel(message.toolStatus)}</span>
-              {#if tool.argument}<span class="tool-argument">{tool.argument}</span>{/if}
             </summary>
             <div class="tool-decision">
+              {#if tool.argument}<div class="tool-input"><strong>Input:</strong> {tool.argument}</div>{/if}
               <div><strong>Approval:</strong> {tool.approval}</div>
               {#if tool.scope}<div><strong>Scope:</strong> {tool.scope}</div>{/if}
             </div>
           </details>
         {/if}
       {:else}
-      <div class="row {message.role}" class:privacy-notice={message.role === "notice" && message.content.startsWith("Privacy scan ")}>
-        <div class="bubble {message.role}">
+      <div class="row {cssRole(message.role)}" class:privacy-notice={isPrivacyNotice(message)}>
+        <div class="bubble {cssRole(message.role)}">
           {#if message.role === "assistant"}
             <div class="md" use:markdown={message.content}></div>
           {:else}
@@ -357,11 +378,13 @@
           {/if}
         </div>
         {#if message.role === "assistant"}
-          <button class="copy" onclick={() => copy(message.content, i)}>{copied === i ? "Copied" : "Copy"}</button>
-          {#if message.turnId}
-            <button class="copy" disabled={branching || state.busy || state.queue.length || state.loading || state.storageError || state.dirty}
-              aria-label="Branch from this response" onclick={() => branch(message.turnId)}>Branch</button>
-          {/if}
+          <div class="row-actions">
+            <button class="copy" onclick={() => copy(message.content, i)}>{copied === i ? "Copied" : "Copy"}</button>
+            {#if message.turnId}
+              <button class="copy" disabled={branching || state.busy || state.queue.length || state.loading || state.storageError}
+                aria-label="Branch from this response" onclick={() => branch(message.turnId)}>Branch</button>
+            {/if}
+          </div>
           {#if message.reasoning}
             <details class="sent-payload">
               <summary>Reasoning</summary>
@@ -411,7 +434,7 @@
       {/if}
     {/if}
     {#if state.toolActivity && toolActivityMode === "visible"}
-      <div class="row notice"><div class="bubble notice">{state.toolActivity}</div></div>
+      <div class="row chat-notice"><div class="bubble chat-notice">{state.toolActivity}</div></div>
     {:else if state.toolActivity && toolActivityMode === "collapsed"}
       <details class="tool-activity"><summary>Tool activity</summary><div>{state.toolActivity}</div></details>
     {/if}
@@ -455,36 +478,50 @@
           <pre class="plain external-args">{state.pendingPermission.argsDisplay}</pre>
         {/if}
         <p class="muted">The tool result may be included in the next chat request. Potential personal information is checked separately.</p>
-        <div class="scope-row" role="radiogroup" aria-label="Tool decision scope">
-          <label><input type="radio" name="tool-scope-{tooltipId}" value="once" bind:group={permissionScope} /> This call only</label>
-          <label><input type="radio" name="tool-scope-{tooltipId}" value="session" bind:group={permissionScope} /> Session default</label>
-        </div>
       {/if}
-      <button onclick={() => session.decideToolPermission(true, state.pendingPermission.external ? "once" : permissionScope)}>
-        {state.pendingPermission.external || permissionScope === "once" ? "Allow once" : "Allow for session"}
-      </button>
-      <button onclick={() => session.decideToolPermission(false, state.pendingPermission.external ? "once" : permissionScope)}>
-        {state.pendingPermission.external || permissionScope === "once" ? "Deny" : "Deny for session"}
-      </button>
+      <div class="decision-row">
+        {#if !state.pendingPermission.external}
+          <div class="scope-segment" class:session={permissionScope === "session"} role="radiogroup" aria-label="Tool decision scope">
+            <span class="scope-thumb" aria-hidden="true"></span>
+            <input type="radio" id="{tooltipId}-scope-once" name="tool-scope-{tooltipId}" value="once" bind:group={permissionScope} />
+            <label for="{tooltipId}-scope-once" class:active={permissionScope === "once"}>This Call</label>
+            <input type="radio" id="{tooltipId}-scope-session" name="tool-scope-{tooltipId}" value="session" bind:group={permissionScope} />
+            <label for="{tooltipId}-scope-session" class:active={permissionScope === "session"}>This Session</label>
+          </div>
+        {/if}
+        <div class="decision-buttons">
+          <button class="allow" onclick={() => session.decideToolPermission(true, state.pendingPermission.external ? "once" : permissionScope)}>
+            {state.pendingPermission.external || permissionScope === "once" ? "Allow once" : "Allow for session"}
+          </button>
+          <button class="deny" onclick={() => session.decideToolPermission(false, state.pendingPermission.external ? "once" : permissionScope)}>
+            {state.pendingPermission.external || permissionScope === "once" ? "Deny" : "Deny for session"}
+          </button>
+        </div>
+      </div>
     </section>
   {/if}
   {#if state.pendingSensitiveContent}
     <section class="queue" role="group" aria-label="Personal information approval">
       <strong>Potential personal information detected</strong>
       <p class="muted">The request contains text that breaks these enabled privacy rules. Approve once to send it to {state.pendingSensitiveContent.destination ?? "the configured chat provider"}.</p>
-      <ul class="sensitive-matches">
-        {#each groupMatchesByText(state.pendingSensitiveContent.rules) as group (group.text)}
-          <li><code class="plain">{group.text}</code><div class="muted">Breaks: {group.rules.join(", ")}</div></li>
-          {#if group.contexts?.length}
-            {#each group.contexts as context (context)}
-              <li class="sensitive-context"><div class="muted">Context:</div><code class="plain">{context}</code></li>
+      <ul class="sensitive-rules">
+        {#each state.pendingSensitiveContent.rules as rule (rule.ruleId)}
+          <li class="sensitive-rule" style="--rule-color: {colorOf(rule)}; --rule-text: {readableTextColor(colorOf(rule))}">
+            <div class="rule-head">
+              <span class="rule-dot" aria-hidden="true"></span>
+              <span class="rule-badge">{rule.name}</span>
+              <span class="muted">{rule.count} {rule.count === 1 ? "match" : "matches"}{#if rule.paths?.length}{" in " + rule.paths.join(", ")}{/if}</span>
+            </div>
+            {#each rule.matches || [] as match, index (index)}
+              <div class="rule-match">
+                <code class="plain">{match}</code>
+                {#if rule.contexts?.[index]}<div class="muted">Context: <code class="plain">{rule.contexts[index]}</code></div>{/if}
+              </div>
             {/each}
-          {/if}
+            {#if rule.moreMatches}<div class="muted">{MORE_MATCHES_TEXT}</div>{/if}
+          </li>
         {/each}
       </ul>
-      {#if state.pendingSensitiveContent.rules.some(rule => rule.moreMatches)}
-        <p class="muted">{MORE_MATCHES_TEXT}</p>
-      {/if}
       {#if state.pendingSensitiveContent.destination === undefined}
         {#each [...new Set(state.pendingSensitiveContent.rules.flatMap(rule => rule.paths || []))] as path (path)}
           {#if state.unredactedDisclosures[path]?.length}
@@ -494,13 +531,21 @@
         {#if state.pendingSensitiveContent.rules.some(rule => rule.paths?.length)}
           <label class="default-check">
             <input type="checkbox" bind:checked={rememberPrivacyDefault} />
-            Set as default action for {[...new Set(state.pendingSensitiveContent.rules.flatMap(rule => rule.paths || []))].join(", ")} in this session
+            <span>Set as default action in this session for:
+              {#each [...new Set(state.pendingSensitiveContent.rules.flatMap(rule => rule.paths || []))] as path (path)}
+                <span class="default-file">{path}</span>
+              {/each}
+            </span>
           </label>
         {/if}
-        <button onclick={() => session.redactSensitiveContentPermission(rememberPrivacyDefault)}>Redact and send</button>
       {/if}
-      <button onclick={() => session.decideSensitiveContentPermission(true, rememberPrivacyDefault)}>Approve once</button>
-      <button onclick={() => session.decideSensitiveContentPermission(false, rememberPrivacyDefault)}>Block request</button>
+      <div class="decision-buttons">
+        {#if state.pendingSensitiveContent.destination === undefined}
+          <button class="allow" onclick={() => session.redactSensitiveContentPermission(rememberPrivacyDefault)}>Redact and send</button>
+        {/if}
+        <button class="warn" onclick={() => session.decideSensitiveContentPermission(true, rememberPrivacyDefault)}>Approve once</button>
+        <button class="deny" onclick={() => session.decideSensitiveContentPermission(false, rememberPrivacyDefault)}>Block request</button>
+      </div>
     </section>
   {/if}
   {#if state.queue.length}
@@ -508,16 +553,31 @@
       <strong>Message queue</strong>
       {#each state.queue as job (job.id)}
         <div class="queue-item">
-          <div class="queue-text"><strong>{job.status}</strong>{job.skill ? ` · ${job.skill.name}` : ""}
-            <div class="queue-context">
-              <span>Active note: {job.activeNotePath || "None"}</span>
-              <span>Vault embeddings: {usesVault(job.contextMode) ? "On" : "Off"}</span>
+          <div class="queue-text">
+            <div class="queue-head">
+              <strong>{job.status}</strong>{#if job.skill}<span class="queue-skill">· {job.skill.name}</span>{/if}
+              <span class="queue-note" title={job.activeNotePath || "No active note"}>- Active note: {job.activeNotePath || "None"}</span>
+              <span class="queue-embeddings">· Vault embeddings: {usesVault(job.contextMode) ? "On" : "Off"}</span>
             </div>
             <div class="plain">{job.question}</div>
             {#if job.error}<div class="queue-error">{job.error}</div>{/if}
           </div>
-          {#if job.status === "failed"}<button disabled={state.storageError} onclick={() => session.retryJob(job.id)}>Retry</button>{/if}
-          {#if job.status !== "running"}<button disabled={state.storageError} onclick={() => session.removeJob(job.id)}>Remove</button>{/if}
+          <div class="queue-actions">
+            {#if job.status === "failed"}
+              <button class="queue-icon retry" aria-label="Retry message" title="Retry" disabled={state.storageError} onclick={() => session.retryJob(job.id)}>
+                <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 12a9 9 0 1 1-3-6.7L21 8" /><path d="M21 3v5h-5" />
+                </svg>
+              </button>
+            {/if}
+            {#if job.status !== "running"}
+              <button class="queue-icon remove" aria-label="Remove message from queue" title="Remove" disabled={state.storageError} onclick={() => session.removeJob(job.id)}>
+                <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M18 6 6 18M6 6l12 12" />
+                </svg>
+              </button>
+            {/if}
+          </div>
         </div>
       {/each}
     </section>
@@ -642,8 +702,16 @@
     border-bottom: 1px solid var(--background-modifier-border); background: var(--background-primary);
     color: var(--text-faint); font-size: var(--font-ui-smaller); letter-spacing: 0.06em; text-transform: uppercase; }
   .subpanels-footer::after { content: ""; flex: 1; height: 1px; background: var(--background-modifier-border); opacity: 0.6; }
-  header { display: flex; align-items: center; justify-content: space-between; padding: 6px 4px 8px; border-bottom: 1px solid var(--background-modifier-border); }
-  .title { display: flex; align-items: center; gap: 8px; }
+  header { container-type: inline-size; display: flex; align-items: center; justify-content: space-between; padding: 6px 4px 8px; border-bottom: 1px solid var(--background-modifier-border); }
+  .title { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; }
+  .chat-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-size: var(--font-ui-large); }
+  /* The pill never takes more than 30% of the header width; the name inside is cut with an ellipsis. */
+  .sessions-launcher { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 30cqw; height: auto; padding: 4px 10px; color: var(--text-normal);
+    background: var(--background-secondary); border: 1px solid var(--background-modifier-border); border-radius: 8px; box-shadow: none; cursor: pointer; }
+  .sessions-launcher:hover, .sessions-launcher:focus-visible { border-color: var(--interactive-accent); background: var(--background-modifier-hover); }
+  .session-count { flex: none; color: var(--text-muted); font-size: var(--font-ui-smaller); }
+  .dot { flex: none; }
+  .badge { flex: none; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--color-green, #4caf50); }
   .dot.busy { background: var(--color-orange, #ff9800); animation: pulse 1s ease-in-out infinite; }
   .badge { font-size: var(--font-ui-smaller); color: var(--text-warning, var(--text-muted)); border: 1px solid currentColor; border-radius: 10px; padding: 0 7px; }
@@ -659,15 +727,17 @@
   .menu .danger { color: var(--text-error); }
   .menu hr { margin: 4px 0; border: none; border-top: 1px solid var(--background-modifier-border); }
 
+  .mode-buttons { display: flex; flex: none; flex-direction: column; align-items: flex-end; margin: 0 4px; }
   .tool-activity-mode { background: transparent; box-shadow: none; border: none; height: auto; padding: 4px 6px;
     color: var(--text-muted); font-size: var(--font-ui-smaller); cursor: pointer; }
-  .tool-activity { align-self: flex-start; max-width: 94%; color: var(--text-muted); font-size: var(--font-ui-small);
+  .tool-activity { align-self: stretch; box-sizing: border-box; color: var(--text-muted); font-size: var(--font-ui-small);
     border: 1px solid var(--background-modifier-border); border-radius: 8px; padding: 5px 8px; }
   .tool-activity summary { cursor: pointer; overflow-wrap: anywhere; }
   .tool-status { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--background-modifier-border); border-radius: 999px; }
   .tool-status.success { color: var(--text-success); }
   .tool-status.failed, .tool-status.denied { color: var(--text-error); }
-  .tool-argument { display: block; padding: 3px 0 0 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .tool-argument { float: right; margin-left: 8px; color: var(--text-faint); white-space: nowrap; }
+  .tool-input { white-space: pre-wrap; }
   .tool-decision { padding: 4px 0 0 16px; overflow-wrap: anywhere; }
 
   .transcript { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 12px 4px; }
@@ -678,22 +748,29 @@
   .row { display: flex; flex-direction: column; gap: 2px; max-width: 100%; }
   .row.user { align-items: flex-end; }
   .row.assistant, .row.error { align-items: flex-start; }
-  .row.notice { align-items: center; }
+  .row.chat-notice { align-items: center; }
   .bubble { max-width: 94%; padding: 8px 12px; border-radius: 14px; line-height: 1.5; user-select: text; overflow-wrap: anywhere; }
   .bubble.user { background: var(--interactive-accent); color: var(--text-on-accent); border-bottom-right-radius: 4px; }
   .bubble.assistant { background: var(--background-secondary); border-bottom-left-radius: 4px; }
   .bubble.error { background: var(--background-modifier-error); color: var(--text-on-accent); border-bottom-left-radius: 4px; }
-  .bubble.notice { color: var(--text-muted); font-size: var(--font-ui-small); }
+  .bubble.chat-notice { color: var(--text-muted); font-size: var(--font-ui-small); }
   .row.privacy-notice { background: transparent; padding: 0; }
-  .privacy-notice .bubble.notice { padding: 4px 8px; background: var(--background-secondary); }
+  .transcript.hide-privacy .row.privacy-notice { display: none; }
+  .bubble.chat-notice { background: color-mix(in srgb, var(--background-secondary) 55%, black); border-radius: 8px; padding: 4px 10px; }
   .plain { white-space: pre-wrap; }
   .external-args { overflow-wrap: anywhere; max-height: 20em; overflow-y: auto; }
-  .sensitive-matches { list-style: none; padding-left: 0; }
-  .sensitive-matches li { margin-bottom: 8px; }
-  .sensitive-matches code { background: var(--background-modifier-hover); padding: 1px 6px; border-radius: 4px; word-break: break-all; }
+  .sensitive-rules { list-style: none; padding-left: 0; margin: 6px 0; display: flex; flex-direction: column; gap: 8px; }
+  .sensitive-rule { padding: 6px 8px; border: 1px solid color-mix(in srgb, var(--rule-color) 45%, transparent); border-left-width: 3px; border-radius: 6px; background: color-mix(in srgb, var(--rule-color) 9%, transparent); }
+  .rule-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-bottom: 4px; }
+  /* Solid fill in the rule colour; the text is black or white, whichever contrasts more with that colour. */
+  .rule-badge { padding: 1px 10px; border-radius: 999px; font-weight: var(--font-semibold); color: var(--rule-text); background: var(--rule-color); }
+  .rule-dot { width: 12px; height: 12px; border-radius: 50%; flex: none; background: var(--rule-color); box-shadow: 0 0 0 2px color-mix(in srgb, var(--rule-color) 30%, transparent); }
+  .rule-match { margin-top: 4px; }
+  .sensitive-rules code { background: var(--background-modifier-hover); padding: 1px 6px; border-radius: 4px; word-break: break-all; }
   .md > :global(:first-child) { margin-top: 0; }
   .md > :global(:last-child) { margin-bottom: 0; }
   .md :global(pre) { overflow-x: auto; }
+  .row-actions { display: flex; align-items: center; gap: 6px; }
   .copy { background: transparent; box-shadow: none; border: none; height: auto; padding: 0 6px; font-size: var(--font-ui-smaller); color: var(--text-faint); cursor: pointer; opacity: 0; transition: opacity 0.15s; }
   .row:hover .copy, .copy:focus-visible { opacity: 1; }
   .sent-payload { max-width: 94%; margin-top: 2px; padding: 4px 8px; border: 1px solid var(--background-modifier-border);
@@ -705,9 +782,40 @@
   .sent-message > summary { cursor: pointer; color: var(--text-normal); }
   .sent-message-body { margin: 4px 0 0; max-height: 16em; overflow: auto; overflow-wrap: anywhere; user-select: text; font-size: var(--font-ui-smaller); }
   .reasoning-body { max-height: 8em; }
-  .scope-row { display: flex; flex-wrap: wrap; gap: 10px; margin: 6px 0; font-size: var(--font-ui-smaller); }
-  .scope-row label, .default-check { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
-  .default-check { display: flex; margin: 6px 0; font-size: var(--font-ui-smaller); }
+  .decision-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 6px 0 0; }
+  .queue > .decision-buttons { margin-top: 8px; }
+  .decision-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
+  /* Green allows and red denies, taken from the theme so they follow light and dark modes. */
+  .decision-buttons button.allow { color: var(--color-green); background: color-mix(in srgb, var(--color-green) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-green) 45%, transparent); }
+  .decision-buttons button.deny { color: var(--color-red); background: color-mix(in srgb, var(--color-red) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-red) 45%, transparent); }
+  .decision-buttons button.warn { color: var(--color-orange); background: color-mix(in srgb, var(--color-orange) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-orange) 45%, transparent); }
+  .decision-buttons button.warn:hover { background: color-mix(in srgb, var(--color-orange) 24%, transparent); }
+  .decision-buttons button.allow:hover { background: color-mix(in srgb, var(--color-green) 24%, transparent); }
+  .decision-buttons button.deny:hover { background: color-mix(in srgb, var(--color-red) 24%, transparent); }
+  /* Segmented control: both choices sit in one rounded track and a pill slides under the selected one. The radios stay
+     in the DOM (visually hidden) so arrow keys and assistive technology behave as for any radio group. */
+  .scope-segment {
+    position: relative; display: inline-grid; grid-template-columns: 1fr 1fr; grid-auto-flow: column; align-items: stretch;
+    padding: 3px; border-radius: 999px; font-size: var(--font-ui-smaller); user-select: none;
+    background: color-mix(in srgb, var(--text-normal) 8%, transparent);
+  }
+  .scope-segment label { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; padding: 4px 14px; border-radius: 999px; white-space: nowrap; cursor: pointer; color: var(--text-muted); transition: color 0.2s ease; }
+  .scope-segment label.active { color: var(--text-normal); font-weight: var(--font-semibold); }
+  .scope-segment input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
+  .scope-segment input:focus-visible + label { outline: 2px solid var(--interactive-accent); outline-offset: -1px; }
+  .scope-thumb {
+    position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc(50% - 3px); border-radius: 999px; pointer-events: none;
+    /* This Call is a light tint of the accent colour, This Session a dark shade of it. */
+    background: color-mix(in srgb, var(--interactive-accent) 40%, white);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+    transition: transform 0.25s ease, background 0.25s ease;
+  }
+  .scope-segment:not(.session) label.active { color: #1b1b1f; }
+  .scope-segment.session label.active { color: #ffffff; }
+  .scope-segment.session .scope-thumb { transform: translateX(100%); background: color-mix(in srgb, var(--interactive-accent) 72%, black); }
+  .default-check { display: flex; align-items: flex-start; gap: 5px; margin: 6px 0; cursor: pointer; font-size: var(--font-ui-smaller); }
+  .default-check input { margin-top: 2px; }
+  .default-file { display: block; font-family: var(--font-monospace); overflow-wrap: anywhere; }
   .disclosure-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 10px; font-size: var(--font-ui-smaller); }
   .disclosure-badge.unredacted { color: var(--text-warning, var(--text-error)); border: 1px solid currentColor; }
   .disclosure-badge.redacted { color: var(--color-green, #4caf50); border: 1px solid currentColor; }
@@ -717,10 +825,18 @@
   .typing span:nth-child(2) { animation-delay: 0.15s; }
   .typing span:nth-child(3) { animation-delay: 0.3s; }
 
-  .queue { max-height: 30%; overflow-y: auto; padding: 8px; border: 1px solid var(--background-modifier-border); border-radius: 8px; font-size: var(--font-ui-small); }
-  .queue-item { display: flex; align-items: flex-start; gap: 6px; border-top: 1px solid var(--background-modifier-border); padding: 6px 0; }
+  .queue { max-height: 30%; overflow-y: auto; padding: 8px; border: 1px solid var(--background-modifier-border); border-radius: 8px; background: color-mix(in srgb, var(--background-secondary) 55%, black); font-size: var(--font-ui-small); }
+  .queue-item { display: flex; align-items: flex-start; gap: 6px; margin-top: 6px; padding: 6px 8px; border-radius: 8px; background: var(--background-secondary); }
   .queue-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  .queue-context { display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--text-muted); }
+  .queue-actions { display: flex; flex-direction: column; gap: 4px; margin-left: auto; flex: none; }
+  .queue-icon { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; }
+  .queue-icon.retry { --tone: var(--interactive-accent); }
+  .queue-icon.remove { --tone: var(--color-red); }
+  .queue-icon.retry, .queue-icon.remove { color: var(--tone); background: color-mix(in srgb, var(--tone) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 45%, transparent); }
+  .queue-icon.retry:hover:not(:disabled), .queue-icon.remove:hover:not(:disabled) { background: color-mix(in srgb, var(--tone) 24%, transparent); }
+  .queue-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+  .queue-note { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
+  .queue-embeddings { flex: none; white-space: nowrap; color: var(--text-muted); }
   .queue-error, .storage-error { color: var(--text-error); }
 
   footer { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--background-modifier-border); }

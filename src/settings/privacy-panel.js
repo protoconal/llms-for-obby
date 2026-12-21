@@ -1,5 +1,6 @@
 const { Modal, Setting, Notice } = require("obsidian");
 const { ALL_VAULT_CONTENT, exportPiiRules, importPiiRules, validatePiiRules } = require("../policy/pii-rules");
+const { ruleColor, sanitizeRuleColors } = require("./rule-colors");
 const { privacyToolTargets } = require("../policy/privacy-targets");
 const { TOOL_NAMES } = require("./settings-schema");
 
@@ -59,8 +60,18 @@ function privacyPanel(el, plugin, { app, redraw }) {
         return false;
       }
     };
+    // Rule colours are display preferences kept outside the rules (and outside exported rule files).
+    const saveColors = async colors => {
+      const previous = plugin.settings.piiRuleColors;
+      plugin.settings.piiRuleColors = sanitizeRuleColors(colors);
+      try { await plugin.saveSettings(); }
+      catch (error) {
+        plugin.settings.piiRuleColors = previous;
+        new Notice(`Rule colour not saved: ${error.message}`);
+      }
+    };
     new Setting(el).setName("Personal-information patterns").setHeading();
-    el.createDiv({ cls: "llms-notice", text: "Each row is one rule: a name, one RE2 pattern, and the targets it applies to (all outbound chat and non-local embedding content, or selected tool calls, including configured MCP and Obsidian subplugin identities even while unavailable). Empty patterns are ignored. Matching text is shown in the approval prompt. Lookarounds and backreferences are not supported." });
+    el.createDiv({ cls: "llms-notice", text: "Each row is one rule: a name, one RE2 pattern, and the targets it applies to (all outbound chat and non-local embedding content, or selected tool calls, including configured MCP and Obsidian subplugin identities even while unavailable). Empty patterns are ignored. Matching text is shown in the approval prompt, and the circle at the start of a row is the colour that identifies the rule there (it is a display preference and is not part of exported rule files). Lookarounds and backreferences are not supported." });
     const importInput = el.createEl("input", { attr: { type: "file", accept: "application/json,.json" } });
     importInput.hidden = true;
     importInput.onchange = async () => {
@@ -109,10 +120,17 @@ function privacyPanel(el, plugin, { app, redraw }) {
       };
 
       const nameCell = row.createEl("td");
-      const nameInput = nameCell.createEl("input", { attr: { type: "text", "aria-label": "Rule name" } });
+      const nameLine = nameCell.createDiv({ cls: "llms-rule-name-line" });
+      // The circle identifies the rule (also in the approval prompt); selecting it opens the colour picker.
+      const swatch = nameLine.createEl("input", { cls: "llms-rule-color", attr: { type: "color", "aria-label": `Colour for rule ${rule.name}`, title: "Colour that identifies this rule in the approval prompt" } });
+      swatch.value = ruleColor(plugin.settings.piiRuleColors, rule.id);
+      const nameInput = nameLine.createEl("input", { attr: { type: "text", "aria-label": "Rule name" } });
       nameInput.value = rule.name;
       const saveName = field(nameCell, nameInput);
       nameInput.oninput = () => saveName({ name: nameInput.value });
+      swatch.onchange = async () => {
+        await saveColors({ ...sanitizeRuleColors(plugin.settings.piiRuleColors), [rule.id]: swatch.value });
+      };
 
       const patternCell = row.createEl("td");
       const patternInput = patternCell.createEl("input", { cls: "llms-rule-pattern", attr: { type: "text", spellcheck: "false", "aria-label": "RE2 pattern" } });
@@ -137,6 +155,8 @@ function privacyPanel(el, plugin, { app, redraw }) {
       const remove = actionCell.createEl("button", { cls: "mod-warning", text: "Remove", attr: { "aria-label": `Remove rule ${rule.name}` } });
       remove.onclick = async () => {
         plugin.settings.piiRules = readRules().filter(current => current.id !== rule.id);
+        const { [rule.id]: _removed, ...remaining } = sanitizeRuleColors(plugin.settings.piiRuleColors);
+        plugin.settings.piiRuleColors = remaining;
         await plugin.saveSettings();
         redraw();
       };

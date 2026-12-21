@@ -3,6 +3,9 @@ const { renderSensitiveMatches } = require("../settings/sensitive-matches-view")
 
 const JOBS_VIEW_TYPE = "llms-jobs";
 
+const STATUS_ORDER = ["running", "saving", "queued", "completed", "failed", "skipped", "not started"];
+const FINISHED = new Set(["completed", "failed", "skipped", "not started"]);
+
 class IndexJobs {
   constructor() {
     this.items = [];
@@ -10,19 +13,31 @@ class IndexJobs {
     this.listeners = new Set();
     this.views = 0;
     this.pendingApprovals = [];
+    this.counts = {};
   }
   subscribe(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   emit(job = null) { for (const listener of this.listeners) listener(job); }
   begin(files, destination = null) {
     this.destination = destination;
     this.items = files.map(file => ({ path: file.path, status: "queued", error: "" }));
+    this.counts = this.items.length ? { queued: this.items.length } : {};
     this.emit();
     return this.items;
   }
   update(job, status, error = "") {
+    if (job.status !== status) {
+      this.counts[job.status] = Math.max(0, (this.counts[job.status] || 0) - 1);
+      this.counts[status] = (this.counts[status] || 0) + 1;
+    }
     job.status = status;
     job.error = error;
     this.emit(job);
+  }
+  // Totals for the panel header; `done` counts jobs that will not change again in this run.
+  progress() {
+    const total = this.items.length;
+    const done = [...FINISHED].reduce((sum, status) => sum + (this.counts[status] || 0), 0);
+    return { total, done, counts: this.counts };
   }
   requestApproval(details) {
     if (!this.views) return Promise.resolve(false);
@@ -41,6 +56,15 @@ class IndexJobs {
   cancelApprovals() {
     for (const pending of [...this.pendingApprovals]) this.decideApproval(pending, false);
   }
+}
+
+function statusClass(status) {
+  return `is-${String(status).replace(/\s+/g, "-")}`;
+}
+
+function splitPath(path) {
+  const index = path.lastIndexOf("/");
+  return index < 0 ? { folder: "", name: path } : { folder: path.slice(0, index + 1), name: path.slice(index + 1) };
 }
 
 class JobsView extends ItemView {
@@ -65,37 +89,66 @@ class JobsView extends ItemView {
     const el = this.contentEl;
     el.empty();
     this.rows = new Map();
-    el.createEl("h3", { text: "Embedding jobs" });
-    el.createEl("p", { text: "Jobs are created for changed notes during indexing. Unfinished jobs are recalculated on the next run." });
-    if (this.jobs.destination) el.createEl("p", { text: `Destination: ${this.jobs.destination}` });
+    const root = el.createEl("div", { cls: "llms-jobs" });
+    const head = root.createEl("div", { cls: "llms-jobs-head" });
+    head.createEl("h3", { text: "Embedding jobs" });
+    if (this.jobs.destination) head.createEl("div", { text: `Destination: ${this.jobs.destination}`, cls: "llms-jobs-destination" });
+    if (this.jobs.items.length) {
+      this.progressText = head.createEl("div", { text: "", cls: "llms-jobs-progress-text" });
+      const track = head.createEl("div", { cls: "llms-jobs-track", attr: { role: "progressbar", "aria-label": "Embedding progress", "aria-valuemin": "0" } });
+      this.progressTrack = track;
+      this.progressBar = track.createEl("div", { cls: "llms-jobs-bar" });
+      this.summary = head.createEl("div", { cls: "llms-jobs-summary", attr: { "aria-live": "polite" } });
+      this.renderSummary();
+    }
     for (const pending of this.jobs.pendingApprovals) {
-      const section = el.createEl("section");
+      const section = root.createEl("section", { cls: "llms-jobs-approval", attr: { role: "group", "aria-label": "Personal information approval" } });
       section.createEl("strong", { text: "Approve sending potential personal information?" });
       const source = pending.source.type === "file" ? `File: ${pending.source.path}` : "Search query";
       section.createEl("p", { text: `${source} · Embedding provider: ${pending.destination}` });
       renderSensitiveMatches(section, pending.rules);
-      section.createEl("button", { text: "Approve once" }).addEventListener("click", () => this.jobs.decideApproval(pending, true));
-      section.createEl("button", { text: pending.source.type === "file" ? "Skip file" : "Block query" })
+      const actions = section.createEl("div", { cls: "llms-jobs-actions" });
+      actions.createEl("button", { text: "Approve once", cls: "llms-jobs-warn" })
+        .addEventListener("click", () => this.jobs.decideApproval(pending, true));
+      actions.createEl("button", { text: pending.source.type === "file" ? "Skip file" : "Block query", cls: "llms-jobs-deny" })
         .addEventListener("click", () => this.jobs.decideApproval(pending, false));
     }
     if (!this.jobs.items.length) {
-      el.createEl("p", { text: "No embedding jobs in the current run." });
-      return;
+      root.createEl("p", { text: "No embedding jobs in the current run.", cls: "llms-jobs-empty" });
+    } else {
+      const list = root.createEl("ul", { cls: "llms-jobs-list" });
+      for (const job of this.jobs.items) {
+        const item = list.createEl("li", { cls: `llms-job ${statusClass(job.status)}` });
+        const line = item.createEl("div", { cls: "llms-job-line" });
+        const badge = line.createEl("span", { text: job.status, cls: "llms-job-badge" });
+        const { folder, name } = splitPath(job.path);
+        const path = line.createEl("span", { cls: "llms-job-path", title: job.path });
+        if (folder) path.createEl("span", { text: folder, cls: "llms-job-folder" });
+        path.createEl("span", { text: name, cls: "llms-job-name" });
+        const error = item.createEl("div", { text: job.error, cls: "llms-job-error" });
+        this.rows.set(job, { item, badge, error });
+      }
     }
-    const list = el.createEl("ul");
-    for (const job of this.jobs.items) {
-      const item = list.createEl("li");
-      const status = item.createEl("strong", { text: job.status + ": " });
-      item.createSpan({ text: job.path });
-      const error = item.createEl("div", { text: job.error });
-      this.rows.set(job, { status, error });
+    root.createEl("p", { text: "Jobs are created for changed notes during indexing. Unfinished jobs are recalculated on the next run.", cls: "llms-jobs-help" });
+  }
+  renderSummary() {
+    const { total, done, counts } = this.jobs.progress();
+    this.progressText.setText(`${done} of ${total} notes processed`);
+    this.progressTrack.setAttr("aria-valuemax", String(total));
+    this.progressTrack.setAttr("aria-valuenow", String(done));
+    this.progressBar.style.width = `${total ? Math.round(done / total * 100) : 0}%`;
+    this.summary.empty();
+    for (const status of STATUS_ORDER) {
+      if (counts[status] > 0) this.summary.createEl("span", { text: `${counts[status]} ${status}`, cls: `llms-jobs-chip ${statusClass(status)}` });
     }
   }
   renderJob(job) {
     const row = this.rows.get(job);
     if (!row) return;
-    row.status.setText(job.status + ": ");
+    row.badge.setText(job.status);
+    row.item.className = `llms-job ${statusClass(job.status)}`;
     row.error.setText(job.error);
+    this.renderSummary();
   }
 }
 

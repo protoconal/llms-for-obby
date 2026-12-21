@@ -5,6 +5,7 @@ const { MESSAGE_LIMIT, createAttachment } = require("./chat-attachments");
 const { QUESTION_ANSWER_LIMIT } = require("../../shared/constants");
 const { compactConversation } = require("../loop/compaction");
 const { processQueue } = require("./queue-runner");
+const { PRIVACY_NOTICE } = require("./notice-kind");
 const { modelChoiceValue, selectModel } = require("../../settings/model-providers");
 const { saveSetting } = require("../../settings/save-setting");
 const { DEFAULT_PII_RULES } = require("../../policy/pii-rules");
@@ -84,7 +85,7 @@ class ChatSession {
     this.exclusive(async () => {
       const suffix = applied.length ? " (saved as default for note)" : "";
       const summary = pending.rules.map(rule => `${rule.name} (${rule.count})`).join(", ");
-      await this.appendNotice(`Privacy scan ${verb}: ${summary}${suffix}.`);
+      await this.appendNotice(`Privacy scan ${verb}: ${summary}${suffix}.`, { kind: PRIVACY_NOTICE });
       this.emit();
     }).catch(error => new Notice(`Could not save privacy ${verb === "redacted" ? "redaction" : "approval"} notice: ${error.message}`));
   }
@@ -99,8 +100,8 @@ class ChatSession {
     };
   }
   branchState(turnId = null) {
-    if (!this.idle || this.processing || this.dirty) {
-      throw new Error("Save the chat and finish or remove queued work before branching.");
+    if (!this.idle || this.processing) {
+      throw new Error("Finish or remove queued work before branching.");
     }
     if (!this.messages.length || this.messages.at(-1).role !== "assistant") {
       throw new Error("There is no completed conversation to branch.");
@@ -463,7 +464,7 @@ class ChatSession {
     const verb = action === "block" ? "blocked" : "redacted";
     const summary = entries.map(item => `${item.ruleName} on ${item.path}`).join(", ");
     await this.exclusive(async () => {
-      await this.appendNotice(`Privacy scan ${verb} by note default: ${summary}.`);
+      await this.appendNotice(`Privacy scan ${verb} by note default: ${summary}.`, { kind: PRIVACY_NOTICE });
     });
     this.emit();
   }

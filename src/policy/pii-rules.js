@@ -4,6 +4,9 @@ const { persistedDynamicTargets } = require("./privacy-targets");
 const ALL_VAULT_CONTENT = "all_vault_content";
 const MAX_PII_RULES = 100;
 const MAX_RULE_PATTERN_LENGTH = 500;
+// \b cannot match before "(", so a parenthesised area code is matched by its own alternative instead of a leading \b.
+const LEGACY_PHONE_PATTERN = String.raw`\b(?:\+?1[ .-]?)?(?:\([0-9]{3}\)|[0-9]{3})[ .-]?[0-9]{3}[ .-]?[0-9]{4}\b`;
+const PHONE_PATTERN = String.raw`(?:\b(?:\+?1[ .-]?)?[0-9]{3}|(?:\+?1[ .-]?)?\([0-9]{3}\))[ .-]?[0-9]{3}[ .-]?[0-9]{4}\b`;
 const LEGACY_EMAIL_PATTERN = String.raw`\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b`;
 
 const DEFAULT_PII_RULES = [
@@ -16,7 +19,7 @@ const DEFAULT_PII_RULES = [
   {
     id: "phone-number",
     name: "North American phone number",
-    pattern: String.raw`\b(?:\+?1[ .-]?)?(?:\([0-9]{3}\)|[0-9]{3})[ .-]?[0-9]{3}[ .-]?[0-9]{4}\b`,
+    pattern: PHONE_PATTERN,
     targets: [ALL_VAULT_CONTENT]
   },
   {
@@ -53,8 +56,11 @@ const DEFAULT_PII_RULES = [
 
 function upgradeDefaultPiiRules(rules) {
   if (!Array.isArray(rules)) return rules;
-  return rules.map(rule => rule?.id === "email-address" && rule.pattern === LEGACY_EMAIL_PATTERN
-    ? { ...rule, pattern: `(?i)${LEGACY_EMAIL_PATTERN}` } : rule);
+  return rules.map(rule => {
+    if (rule?.id === "email-address" && rule.pattern === LEGACY_EMAIL_PATTERN) return { ...rule, pattern: `(?i)${LEGACY_EMAIL_PATTERN}` };
+    if (rule?.id === "phone-number" && rule.pattern === LEGACY_PHONE_PATTERN) return { ...rule, pattern: PHONE_PATTERN };
+    return rule;
+  });
 }
 
 function validatePiiRules(rules, toolNames, { allowEmptyPatterns = false } = {}) {

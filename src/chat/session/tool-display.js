@@ -53,4 +53,13 @@ function toolNoticeDetails(content) {
   return { name, approval, scope, argument };
 }
 
-module.exports = { displayExternalArgs, displayToolArgs, toolTrace, toolNoticeDetails };
+// Short, single-line form of a displayed argument for the tool-call summary row.
+function compactToolArgument(argument, limit = 20) {
+  const match = /^(Query|Folder|File): ([\s\S]*)$/.exec(argument || "");
+  const label = match ? `${match[1]}: ` : "";
+  const value = (match ? match[2].replace(/\s+\((?:recursive|offset \d+)\)$/, "") : argument || "").replace(/\s+/g, " ").trim();
+  if (!value) return "";
+  return label + (value.length > limit ? value.slice(0, limit).trimEnd() + "…" : value);
+}
+
+module.exports = { displayExternalArgs, displayToolArgs, toolTrace, toolNoticeDetails, compactToolArgument };

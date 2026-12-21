@@ -348,6 +348,28 @@ test("chat context mode can send the full active note or no vault context", asyn
   await assert.rejects(plugin.answer("question", { contextMode: "bad-mode" }), /Unknown/);
 });
 
+test("with no note open the active-note context is simply empty instead of an error", async () => {
+  const plugin = new LLMPlugin();
+  plugin.settings = { ...DEFAULTS, useRetrieval: false };
+  let open = null;
+  plugin.app = { workspace: { getActiveFile: () => open }, vault: {
+    getAbstractFileByPath: () => null,
+    cachedRead: async () => "note text"
+  } };
+  h.respond = () => response({ message: { content: "ok" } });
+  for (const request of [{ contextMode: "active" }, { contextMode: "active", activeNotePath: null },
+    { contextMode: "active", activeNotePath: "" }]) {
+    h.requests = [];
+    assert.equal(await plugin.answer("question", request), "ok");
+    assert.deepEqual(JSON.parse(h.requests[0].body).messages.map(message => message.role), ["system", "user"]);
+  }
+  // An open note that cannot be used, or a requested path that no longer exists, is still reported.
+  open = { path: "image.png", extension: "png" };
+  await assert.rejects(plugin.answer("question", { contextMode: "active" }), /non-archive/);
+  open = null;
+  await assert.rejects(plugin.answer("question", { contextMode: "active", activeNotePath: "gone.md" }), /non-archive/);
+});
+
 test("combined context sends the active note first and allows follow-up vault searches", async () => {
   const plugin = new LLMPlugin();
   plugin.settings = { ...DEFAULTS };

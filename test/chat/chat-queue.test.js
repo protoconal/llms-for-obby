@@ -12,7 +12,8 @@ const { compactConversation } = requireWithMocks("src/chat/loop/compaction", moc
 const { chatInputEstimate } = requireWithMocks("src/tools/tool-catalog", mocks);
 const { ChatSessionManager } = requireWithMocks("src/chat/session/chat-session-manager", mocks);
 const { MESSAGE_LIMIT } = requireWithMocks("src/chat/session/chat-attachments", mocks);
-const { toolNoticeDetails } = require("../../src/chat/session/tool-display");
+const { toolNoticeDetails, compactToolArgument } = require("../../src/chat/session/tool-display");
+const { isPrivacyNotice } = require("../../src/chat/session/notice-kind");
 
 function setup(answer, files = new Map()) {
   const adapter = {
@@ -401,6 +402,23 @@ test("tool notices distinguish user approvals, bypasses and saved policies", () 
   });
 });
 
+test("privacy notices are recognised by tag, with the old text prefix only for untagged notices", () => {
+  assert.equal(isPrivacyNotice({ role: "notice", kind: "privacy", content: "anything" }), true);
+  assert.equal(isPrivacyNotice({ role: "notice", content: "Privacy scan denied: Email address (1)." }), true);
+  assert.equal(isPrivacyNotice({ role: "notice", kind: "other", content: "Privacy scan denied: x." }), false);
+  assert.equal(isPrivacyNotice({ role: "assistant", content: "Privacy scan redacted: x." }), false);
+  assert.equal(isPrivacyNotice({ role: "notice", content: "Request limit: 5" }), false);
+});
+
+test("tool summary arguments are shortened to one line of at most 20 characters", () => {
+  assert.equal(compactToolArgument("Query: test"), "Query: test");
+  assert.equal(compactToolArgument("Query: a very long search about quarterly planning\nnotes"), "Query: a very long search a…");
+  assert.equal(compactToolArgument("Folder: Projects (recursive)"), "Folder: Projects");
+  assert.equal(compactToolArgument("File: Notes/a.md (offset 4000)"), "File: Notes/a.md");
+  assert.equal(compactToolArgument('{"path":"x","content":"long long long"}'), '{"path":"x","content…');
+  assert.equal(compactToolArgument(""), "");
+});
+
 test("chat session lists configured chat models and persists model changes with rollback on error", async () => {
   const { session } = setup(async () => "unused");
   await session.ready;
@@ -452,7 +470,7 @@ test("privacy redaction and sent-request traces work without persisting sensitiv
   await until(() => !session.busy && !session.queue.length);
   await session.operations;
   assert.deepEqual(decisions, [{ action: "redact" }]);
-  assert.ok(session.transcript.some(entry => entry.content === "Privacy scan redacted: Email address (1)."));
+  assert.ok(session.transcript.some(entry => entry.content === "Privacy scan redacted: Email address (1)." && entry.kind === "privacy"));
   const assistantEntry = session.transcript.find(entry => entry.role === "assistant");
   assert.equal(session.requestTraces.get(assistantEntry)[0].messages[0].content, "Email [REDACTED: Email address]");
   assert.equal([...files.values()].some(content => /secret@example\.com|sentRequests/.test(String(content))), false);

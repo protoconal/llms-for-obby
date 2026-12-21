@@ -108,6 +108,12 @@
   border-bottom: 1px solid var(--background-modifier-border);
 }
 .llms-rules-table input[type="text"], .llms-rules-table select { width: 100%; }
+.llms-rules-table .llms-rule-name-line { display: flex; align-items: center; gap: 8px; }
+.llms-rules-table .llms-rule-name-line input[type="text"] { flex: 1; min-width: 0; }
+/* A round colour swatch: the native colour input, drawn as a circle. */
+.llms-rules-table input.llms-rule-color { -webkit-appearance: none; appearance: none; flex: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; cursor: pointer; background: none; box-shadow: 0 0 0 2px var(--background-modifier-border); }
+.llms-rules-table input.llms-rule-color::-webkit-color-swatch-wrapper { padding: 0; }
+.llms-rules-table input.llms-rule-color::-webkit-color-swatch { border: 0; border-radius: 50%; }
 .llms-rules-table .llms-rule-pattern { font-family: var(--font-monospace); }
 .llms-rules-table .is-invalid { border-color: var(--text-error); }
 .llms-rules-table .llms-rule-status { color: var(--text-error); font-size: var(--font-ui-smaller); }
@@ -124,3 +130,39 @@
   line-height: 1.3;
 }
 .llms-targets-list { max-height: 50vh; overflow-y: auto; margin-bottom: 8px; }
+
+/* Embedding jobs panel */
+.llms-jobs { display: flex; flex-direction: column; gap: 10px; }
+.llms-jobs-head h3 { margin: 0 0 4px; }
+.llms-jobs-destination, .llms-jobs-progress-text, .llms-jobs-help, .llms-jobs-empty { color: var(--text-muted); font-size: var(--font-ui-smaller); overflow-wrap: anywhere; }
+.llms-jobs-help, .llms-jobs-empty { margin: 0; }
+.llms-jobs-progress-text { margin-top: 8px; }
+.llms-jobs-track { height: 6px; margin: 4px 0 8px; border-radius: 999px; overflow: hidden; background: var(--background-modifier-border); }
+.llms-jobs-bar { height: 100%; border-radius: 999px; background: var(--interactive-accent); transition: width 0.2s ease; }
+.llms-jobs-summary { display: flex; flex-wrap: wrap; gap: 4px; }
+/* --tone comes from the row or chip status class (.is-*); it is deliberately not declared here so the row value is inherited. */
+.llms-jobs-chip, .llms-job-badge { display: inline-block; padding: 0 8px; border-radius: 999px; font-size: var(--font-ui-smaller); font-weight: var(--font-semibold); color: var(--tone, var(--text-muted)); background: color-mix(in srgb, var(--tone, var(--text-muted)) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone, var(--text-muted)) 45%, transparent); white-space: nowrap; }
+.llms-jobs .is-running { --tone: var(--interactive-accent); }
+.llms-jobs .is-saving { --tone: var(--color-cyan, var(--interactive-accent)); }
+.llms-jobs .is-completed { --tone: var(--color-green); }
+.llms-jobs .is-failed { --tone: var(--color-red); }
+.llms-jobs .is-skipped { --tone: var(--color-orange); }
+.llms-jobs .is-not-started { --tone: var(--text-faint); }
+.llms-jobs-list { list-style: none; margin: 0; padding: 6px; display: flex; flex-direction: column; gap: 6px; border-radius: 8px; background: color-mix(in srgb, var(--background-secondary) 55%, black); }
+.llms-job { margin: 0; padding: 6px 8px; border-radius: 8px; background: var(--background-secondary); }
+.llms-job.is-running { box-shadow: inset 3px 0 0 var(--tone); }
+.llms-job.is-failed { box-shadow: inset 3px 0 0 var(--tone); }
+.llms-job-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.llms-job-badge { flex: none; }
+.llms-job-path { flex: 1 1 auto; min-width: 0; display: flex; overflow: hidden; white-space: nowrap; }
+.llms-job-folder { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-faint); }
+.llms-job-name { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.llms-job-error { margin-top: 4px; color: var(--text-error); font-size: var(--font-ui-smaller); overflow-wrap: anywhere; }
+.llms-job-error:empty { display: none; }
+.llms-jobs-approval { padding: 8px; border-radius: 8px; background: color-mix(in srgb, var(--background-secondary) 55%, black); }
+.llms-jobs-approval p { margin: 4px 0; color: var(--text-muted); font-size: var(--font-ui-small); overflow-wrap: anywhere; }
+.llms-jobs-approval ul { padding-left: 18px; }
+.llms-jobs-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: 8px; }
+.llms-jobs-warn, .llms-jobs-deny { --tone: var(--color-orange); color: var(--tone); background: color-mix(in srgb, var(--tone) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 45%, transparent); }
+.llms-jobs-deny { --tone: var(--color-red); }
+.llms-jobs-warn:hover, .llms-jobs-deny:hover { background: color-mix(in srgb, var(--tone) 24%, transparent); }

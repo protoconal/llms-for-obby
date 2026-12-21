@@ -173,19 +173,66 @@ test("index jobs retain the actual destination until the next run", async () => 
   assert.match(plugin.indexJobs.destination, /Built-in .*collection: second/);
 });
 
+// Records everything a view builds so tests can assert on text, classes and attributes.
+function fakeDom() {
+  const all = [];
+  const make = (options = {}) => {
+    const el = {
+      text: options.text ?? "", cls: options.cls ?? "", attr: { ...options.attr }, style: {}, listeners: {},
+      empty() { el.text = ""; el.children = []; },
+      setText(text) { el.text = text; },
+      setAttr(name, value) { el.attr[name] = value; },
+      addEventListener(event, callback) { el.listeners[event] = callback; },
+      createEl(tag, child) { return el.add(tag, child); },
+      createSpan(child) { return el.add("span", child); },
+      add(tag, child) { const created = make(child); created.tag = tag; el.children.push(created); all.push(created); return created; },
+      children: []
+    };
+    return el;
+  };
+  const root = make();
+  return { root, all, texts: () => all.map(el => el.text), withClass: name => all.filter(el => String(el.cls).split(" ").includes(name)) };
+}
+
 test("jobs view displays the destination even when no notes changed", async () => {
   const { JobsView } = requireWithMocks("src/retrieval/jobs", { obsidian });
   const jobs = new IndexJobs();
   jobs.begin([], "SQLite (/vault/vectors.sqlite3, collection: notes)");
-  const text = [];
+  const dom = fakeDom();
   const view = new JobsView(null, jobs);
-  view.contentEl = {
-    empty() { text.length = 0; },
-    createEl(tag, options) { text.push(options.text); }
-  };
+  view.contentEl = dom.root;
   await view.onOpen();
-  assert.ok(text.includes("Destination: SQLite (/vault/vectors.sqlite3, collection: notes)"));
-  assert.ok(text.includes("No embedding jobs in the current run."));
+  assert.ok(dom.texts().includes("Destination: SQLite (/vault/vectors.sqlite3, collection: notes)"));
+  assert.ok(dom.texts().includes("No embedding jobs in the current run."));
+  assert.equal(dom.withClass("llms-jobs-summary").length, 0);
+  await view.onClose();
+});
+
+test("jobs view shows progress, per-status counts and colour classes, and keeps them current", async () => {
+  const { JobsView } = requireWithMocks("src/retrieval/jobs", { obsidian });
+  const jobs = new IndexJobs();
+  const [a, b, c] = jobs.begin([{ path: "Notes/Deep/a.md" }, { path: "b.md" }, { path: "c.md" }], "Built-in");
+  const dom = fakeDom();
+  const view = new JobsView(null, jobs);
+  view.contentEl = dom.root;
+  await view.onOpen();
+  const chips = () => dom.withClass("llms-jobs-summary")[0].children.map(chip => chip.text);
+  assert.deepEqual(chips(), ["3 queued"]);
+  assert.equal(dom.withClass("llms-job-folder")[0].text, "Notes/Deep/");
+  assert.equal(dom.withClass("llms-job-name")[0].text, "a.md");
+  assert.equal(dom.withClass("llms-job-name")[1].text, "b.md");
+
+  jobs.update(a, "running");
+  jobs.update(a, "saving");
+  jobs.update(a, "completed");
+  jobs.update(b, "failed", "offline");
+  jobs.update(c, "not started");
+  assert.deepEqual(jobs.progress(), { total: 3, done: 3, counts: { queued: 0, running: 0, saving: 0, completed: 1, failed: 1, "not started": 1 } });
+  assert.deepEqual(chips(), ["1 completed", "1 failed", "1 not started"]);
+  assert.equal(dom.withClass("llms-jobs-progress-text")[0].text, "3 of 3 notes processed");
+  assert.equal(dom.withClass("llms-jobs-track")[0].attr["aria-valuenow"], "3");
+  assert.equal(dom.withClass("llms-jobs-bar")[0].style.width, "100%");
+  assert.match(dom.withClass("llms-job-error")[1].text, /offline/);
   await view.onClose();
 });
 

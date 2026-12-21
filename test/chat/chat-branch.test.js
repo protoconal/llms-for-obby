@@ -129,16 +129,29 @@ test("legacy chats can branch at their latest completed conversation", async () 
   assert.deepEqual(manager.current.history, source.messages);
 });
 
-test("branching rejects unsaved or active work and rolls back an unpublished snapshot", async () => {
+test("a freshly created branch can be branched again before it is saved", async () => {
+  const { manager } = setup();
+  await manager.ready;
+  const source = manager.current;
+  await source.ready;
+  source.messages = [{ role: "user", content: "q" }, { role: "assistant", content: "a" }];
+  source.transcript = source.messages.map(message => ({ ...message }));
+  await manager.branch("default");
+  const first = manager.current;
+  assert.equal(first.dirty, true);
+  await manager.branch(manager.currentId);
+  assert.notEqual(manager.current, first);
+  assert.deepEqual(manager.current.history, first.history);
+  assert.equal(manager.items.length, 3);
+});
+
+test("branching rejects active work and rolls back an unpublished snapshot", async () => {
   const { manager, adapter, files } = setup();
   await manager.ready;
   const source = manager.current;
   await source.ready;
   source.messages = [{ role: "user", content: "q" }, { role: "assistant", content: "a" }];
   source.transcript = source.messages.map(message => ({ ...message }));
-  source.dirty = true;
-  await assert.rejects(manager.branch("default"), /Save the chat/);
-  source.dirty = false;
   source.queue.push({ status: "failed" });
   await assert.rejects(manager.branch("default"), /queued work/);
   source.queue = [];

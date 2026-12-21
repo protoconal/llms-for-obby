@@ -205,7 +205,7 @@ module.exports = class LLMPlugin extends Plugin {
   async runSkill(skill) {
     try {
       const file = this.app.workspace.getActiveFile();
-      if (skill.context === "active" && (!file || file.extension !== "md")) throw new Error("Open a Markdown note first.");
+      if (skill.context === "active" && file && file.extension !== "md") throw new Error("Open a Markdown note first.");
       new Notice(`Running ${skill.name}...`);
       const content = await this.answer(`Apply the "${skill.name}" skill.`, { contextMode: skill.context, skill });
       const base = (file ? file.path.replace(/\.md$/i, "") : skill.name) + ` - ${skill.name}`;
@@ -317,10 +317,14 @@ module.exports = class LLMPlugin extends Plugin {
     if (usesActiveNote(contextMode)) {
       const file = activeNotePath === undefined ? this.app.workspace.getActiveFile()
         : activeNotePath ? this.app.vault.getAbstractFileByPath(activeNotePath) : null;
-      if (!file || file.extension !== "md" || isArchivePath(file.path)) throw new Error("Open a non-archive Markdown note first.");
-      const text = await this.app.vault.cachedRead(file);
-      const sources = [];
-      messages.push(annotateFileSources({ role: "system", content: contextMessage([{ path: file.path, text }], sources) }, sources));
+      // With no note open there is simply no active note, so the turn runs without one. A note that is open but
+      // unusable (not Markdown, or in the archive folder), or a requested path that no longer exists, is still an error.
+      if (file || activeNotePath) {
+        if (!file || file.extension !== "md" || isArchivePath(file.path)) throw new Error("Open a non-archive Markdown note first.");
+        const text = await this.app.vault.cachedRead(file);
+        const sources = [];
+        messages.push(annotateFileSources({ role: "system", content: contextMessage([{ path: file.path, text }], sources) }, sources));
+      }
     }
     const hasVault = usesVault(contextMode);
     const knowledge = hasVault ? this.knowledge() : null;

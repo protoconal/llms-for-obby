@@ -22,6 +22,7 @@ const DEFAULTS = {
   subpluginTools: {},
   piiScanEnabled: true,
   piiRules: DEFAULT_PII_RULES.map(rule => ({ ...rule, targets: [...rule.targets] })),
+  piiRuleColors: {},
   mcpServers: [],
   localMcpTools: [],
   embeddingProvider: "ollama",

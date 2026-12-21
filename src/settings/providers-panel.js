@@ -171,6 +171,10 @@ class ProviderModal extends Modal {
 function providersTab(el, plugin, refresh) {
   new Setting(el).setName("Model providers").setHeading()
     .setDesc("Add reusable connections and list the chat and embedding model IDs available on each.");
+  el.createDiv({ cls: "llms-notice", text: (secureStorageAvailable(plugin.app)
+    ? "API keys are kept in Obsidian's secret storage, not in the vault."
+    : "This Obsidian version has no secret storage, so API keys are stored unencrypted in plugin data inside the vault.") +
+    " Remote endpoints receive your prompts and any retrieved vault excerpts." });
   new Setting(el).setName("Add provider")
     .addButton(button => button.setButtonText("Add").onClick(() => new ProviderModal(plugin.app, plugin, null, refresh).open()));
   for (const provider of plugin.settings.modelProviders) {

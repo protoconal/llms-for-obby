@@ -53,17 +53,18 @@
             <span class="overview-label">Privacy scan</span>
             <span class="pill {summary.piiScanEnabled ? 'allow' : 'ask'}">{summary.piiScanEnabled ? "On" : "Off"}</span>
           </div>
-        </div>
-        <div class="overview-controls">
           <button
             type="button"
             class="guard-toggle"
             class:bypassed={summary.bypassAskPolicies}
             aria-pressed={summary.bypassAskPolicies}
+            title="Automatically approve Ask decisions for this chat (Deny and personal-information checks still apply)"
             onclick={onToggleAskBypass}
           >
             {summary.bypassAskPolicies ? "Ask policies bypassed" : "Ignore Ask policies"}
           </button>
+        </div>
+        <div class="overview-controls">
           {#if summary.overrideCount > 0}
             <button type="button" class="reset-all-btn" onclick={onResetAllSessionPolicies}>
               Reset session overrides ({summary.overrideCount})
@@ -279,9 +280,11 @@
     padding: 3px 8px;
     font-size: var(--font-ui-smaller);
   }
+  .guard-toggle { margin-left: auto; }
   .guard-toggle.bypassed {
     color: var(--text-error);
-    border: 1px solid currentColor;
+    background: color-mix(in srgb, var(--text-error) 14%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-error) 45%, transparent);
   }
 
   .section-heading {

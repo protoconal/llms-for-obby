@@ -91,7 +91,17 @@ test("provider panel saves multiple model IDs and reports failed persistence", a
   migrateModelProviders(settings);
   let fail = false;
   const plugin = { app: {}, settings, saveSettings: async () => { if (fail) throw new Error("disk full"); } };
-  providersTab({}, plugin, () => {});
+  const notices = [];
+  providersTab({ createDiv: options => notices.push(options) }, plugin, () => {});
+  // The key-storage notice lives on the Providers tab, next to where keys are entered.
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].cls, "llms-notice");
+  assert.match(notices[0].text, /unencrypted in plugin data.*Remote endpoints receive your prompts/);
+  plugin.app = { secretStorage: { getSecret: () => null, setSecret() {} } };
+  const secure = [];
+  providersTab({ createDiv: options => secure.push(options) }, plugin, () => {});
+  assert.match(secure[0].text, /^API keys are kept in Obsidian's secret storage, not in the vault\. Remote endpoints receive/);
+  plugin.app = {};
   Setting.instances.find(s => s.name === "Add provider").controls[0].click();
   const field = name => Setting.instances.findLast(s => s.name === name).controls[0];
   field("Name").change("Remote");
@@ -193,7 +203,7 @@ test("provider item Add models button fetches models, opens picker modal, and ad
   let saved = 0;
   let refreshed = 0;
   const plugin = { app: {}, settings, saveSettings: async () => { saved++; } };
-  providersTab({}, plugin, () => { refreshed++; });
+  providersTab({ createDiv() {} }, plugin, () => { refreshed++; });
 
   const providerRow = Setting.instances.find(s => s.name === "Current chat");
   const addModelsBtn = providerRow.controls.find(c => c.text === "Add models");

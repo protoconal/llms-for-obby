@@ -66,19 +66,11 @@
       <button onclick={() => manager.retry()}>Retry</button>
     </div>
   {:else}
-    <button class="sessions-launcher" onclick={openSessions}>
-      <span class="launcher-icon" aria-hidden="true">☰</span>
-      <span class="launcher-label">
-        <span class="eyebrow">CURRENT CHAT</span>
-        <strong>{state.items.find(item => item.id === state.currentId)?.name}</strong>
-      </span>
-      <span class="launcher-action">Sessions <span class="count">{state.items.length}</span> <span aria-hidden="true">↗</span></span>
-    </button>
     {#if launchError}<div class="session-error" role="alert">{launchError}</div>{/if}
     {#each state.items as item (item.id)}
       {#if item.id === state.currentId && current}
         <div class="session-chat">
-          <ChatPanel session={current} {app} {owner} onBranch={turnId => manager.branch(item.id, turnId)}
+          <ChatPanel session={current} {app} {owner} title={item.name} sessionCount={state.items.length} onOpenSessions={openSessions} onBranch={turnId => manager.branch(item.id, turnId)}
             onFullExport={() => exportContext(current, item.name)} onFullImport={importContext}
             bind:draft={drafts[item.id]} bind:attachments={attachments[item.id]} />
         </div>
@@ -89,17 +81,6 @@
 
 <style>
   .session-manager { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: 8px; }
-  .sessions-launcher { display: flex; align-items: center; gap: 10px; width: 100%; height: auto; min-width: 0;
-    padding: 9px 10px; text-align: left; color: var(--text-normal); background: var(--background-secondary);
-    border: 1px solid var(--background-modifier-border); border-radius: 10px; box-shadow: none; }
-  .sessions-launcher:hover { border-color: var(--interactive-accent); background: var(--background-modifier-hover); }
-  .launcher-icon { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 8px;
-    color: var(--text-accent); background: var(--background-primary); }
-  .launcher-label { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 1px; }
-  .launcher-label strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .eyebrow { color: var(--text-muted); font-size: var(--font-ui-smaller); letter-spacing: .06em; }
-  .launcher-action { flex: none; color: var(--text-muted); font-size: var(--font-ui-small); }
-  .count { padding: 1px 5px; border-radius: 8px; background: var(--background-primary); }
   .session-error { color: var(--text-error); }
   .session-chat { flex: 1; min-height: 0; }
 </style>

@@ -1,4 +1,4 @@
-const { RE2 } = require("re2-wasm");
+const { compiledRe2 } = require("./re2-cache");
 const { ALL_VAULT_CONTENT } = require("./pii-rules");
 const { MCP_RESULT_PREFIX } = require("../mcp/chat-tools");
 
@@ -180,7 +180,7 @@ function displayContext(text, index, matchedText) {
 
 function compileRules(rules) {
   return rules.filter(rule => rule.pattern.trim()).map(rule => ({
-    rule, regex: new RE2(rule.pattern, "gu")
+    rule, regex: compiledRe2(rule.pattern)
   }));
 }
 

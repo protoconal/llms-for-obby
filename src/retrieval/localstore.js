@@ -2,24 +2,33 @@
 // file through the Obsidian vault adapter, so it works on every platform without extra installs.
 const { CollectionMismatchError, signatureOf, describeEmbedding } = require("./collection-signature");
 
-const encodeVector = v => Buffer.from(new Float32Array(v).buffer).toString("base64");
+// Chunks live in memory as Float32Array vectors (with a non-enumerable cached norm) and are written to disk as
+// base64 strings, so each vector is held once instead of as both a string and a decoded copy.
+const encodeVector = v => Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString("base64");
 function decodeVector(text) {
   const bytes = Buffer.from(text, "base64");
-  return new Float32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4);
+  return new Float32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length - bytes.length % 4));
 }
+function memoryChunk(path, text, v) {
+  let sq = 0;
+  for (let i = 0; i < v.length; i++) sq += v[i] * v[i];
+  const chunk = { path, text, v };
+  Object.defineProperty(chunk, "norm", { value: Math.sqrt(sq) || 1 });
+  return chunk;
+}
+const serializeVectors = (_key, value) => value instanceof Float32Array ? encodeVector(value) : value;
 
-// Decoded vectors and norms are cached per chunk object (never persisted); replacing a chunk drops its entry.
-const DECODED = new WeakMap();
-function decoded(chunk) {
-  let entry = DECODED.get(chunk);
-  if (!entry) {
-    const v = decodeVector(chunk.v);
-    let sq = 0;
-    for (let i = 0; i < v.length; i++) sq += v[i] * v[i];
-    entry = { v, norm: Math.sqrt(sq) || 1 };
-    DECODED.set(chunk, entry);
+// Replaces each persisted base64 vector with its in-memory form; repeated paths share one string.
+function hydrate(data) {
+  const paths = new Map();
+  for (const collection of Object.values(data.collections)) {
+    if (!collection || typeof collection.chunks !== "object") continue;
+    for (const [id, chunk] of Object.entries(collection.chunks)) {
+      let path = paths.get(chunk.path);
+      if (path === undefined) paths.set(chunk.path, path = chunk.path);
+      collection.chunks[id] = memoryChunk(path, chunk.text, decodeVector(chunk.v));
+    }
   }
-  return entry;
 }
 
 const FILES = new Map();
@@ -40,7 +49,10 @@ class LocalStore {
       try {
         const raw = await this.adapter.read(this.filePath);
         const parsed = JSON.parse(raw);
-        if (parsed && parsed.collections && typeof parsed.collections === "object") entry.data = parsed;
+        if (parsed && parsed.collections && typeof parsed.collections === "object") {
+          hydrate(parsed);
+          entry.data = parsed;
+        }
         entry.bytes = Buffer.byteLength(raw);
       } catch (_) { /* a missing or unreadable file means an empty index */ }
       FILES.set(this.filePath, entry);
@@ -58,7 +70,10 @@ class LocalStore {
   }
   async list() {
     const { c } = await this.collection();
-    return c ? Object.entries(c.chunks).map(([id, chunk]) => ({ id, path: chunk.path })) : [];
+    if (!c) return [];
+    const ids = [];
+    for (const id in c.chunks) ids.push({ id, path: c.chunks[id].path });
+    return ids;
   }
   async upsert(chunks, vectors) {
     if (!chunks.length) return;
@@ -70,7 +85,7 @@ class LocalStore {
     const { entry, c } = await this.collection(true);
     if (c.dimensions && c.dimensions !== dimensions) throw new CollectionMismatchError();
     c.dimensions = dimensions;
-    chunks.forEach((chunk, i) => { c.chunks[chunk.id] = { path: chunk.path, text: chunk.text, v: encodeVector(vectors[i]) }; });
+    chunks.forEach((chunk, i) => { c.chunks[chunk.id] = memoryChunk(chunk.path, chunk.text, Float32Array.from(vectors[i])); });
     entry.dirty = true;
   }
   async delete(ids) {
@@ -87,12 +102,14 @@ class LocalStore {
     // Keep only the best `limit` hits (score descending, id ascending on ties) instead of sorting every chunk.
     const better = (a, b) => a.score !== b.score ? a.score > b.score : a.id < b.id;
     const top = [];
-    for (const [id, chunk] of Object.entries(c.chunks)) {
-      const { v, norm: chunkNorm } = decoded(chunk);
+    for (const id in c.chunks) {
+      const chunk = c.chunks[id];
+      const v = chunk.v;
       let dot = 0;
       for (let i = 0; i < v.length; i++) dot += v[i] * vector[i];
-      const hit = { id, path: chunk.path, text: chunk.text, score: dot / (chunkNorm * norm) };
-      if (top.length === limit && !better(hit, top[top.length - 1])) continue;
+      const score = dot / (chunk.norm * norm);
+      if (top.length === limit && !better({ id, score }, top[top.length - 1])) continue;
+      const hit = { id, path: chunk.path, text: chunk.text, score };
       let at = top.length;
       while (at > 0 && better(hit, top[at - 1])) at--;
       top.splice(at, 0, hit);
@@ -103,17 +120,22 @@ class LocalStore {
   async flush() {
     const entry = await this.file();
     if (!entry.dirty) return;
-    const raw = JSON.stringify(entry.data);
+    const raw = JSON.stringify(entry.data, serializeVectors);
     await this.adapter.write(this.filePath, raw);
     entry.bytes = Buffer.byteLength(raw);
     entry.dirty = false;
   }
   async stats() {
     const { entry, c } = await this.collection();
-    const chunks = c ? Object.values(c.chunks) : [];
+    const notes = new Set();
+    let chunks = 0, textBytes = 0;
+    if (c) for (const id in c.chunks) {
+      chunks++;
+      notes.add(c.chunks[id].path);
+      textBytes += Buffer.byteLength(c.chunks[id].text);
+    }
     const result = {
-      store: "Built-in local index", chunks: chunks.length, notes: new Set(chunks.map(x => x.path)).size,
-      textBytes: chunks.reduce((s, x) => s + Buffer.byteLength(x.text), 0), fileBytes: entry.bytes, canReset: true, embedding: null
+      store: "Built-in local index", chunks, notes: notes.size, textBytes, fileBytes: entry.bytes, canReset: true, embedding: null
     };
     if (c && c.dimensions) {
       result.embedding = describeEmbedding(c.signature, c.signature, c.dimensions);
@@ -128,4 +150,9 @@ class LocalStore {
   }
 }
 
-module.exports = { LocalStore };
+// Drops the shared in-memory copies of index files that are fully persisted, e.g. on unload or when another store is selected.
+function releaseLocalStores() {
+  for (const [path, entry] of FILES) if (!entry.dirty) FILES.delete(path);
+}
+
+module.exports = { LocalStore, releaseLocalStores };

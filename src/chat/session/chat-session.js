@@ -36,6 +36,7 @@ class ChatSession {
     this.dirty = false;
     this.contextMode = "active";
     this.toolActivity = "";
+    this.currentToolNotice = null;
     this.streamingReasoning = "";
     this.streamingContent = "";
     this.pendingQuestion = null;
@@ -49,6 +50,8 @@ class ChatSession {
     this.sessionToolPolicies = new Map();
     this.requestTraces = new WeakMap();
     this.reasoningTraces = new WeakMap();
+    this.fullContextEvents = [];
+    this.fullContextGap = false;
     this.bypassAskPolicies = false;
     this.usage = emptyUsage();
     this.skillId = "";
@@ -67,10 +70,11 @@ class ChatSession {
   subscribe(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   emit() { for (const listener of this.listeners) listener(); }
   // Call inside this.exclusive().
-  async appendNotice(content) {
-    const notice = { role: "notice", content };
+  async appendNotice(content, extra = {}) {
+    const notice = { role: "notice", content, ...extra };
     this.transcript = [...this.transcript, notice];
     await this.persist();
+    return notice;
   }
   finishSensitiveContentPermission(pending, resolved, verb, applied) {
     pending.resolve(resolved);
@@ -91,6 +95,41 @@ class ChatSession {
       archive: this.archive ? { path: this.archive.file.path, content: this.archive.content } : null
     };
   }
+  branchState(turnId = null) {
+    if (!this.idle || this.processing || this.dirty) {
+      throw new Error("Save the chat and finish or remove queued work before branching.");
+    }
+    if (!this.messages.length || this.messages.at(-1).role !== "assistant") {
+      throw new Error("There is no completed conversation to branch.");
+    }
+    let end = this.messages.length - 1;
+    if (turnId !== null) {
+      const matches = this.messages.flatMap((message, index) =>
+        message.role === "assistant" && message.turnId === turnId ? [index] : []);
+      if (typeof turnId !== "string" || !turnId || matches.length !== 1) {
+        throw new Error("The selected completed turn could not be found.");
+      }
+      end = matches[0];
+    }
+    const messages = this.messages.slice(0, end + 1).map(message => ({ ...message }));
+    const selected = messages.at(-1);
+    let transcript;
+    if (typeof selected.turnId === "string" && selected.turnId) {
+      const matches = this.transcript.flatMap((message, index) =>
+        message.role === "assistant" && message.turnId === selected.turnId ? [index] : []);
+      if (matches.length !== 1 || this.transcript[matches[0]].content !== selected.content) {
+        throw new Error("The selected turn does not match the chat transcript.");
+      }
+      transcript = this.transcript.slice(0, matches[0] + 1).map(message => ({ ...message }));
+    } else {
+      transcript = messages.map(message => ({ ...message }));
+    }
+    return {
+      queue: [], messages, transcript,
+      history: messages.map(({ role, content }) => ({ role, content })),
+      summary: "", dirty: true, archive: null
+    };
+  }
   async initialize() {
     try {
       const state = await this.store.load();
@@ -99,6 +138,7 @@ class ChatSession {
         this.history = state.history;
         this.messages = state.messages;
         this.transcript = state.transcript;
+        this.fullContextGap = state.messages.length > 0 || state.queue.length > 0;
         this.summary = state.summary;
         if (state.usage && typeof state.usage === "object") {
           this.usage = {
@@ -126,6 +166,12 @@ class ChatSession {
           else this.dirty = true;
         }
         let interrupted = false;
+        for (const notice of this.transcript) {
+          if (notice.toolStatus === "running") {
+            notice.toolStatus = "unknown";
+            interrupted = true;
+          }
+        }
         for (const job of this.queue) {
           if (job.status === "running") {
             job.status = "failed";
@@ -254,7 +300,7 @@ class ChatSession {
       const trace = approved ? toolTrace(args) : "";
       const scopeSuffix = savedScope === "session" ? " (session default)" : savedScope === "global" ? " (global default)" : "";
       const content = `Tool ${toolName} ${bypassed ? "automatically approved (Ask-policy bypass)" : approved ? "approved" : "denied"}${scopeSuffix}${trace}.`;
-      await this.appendNotice(content);
+      this.currentToolNotice = await this.appendNotice(content, { toolStatus: approved ? "running" : "denied" });
     });
     this.emit();
     return approved;
@@ -412,9 +458,23 @@ class ChatSession {
   }
   async reportToolPolicyDecision({ toolName, policy, allowed, scope, args }) {
     await this.exclusive(async () => {
+      if (policy === "ask" && this.currentToolNotice?.content.startsWith(`Tool ${toolName} `)) return;
       const trace = allowed ? toolTrace(args) : "";
       const policyLabel = scope === "session" ? `session ${policy}` : policy;
-      await this.appendNotice(`Tool ${toolName} ${allowed ? "allowed" : "denied"} by ${policyLabel} policy${trace}.`);
+      const decision = policy === "ask" ? (allowed ? "approved" : "denied")
+        : `${allowed ? "allowed" : "denied"} by ${policyLabel} policy`;
+      this.currentToolNotice = await this.appendNotice(`Tool ${toolName} ${decision}${trace}.`,
+        { toolStatus: allowed ? "running" : "denied" });
+    });
+    this.emit();
+  }
+  async reportToolResult({ status }) {
+    await this.exclusive(async () => {
+      const notice = this.currentToolNotice;
+      this.currentToolNotice = null;
+      if (!notice || !this.transcript.includes(notice)) return;
+      notice.toolStatus = status;
+      await this.persist();
     });
     this.emit();
   }
@@ -488,7 +548,8 @@ class ChatSession {
   async compactHistory() {
     const result = await compactConversation(this.models(), this.summary, this.history,
       { onUsage: usage => this.reportUsage(usage, false),
-        onSensitiveContent: rules => this.requestSensitiveContentPermission(rules) });
+        onSensitiveContent: rules => this.requestSensitiveContentPermission(rules),
+        onContextEvent: event => this.fullContextEvents.push({ ...event, phase: "manual-compaction" }) });
     this.summary = result.summary;
     this.history = result.history;
     this.dirty = true;
@@ -498,6 +559,7 @@ class ChatSession {
     if (this.busy || this.queue.length || this.storageError) return;
     if (this.dirty) { new Notice("Save the conversation before clearing it."); return; }
     this.history = []; this.messages = []; this.transcript = []; this.summary = ""; this.archive = null;
+    this.fullContextEvents = []; this.fullContextGap = false;
     this.noteDefaults.clear();
     this.unredactedDisclosures.clear();
     this.sessionToolPolicies.clear();
@@ -551,7 +613,9 @@ class ChatSession {
         this.summary = data.summary;
         this.history = data.history;
         this.messages = data.messages;
-        this.transcript = data.messages.map(m => ({ role: m.role === "user" ? "user" : "assistant", content: m.content }));
+        this.transcript = data.messages.map(m => ({ ...m }));
+        this.fullContextEvents = [];
+        this.fullContextGap = data.messages.length > 0;
         this.archive = { file: data.file, content: data.content };
         this.dirty = false;
       });

@@ -2,7 +2,6 @@ const { ItemView } = require("obsidian");
 const { mount, unmount } = require("svelte");
 const { ChatSessionManager } = require("../session/chat-session-manager");
 const { ChatSession } = require("../session/chat-session");
-const { recommendModel } = require("../../models/model-recommendation");
 const ChatManagerPanel = require("./ChatManagerPanel.svelte").default;
 const ChatSessionsPanel = require("./ChatSessionsPanel.svelte").default;
 const SkillsPanel = require("./SkillsPanel.svelte").default;
@@ -42,7 +41,7 @@ class ChatView extends PanelView {
   async onOpen() {
     this.prepare();
     await this.manager.ready;
-    this.component = mount(ChatManagerPanel, { target: this.contentEl, props: { manager: this.manager, app: this.plugin.app, owner: this, recommendModel } });
+    this.component = mount(ChatManagerPanel, { target: this.contentEl, props: { manager: this.manager, app: this.plugin.app, owner: this } });
   }
 }
 

@@ -3,7 +3,7 @@
 For local development, copy `.env.example` to `.env` and set `OPENROUTER_API_KEY`. The recommended cheap chat model is `google/gemma-3-4b-it`. `.env` is git-ignored; do not commit API keys. OpenRouter chat and embedding requests add `provider.zdr: true`.
 
 1. Install and start [Ollama](https://ollama.com/) and pull a chat model and an embedding model, for example `ollama pull llama3.2` and `ollama pull nomic-embed-text`.
-2. Run `npm ci && npm run build`, or download a release zip. Copy `manifest.json`, `main.js` and `re2.wasm` into `<vault>/.obsidian/plugins/llms-for-obsidian/`, then enable **LLMs for Obsidian** in Obsidian's Community plugins settings.
+2. Run `npm ci && npm run build`, or download a release zip. Copy `manifest.json`, `main.js`, `re2.wasm`, and the four generated `7z-*` runtime and license files into `<vault>/.obsidian/plugins/llms-for-obsidian/`, then enable **LLMs for Obsidian** in Obsidian's Community plugins settings.
 3. The default **Built-in** vector store needs no setup. It keeps an exact cosine index in `vectors.json` in the plugin folder. Choose another store under Settings -> Storage if needed.
 4. Verify model names, endpoints and the collection name. Run **Index vault for retrieval** from the command palette. Switching stores does not migrate data; index again.
 5. Open **LLM Chat** from the ribbon or command palette. Use **Generate wiki page from active note** to create a wiki page next to the active note.

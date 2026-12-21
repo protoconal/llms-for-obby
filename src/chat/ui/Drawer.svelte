@@ -77,6 +77,7 @@
 
 <style>
   .drawer-collapsed {
+    container: drawer-header / inline-size;
     flex: none;
     border-bottom: 1px solid var(--background-modifier-border);
     background: var(--background-secondary);
@@ -119,6 +120,9 @@
     gap: 4px;
     justify-content: flex-end;
   }
+  .summary-pills :global(.pill) {
+    gap: 3px;
+  }
   .drawer-scrim {
     position: absolute;
     inset: 0;
@@ -141,6 +145,7 @@
     overflow: hidden;
   }
   .drawer-header {
+    container: drawer-header / inline-size;
     flex: none;
     display: flex;
     align-items: center;
@@ -175,6 +180,22 @@
     background: var(--background-secondary);
     color: var(--text-muted);
     font-size: var(--font-ui-smaller);
+  }
+  .drawer-root :global(.pill-icon) {
+    display: none;
+  }
+  @container drawer-header (max-width: 480px) {
+    .drawer-root :global(.pill-label) {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    .drawer-root :global(.pill-icon) {
+      display: inline;
+    }
   }
   .drawer-root :global(.pill.allow) {
     color: var(--text-success);

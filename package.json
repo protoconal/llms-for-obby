@@ -17,6 +17,7 @@
   "license": "Apache-2.0",
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.3",
+    "7z-wasm": "1.2.0",
     "re2-wasm": "1.0.2",
     "sqlite-vec": "0.1.9",
     "undici": "8.14.1",

@@ -177,6 +177,22 @@ test("unsupported result content is reported rather than silently discarded", ()
     { content: [], structuredContent: { value: 1 }, isError: true });
 });
 
+test("MCP error results are reported as failed without changing the model response", async t => {
+  t.mock.method(console, "info", () => {});
+  t.mock.method(console, "warn", () => {});
+  const s = settings();
+  const h = await setup(s, { isError: true, content: [{ type: "text", text: "tool failed" }] });
+  const name = mcpToolName(s.mcpServers[0].id, tool.name);
+  requests.length = 0;
+  respond = () => requests.length === 1 ? ok(requestCall(name, { text: "hello" })) : ok({ role: "assistant", content: "done" });
+  const statuses = [];
+  assert.equal(await new ModelClient(s).chat([], { externalTools: h.entries(),
+    requestExternalToolPermission: async () => true, onToolResult: event => statuses.push(event.status) }), "done");
+  assert.deepEqual(statuses, ["failed"]);
+  assert.match(JSON.parse(requests[1].body).messages.at(-1).content, /"isError":true/);
+  await h.manager.close();
+});
+
 test("changed server addresses cannot be displayed as the destination of an existing connection", async () => {
   const s = settings();
   const h = await setup(s);

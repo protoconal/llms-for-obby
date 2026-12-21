@@ -11,7 +11,7 @@ npm test
 
 Use Node.js 18.17 or newer, an extension-enabled `sqlite3` CLI, Poppler (`pdftotext` and `pdftoppm`) and Tesseract with English language data on `PATH`. The latter tools are required for PDF/image extraction tests.
 
-The source modules are in `src/`. `npm run build` runs esbuild with Svelte for the chat and settings panels and generates the git-ignored `main.js` and `re2.wasm` runtime files. `re2.wasm` must sit next to `main.js`; the build rewrites re2-wasm so it looks there instead of in Obsidian's own `electron.asar` folder, and fails if the package text it patches changes. `npm test` rebuilds the plugin before running the Node test suite.
+The source modules are in `src/`. `npm run build` runs esbuild with Svelte for the chat and settings panels and generates the git-ignored `main.js`, `re2.wasm`, and `7z-*` runtime and license files. They must sit together in the plugin folder; the build rewrites re2-wasm so it looks there instead of in Obsidian's own `electron.asar` folder, and fails if the package text it patches changes. `npm test` rebuilds the plugin before running the Node test suite. The 7-Zip runtime is distributed under LGPL and the unRAR restriction; its accompanying license files apply.
 
 `npm run lint` runs ESLint over the sources, tests and scripts. Empty `catch` blocks must carry a comment explaining why the error is safe to ignore.
 

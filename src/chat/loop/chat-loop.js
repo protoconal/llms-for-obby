@@ -45,6 +45,23 @@ function requestPayload(settings, conversation, tools, maxTokens) {
         }) };
 }
 
+// Conversation messages are never mutated once sent (redaction replaces them), so the audit copies handed to
+// onRequestSent and onContextEvent are made once per message object and shared between requests and events.
+function createAuditCopies() {
+  const copies = new WeakMap();
+  const copyOf = value => {
+    if (value === undefined) return null;
+    if (value === null || typeof value !== "object") return value;
+    let copy = copies.get(value);
+    if (copy === undefined) {
+      copy = JSON.parse(JSON.stringify(value));
+      copies.set(value, copy);
+    }
+    return copy;
+  };
+  return { copyOf, share: (source, copy) => { if (source && typeof source === "object") copies.set(source, copy); } };
+}
+
 function disclosedPaths(conversation) {
   const unredacted = new Set();
   const redacted = new Set();
@@ -186,8 +203,8 @@ async function runToolCall(task, context) {
 async function runChat(settings, limitsTracker, messages, options = {}) {
   const { onLimitWarning = null, onUsage = null, onRequestSent = null, onBeforePrivacyScan = null,
     onReasoning = null, onStreamContent = null,
-    requestToolPermission = null, onToolPolicyDecision = null,
-    onSensitiveContent = null, onSensitiveContentAutoAction = null, requestExternalToolPermission = null,
+    requestToolPermission = null, onToolPolicyDecision = null, onToolResult = null,
+    onSensitiveContent = null, onSensitiveContentAutoAction = null, requestExternalToolPermission = null, onContextEvent = null,
     onExternalSensitiveContent = null, enforceBudget = false, silencedPiiRules = new Map(), notePiiActions = new Map(),
     sessionToolPolicies = new Map() } = options;
   const s = settings;
@@ -201,6 +218,7 @@ async function runChat(settings, limitsTracker, messages, options = {}) {
     await limitsTracker.warn("Remote chat providers may truncate inputs without reporting it; exact token counts and routed-provider limits are unavailable.", onLimitWarning);
   }
   const conversation = messages.slice();
+  const audit = createAuditCopies();
   const ollama = s.chatProvider === "ollama";
   let toolCount = 0;
   const privacyGate = createPrivacyGate({
@@ -232,7 +250,7 @@ async function runChat(settings, limitsTracker, messages, options = {}) {
         url: requestUrl,
         providerOrigin,
         model: s.chatModel,
-        messages: JSON.parse(JSON.stringify(conversation)),
+        messages: conversation.map(audit.copyOf),
         toolNames: tools ? tools.map(tool => tool.function.name) : [],
         unredactedPaths: disclosed.unredactedPaths,
         redactedPaths: disclosed.redactedPaths
@@ -240,16 +258,33 @@ async function runChat(settings, limitsTracker, messages, options = {}) {
     }
     const payload = requestPayload(s, conversation, tools, maxTokens);
     const streaming = s.streamChatResponses === true;
-    const result = streaming
-      ? await streamChatRequest(requestUrl, payload, s.chatKey, ollama, delta => {
-          if (delta.reasoning && typeof onReasoning === "function") onReasoning(delta.reasoning, { streaming: true });
-          if (delta.content && typeof onStreamContent === "function") onStreamContent(delta.content);
-        })
-      : await jsonRequest(requestUrl, "POST", payload, s.chatKey);
+    if (typeof onContextEvent === "function") {
+      const { messages: _messages, tools: _tools, ...rest } = payload;
+      await onContextEvent({
+        type: "request", url: requestUrl,
+        payload: { ...JSON.parse(JSON.stringify({ ...rest, stream: streaming })), messages: conversation.map(audit.copyOf),
+          ...(tools && { tools: tools.map(audit.copyOf) }) }
+      });
+    }
+    let result;
+    try {
+      result = streaming
+        ? await streamChatRequest(requestUrl, payload, s.chatKey, ollama, delta => {
+            if (delta.reasoning && typeof onReasoning === "function") onReasoning(delta.reasoning, { streaming: true });
+            if (delta.content && typeof onStreamContent === "function") onStreamContent(delta.content);
+          })
+        : await jsonRequest(requestUrl, "POST", payload, s.chatKey);
+    } catch (error) {
+      if (typeof onContextEvent === "function") await onContextEvent({ type: "request-failed", error: error.message });
+      throw error;
+    }
+    const resultCopy = typeof onContextEvent === "function" ? JSON.parse(JSON.stringify(result)) : null;
+    if (resultCopy) await onContextEvent({ type: "response", result: resultCopy });
     if (typeof onUsage === "function") {
       await onUsage(usageReport(result, ollama, estimate, limits));
     }
     const message = ollama ? result.message : result.choices?.[0]?.message;
+    if (resultCopy) audit.share(message, ollama ? resultCopy.message : resultCopy.choices?.[0]?.message);
     if (!streaming && typeof onReasoning === "function") {
       const nonStreamReasoning = reasoningText(message);
       if (nonStreamReasoning) onReasoning(nonStreamReasoning, { streaming: false });
@@ -297,18 +332,32 @@ async function runChat(settings, limitsTracker, messages, options = {}) {
       let sources = [];
       if (!policyDecision.allowed) {
         content = JSON.stringify({ denied: true, reason: `Tool call ${policyDecision.reason}.` });
+        if (typeof onToolResult === "function") await onToolResult({ status: "denied" });
       } else {
-        const executed = await runToolCall(task, {
-          ollama, options, calls, i, approveExternalArguments: privacyGate.approveExternalArguments, externalPolicy
-        });
+        let executed;
+        try {
+          executed = await runToolCall(task, {
+            ollama, options, calls, i, approveExternalArguments: privacyGate.approveExternalArguments, externalPolicy
+          });
+        } catch (error) {
+          if (typeof onToolResult === "function") await onToolResult({ status: "failed" });
+          throw error;
+        }
         content = executed.content;
         sources = executed.sources;
+        if (typeof onToolResult === "function") {
+          const failed = typeof task.tool.resultIsError === "function" && task.tool.resultIsError(content);
+          await onToolResult({ status: failed ? "failed" : "success" });
+        }
       }
       const toolMessage = ollama
         ? { role: "tool", tool_name: task.name, content }
         : { role: "tool", tool_call_id: calls[i].id, content };
       Object.defineProperty(toolMessage, "piiToolName", { value: task.name });
       annotateFileSources(toolMessage, sources);
+      if (typeof onContextEvent === "function") await onContextEvent({
+        type: "tool-result", name: task.name, allowed: policyDecision.allowed, content
+      });
       conversation.push(toolMessage);
     }
   }

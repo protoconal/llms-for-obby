@@ -30,4 +30,27 @@ function toolTrace(args) {
   return ` (${bounded})`;
 }
 
-module.exports = { displayExternalArgs, displayToolArgs, toolTrace };
+function toolNoticeDetails(content) {
+  const match = /^Tool (.+?) (automatically approved \(Ask-policy bypass\)|approved|allowed by .+? policy|denied by .+? policy|denied)(?: \((session|global) default\))?(?: \(([\s\S]*)\))?\.$/.exec(content);
+  if (!match) return { name: "Tool call", approval: content, scope: "", argument: "" };
+  const [, name, decision, savedScope, argument = ""] = match;
+  let approval;
+  let scope;
+  if (decision === "approved" || decision === "denied") {
+    approval = decision === "approved" ? "Approved by you" : "Denied by you";
+    scope = savedScope === "session" ? "This chat (saved default)"
+      : savedScope === "global" ? "All chats (saved default)" : "This call";
+  } else if (decision.startsWith("automatically")) {
+    approval = "Automatically allowed by Ask-policy bypass";
+    scope = "This chat";
+  } else if (decision === "allowed by ask policy" || decision === "denied by ask policy") {
+    approval = decision.startsWith("allowed") ? "Approved by you" : "Not approved";
+    scope = "This call";
+  } else {
+    approval = decision.startsWith("allowed") ? "Allowed by configured policy" : "Denied by configured policy";
+    scope = decision.includes("session ") ? "This chat" : "All chats (saved policy)";
+  }
+  return { name, approval, scope, argument };
+}
+
+module.exports = { displayExternalArgs, displayToolArgs, toolTrace, toolNoticeDetails };

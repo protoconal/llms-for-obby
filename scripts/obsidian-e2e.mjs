@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import assert from "node:assert/strict";
 import { mkdir, copyFile, writeFile, access, readFile, unlink } from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
@@ -117,7 +118,8 @@ async function connect(app) {
 async function main() {
   await mkdir(plugin, { recursive: true });
   await mkdir(path.join(config, "obsidian"), { recursive: true });
-  for (const file of ["main.js", "re2.wasm", "manifest.json", "styles.css"]) await copyFile(path.join(root, file), path.join(plugin, file));
+  for (const file of ["main.js", "re2.wasm", "7z-7zz.umd.js", "7z-7zz.wasm", "7z-License.txt", "7z-unRarLicense.txt",
+    "manifest.json", "styles.css"]) await copyFile(path.join(root, file), path.join(plugin, file));
   await writeFile(path.join(vault, ".obsidian", "community-plugins.json"), JSON.stringify(["llms-for-obsidian"]));
   await writeFile(path.join(config, "obsidian", "obsidian.json"), JSON.stringify({
     vaults: { e2e: { path: vault, ts: Date.now(), open: true } }
@@ -180,6 +182,264 @@ async function main() {
   }
   console.log("Obsidian plugin chat opened successfully.");
   if (smoke) {
+    const badgeGap = (pill, numberFirst = false) => pill.evaluate((element, before) => {
+      const label = element.querySelector(".pill-label").getBoundingClientRect();
+      const number = [...element.childNodes].find(node => node.nodeType === 3 && /\d/.test(node.textContent));
+      const range = element.ownerDocument.createRange();
+      range.selectNodeContents(number);
+      const value = range.getBoundingClientRect();
+      return before ? label.left - value.right : value.left - label.right;
+    }, numberFirst);
+    const sidebar = page.locator(".workspace-split.mod-right-split");
+    const originalWidth = await sidebar.evaluate(element => {
+      const previous = element.style.width;
+      element.style.width = "200px";
+      return previous;
+    });
+    assert.ok((await sidebar.boundingBox()).width >= 300);
+    assert.ok((await page.locator('.workspace-leaf-content[data-type="llms-chat"] .llms-chat-root').boundingBox()).width >= 300);
+    await sidebar.evaluate((element, width) => { element.style.width = width; }, originalWidth);
+    await page.evaluate(() => globalThis.app.workspace.rightSplit.collapse());
+    await page.locator(".workspace:not(.is-right-sidedock-open)").waitFor();
+    await page.waitForFunction(() => {
+      const element = globalThis.app.workspace.rightSplit.containerEl;
+      return element.getBoundingClientRect().width < 300;
+    });
+    await page.evaluate(() => globalThis.app.workspace.rightSplit.expand());
+    await page.locator(".workspace.is-right-sidedock-open").waitFor();
+    const usage = page.locator(".usage-tracker");
+    const model = usage.getByRole("combobox", { name: "Chat model" });
+    const originalModel = await model.evaluate(element => {
+      const option = element.selectedOptions[0];
+      const original = { text: option.textContent, title: element.title };
+      option.textContent = "Synthetic provider: a-very-long-model-name-for-responsive-layout-testing";
+      element.title = option.textContent;
+      return original;
+    });
+    await usage.evaluate(element => { element.style.width = "600px"; });
+    const wideModelWidth = (await model.boundingBox()).width;
+    await usage.evaluate(element => { element.style.width = "300px"; });
+    const modelLayout = await model.evaluate(element => {
+      const style = element.ownerDocument.defaultView.getComputedStyle(element);
+      const textWidth = element.ownerDocument.createElement("canvas").getContext("2d");
+      textWidth.font = style.font;
+      const tracker = element.parentElement.getBoundingClientRect();
+      const select = element.getBoundingClientRect();
+      return {
+        width: select.width, right: select.right, trackerRight: tracker.right,
+        textOverflow: style.textOverflow,
+        textWidth: textWidth.measureText(element.selectedOptions[0].textContent).width,
+        contentWidth: select.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+      };
+    });
+    assert.ok(modelLayout.width < wideModelWidth);
+    assert.ok(modelLayout.right <= modelLayout.trackerRight + 1);
+    assert.equal(modelLayout.textOverflow, "ellipsis");
+    assert.ok(modelLayout.textWidth > modelLayout.contentWidth);
+    assert.match(await model.getAttribute("title"), /a-very-long-model-name/);
+    await model.evaluate((element, original) => {
+      element.selectedOptions[0].textContent = original.text;
+      element.title = original.title;
+    }, originalModel);
+    await usage.evaluate(element => { element.style.width = ""; });
+    const composer = page.locator(".composer");
+    const context = composer.getByRole("group", { name: "Chat context" });
+    const activeNote = context.getByRole("button", { name: "Active note" });
+    const vault = context.getByRole("button", { name: "Vault embeddings" });
+    await composer.evaluate(element => { element.style.width = "600px"; });
+    assert.equal(await activeNote.locator(".context-label").isVisible(), true);
+    assert.equal(await vault.locator(".context-label").isVisible(), true);
+    await composer.evaluate(element => { element.style.width = "320px"; });
+    assert.equal(await activeNote.locator(".context-label").isVisible(), false);
+    assert.equal(await vault.locator(".context-label").isVisible(), false);
+    assert.equal(await activeNote.locator("svg").isVisible(), true);
+    assert.equal(await vault.locator("svg").isVisible(), true);
+    const narrowLayout = await composer.evaluate(element => {
+      const contextRect = element.querySelector(".segmented").getBoundingClientRect();
+      const sendRect = element.querySelector(".send-actions").getBoundingClientRect();
+      return { contextRight: contextRect.right, sendLeft: sendRect.left, rowDifference: Math.abs(contextRect.top - sendRect.top) };
+    });
+    assert.ok(narrowLayout.contextRight <= narrowLayout.sendLeft);
+    assert.ok(narrowLayout.rowDifference < 10);
+    assert.equal(await activeNote.getAttribute("aria-pressed"), "true");
+    await activeNote.click();
+    assert.equal(await activeNote.getAttribute("aria-pressed"), "false");
+    assert.equal(await page.getByText("No new vault context").count(), 0);
+    await activeNote.click();
+    assert.equal(await activeNote.getAttribute("aria-pressed"), "true");
+    await vault.waitFor();
+    assert.equal(await vault.getAttribute("aria-pressed"), "false");
+    await vault.click();
+    assert.equal(await vault.getAttribute("aria-pressed"), "true");
+    await vault.click();
+    assert.equal(await vault.getAttribute("aria-pressed"), "false");
+    await composer.evaluate(element => { element.style.width = ""; });
+    await composer.getByRole("button", { name: "Send" }).waitFor();
+    const toolToggle = page.getByRole("button", { name: /Default tool actions/ });
+    const toolHeader = toolToggle.locator("..");
+    const allowPill = toolToggle.locator(".pill.allow");
+    await toolHeader.evaluate(element => { element.style.width = "600px"; });
+    assert.equal(await allowPill.locator(".pill-icon").isVisible(), false);
+    assert.notEqual(await allowPill.locator(".pill-label").evaluate(element => element.ownerDocument.defaultView.getComputedStyle(element).position), "absolute");
+    assert.ok(await badgeGap(allowPill) >= 2);
+    assert.equal(await page.getByRole("button", { name: /Default tool actions.*Allow 1.*Ask 6/ }).count(), 1);
+    await toolHeader.evaluate(element => { element.style.width = "300px"; });
+    assert.equal(await allowPill.locator(".pill-icon").isVisible(), true);
+    assert.equal(await allowPill.locator(".pill-label").evaluate(element => element.ownerDocument.defaultView.getComputedStyle(element).position), "absolute");
+    assert.equal(await page.getByRole("button", { name: /Default tool actions.*Allow.*Ask/ }).count(), 1);
+    await toolHeader.evaluate(element => { element.style.width = ""; });
+    const privacyToggle = page.getByRole("button", { name: /Privacy scanner decisions/ });
+    assert.equal(await privacyToggle.locator(".pill-icon").isVisible(), true);
+    assert.equal(await page.getByRole("button", { name: /Privacy scanner decisions.*None/ }).count(), 1);
+    await privacyToggle.click();
+    const card = page.locator(".saved-notes-card");
+    const scroll = await card.evaluate(element => {
+      const spacer = element.ownerDocument.createElement("div");
+      spacer.style.cssText = "height: 160vh; flex: none";
+      element.appendChild(spacer);
+      const view = element.ownerDocument.defaultView;
+      const style = view.getComputedStyle(element);
+      element.scrollTop = element.scrollHeight;
+      const result = {
+        maxHeight: parseFloat(style.maxHeight),
+        expectedHeight: view.innerHeight * 0.8,
+        height: element.getBoundingClientRect().height,
+        overflow: style.overflowY,
+        scrollTop: element.scrollTop
+      };
+      spacer.remove();
+      return result;
+    });
+    assert.ok(Math.abs(scroll.maxHeight - scroll.expectedHeight) < 1);
+    assert.ok(Math.abs(scroll.height - scroll.expectedHeight) < 1);
+    assert.equal(scroll.overflow, "auto");
+    assert.ok(scroll.scrollTop > 0);
+    const configurer = page.getByRole("button", { name: /Configure note defaults/ });
+    await configurer.click();
+    await page.getByRole("combobox", { name: "Search and select note for privacy defaults" }).waitFor();
+    assert.equal(await configurer.getAttribute("aria-expanded"), "true");
+    const notePicker = page.getByRole("combobox", { name: "Search and select note for privacy defaults" });
+    await notePicker.click();
+    const noteList = page.getByRole("listbox", { name: "Vault notes" });
+    await noteList.waitFor();
+    assert.equal(await notePicker.getAttribute("aria-controls"), await noteList.getAttribute("id"));
+    await page.getByRole("option", { name: /E2E test note\.md/ }).click();
+    const action = page.getByLabel("Session privacy action for email-address on E2E test note.md");
+    await action.selectOption("redact");
+    const noteIndicator = page.locator('section[aria-label="Privacy scanner decisions"] .drawer-header .pill');
+    assert.equal(await noteIndicator.locator(".pill-icon").isVisible(), true);
+    assert.match(await noteIndicator.innerText(), /1/);
+    await page.getByRole("button", { name: "Collapse", exact: true }).click();
+    assert.equal(await privacyToggle.locator(".pill.override .pill-icon").isVisible(), true);
+    assert.equal(await page.getByRole("button", { name: /Privacy scanner decisions.*1 note.*Redact 1/ }).count(), 1);
+    const privacyHeader = privacyToggle.locator("..");
+    await privacyHeader.evaluate(element => { element.style.width = "600px"; });
+    assert.ok(await badgeGap(privacyToggle.locator(".pill").first(), true) >= 2);
+    assert.ok(await badgeGap(privacyToggle.locator(".pill.override")) >= 2);
+    await privacyHeader.evaluate(element => { element.style.width = ""; });
+    await privacyToggle.click();
+    const heading = card.locator(".section-heading");
+    const resetAll = heading.getByRole("button", { name: "Reset all note defaults (1)" });
+    await resetAll.waitFor();
+    assert.equal(await heading.locator(".section-heading-controls > span").innerText(), "1 note");
+    assert.equal(await heading.locator(".section-heading-controls > span + button").count(), 1);
+    await resetAll.click();
+    await resetAll.waitFor({ state: "hidden" });
+    assert.equal(await action.inputValue(), "");
+    await configurer.click();
+    assert.equal(await configurer.getAttribute("aria-expanded"), "false");
+    await page.getByRole("button", { name: "Collapse", exact: true }).click();
+    await page.evaluate(async () => {
+      const session = globalThis.app.plugins.plugins["llms-for-obsidian"].chatManager.current;
+      const before = new Set(session.transcript);
+      const reply = { role: "assistant", content: "Example reply" };
+      session.reasoningTraces.set(reply, "Reasoning example.\n".repeat(40));
+      session.transcript = [...session.transcript, reply];
+      session.emit();
+      const decision = session.requestToolPermission({ toolName: "vault_filenames_search", args: "meeting notes" });
+      session.decideToolPermission(true);
+      await decision;
+      await session.reportToolResult({ status: "success" });
+      await session.reportToolPolicyDecision({ toolName: "vault_obsidian_search", policy: "allow", allowed: true,
+        scope: "session", args: "project" });
+      await session.reportToolResult({ status: "failed" });
+      await session.reportSensitiveContentAutoAction({ action: "block",
+        entries: [{ ruleName: "Email address", path: "Example.md" }] });
+      globalThis.__toolSmokeNotices = session.transcript.filter(notice => !before.has(notice));
+    });
+    const success = page.locator(".tool-activity").filter({ hasText: "vault_filenames_search" });
+    const failed = page.locator(".tool-activity").filter({ hasText: "vault_obsidian_search" });
+    const reasoning = page.locator("details.sent-payload").filter({ has: page.getByText("Reasoning", { exact: true }) });
+    await reasoning.locator("summary").click();
+    const reasoningSize = await reasoning.locator(".reasoning-body").evaluate(element => {
+      const style = element.ownerDocument.defaultView.getComputedStyle(element);
+      return { maxHeight: parseFloat(style.maxHeight), fontSize: parseFloat(style.fontSize),
+        scrollHeight: element.scrollHeight, clientHeight: element.clientHeight };
+    });
+    assert.ok(Math.abs(reasoningSize.maxHeight - 8 * reasoningSize.fontSize) < 1);
+    assert.ok(reasoningSize.scrollHeight > reasoningSize.clientHeight);
+    await reasoning.locator("summary").click();
+    await success.getByText("Succeeded", { exact: true }).waitFor();
+    await failed.getByText("Failed", { exact: true }).waitFor();
+    assert.match(await success.innerText(), /Query: meeting notes/);
+    await success.locator("summary").click();
+    await failed.locator("summary").click();
+    assert.match(await success.innerText(), /Approved by you/);
+    assert.match(await success.innerText(), /Scope: This call/);
+    assert.match(await failed.innerText(), /Allowed by configured policy/);
+    assert.match(await failed.innerText(), /Scope: This chat/);
+    const layout = await success.evaluate(element => ({
+      left: element.getBoundingClientRect().left,
+      transcriptLeft: element.parentElement.getBoundingClientRect().left
+    }));
+    assert.ok(layout.left - layout.transcriptLeft < 20);
+    const privacy = page.locator(".privacy-notice").filter({ hasText: "Email address on Example.md" });
+    assert.equal(await privacy.evaluate(element => element.ownerDocument.defaultView.getComputedStyle(element).padding), "0px");
+    await privacy.scrollIntoViewIfNeeded();
+    if (process.argv.includes("--screenshot")) await page.screenshot({ path: path.join(state, "tool-calls.png") });
+    await page.evaluate(async () => {
+      const session = globalThis.app.plugins.plugins["llms-for-obsidian"].chatManager.current;
+      session.transcript = session.transcript.filter(notice => !globalThis.__toolSmokeNotices.includes(notice));
+      delete globalThis.__toolSmokeNotices;
+      await session.persist();
+      session.emit();
+    });
+    await page.evaluate(() => {
+      const session = globalThis.app.plugins.plugins["llms-for-obsidian"].chatManager.current;
+      const user = { role: "user", content: "Synthetic archive question" };
+      const reply = { role: "assistant", content: "Synthetic archive answer", turnId: "archive-test-turn" };
+      session.messages = [user, reply];
+      session.transcript = [user, reply];
+      session.history = [{ role: "user", content: user.content }, { role: "assistant", content: reply.content }];
+      session.reasoningTraces.set(reply, "Synthetic archived reasoning");
+      session.fullContextEvents = [{ type: "request", payload: { messages: [{ role: "system", content: "Synthetic private context" }] } }];
+      session.emit();
+    });
+    await page.getByRole("button", { name: "Conversation actions" }).click();
+    await page.getByRole("menuitem", { name: /Export full context/ }).click();
+    await page.getByLabel("Archive password", { exact: true }).fill("synthetic-test-password", { timeout: 5000 });
+    await page.getByLabel("Confirm archive password").fill("synthetic-test-password");
+    await page.locator(".modal").getByRole("button", { name: "Export", exact: true }).click();
+    await page.waitForFunction(() => globalThis.app.vault.getFiles().some(file => file.extension === "7z"));
+    const archivePath = await page.evaluate(() => globalThis.app.vault.getFiles().find(file => file.extension === "7z").path);
+    const archiveBytes = await readFile(path.join(vault, archivePath));
+    assert.equal(archiveBytes.includes(Buffer.from("Synthetic private context")), false);
+    await page.getByRole("button", { name: "Conversation actions" }).click();
+    await page.getByRole("menuitem", { name: /Import full context/ }).click();
+    await page.getByLabel("Encrypted 7z archive").setInputFiles(path.join(vault, archivePath));
+    await page.getByLabel("Archive password", { exact: true }).fill("synthetic-test-password");
+    await page.locator(".modal").getByRole("button", { name: "Import", exact: true }).click();
+    await page.waitForFunction(() => {
+      const manager = globalThis.app.plugins.plugins["llms-for-obsidian"].chatManager;
+      return manager.items.length === 2 && manager.current?.messages.at(-1)?.turnId === "archive-test-turn";
+    });
+    assert.equal(await page.getByText("Synthetic archive answer", { exact: true }).count(), 1);
+    await page.getByText("Reasoning", { exact: true }).click();
+    assert.equal(await page.getByText("Synthetic archived reasoning", { exact: true }).isVisible(), true);
+    await page.getByRole("button", { name: "Conversation actions" }).click();
+    await page.getByRole("menuitem", { name: "Skills" }).click();
+    await page.getByRole("heading", { name: "Skills", exact: true }).waitFor();
+    assert.notEqual(await sidebar.evaluate(element => element.ownerDocument.defaultView.getComputedStyle(element).minWidth), "300px");
     await browser.close();
     return;
   }

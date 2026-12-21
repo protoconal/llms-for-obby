@@ -3,7 +3,6 @@ const assert = require("node:assert/strict");
 const { waitForQueue, response, mockVault, Notice, LLMPlugin, h, obsidian } = require("../../test-support/plugin-harness");
 const { requireWithMocks } = require("../../test-support/obsidian-mock");
 const { DEFAULTS } = requireWithMocks("src/settings/settings-schema", { obsidian, svelte: {} });
-const { recommendModel } = requireWithMocks("src/models/model-recommendation", { obsidian });
 const { compactConversation } = requireWithMocks("src/chat/loop/compaction", { obsidian });
 
 test("chat sends retrieved context and wiki never overwrites an existing page", async () => {
@@ -165,14 +164,6 @@ test("extracted image text is checked for PII before it is sent to chat", async 
   }), /privacy rules matched/);
   assert.equal(h.requests.length, 1);
   assert.deepEqual(detected[0].paths, ["documents/synthetic-contact.png"]);
-});
-
-test("model guidance is local, task-specific and honest about unsupported image input", () => {
-  assert.match(recommendModel("Generate an embedding"), /Embedding model/);
-  assert.match(recommendModel("Debug my function"), /Code-oriented/);
-  assert.match(recommendModel("Prove this math theorem"), /Reasoning-oriented/);
-  assert.match(recommendModel("Describe this image"), /currently sends text only/);
-  assert.match(recommendModel("Summarize my notes"), /General-purpose/);
 });
 
 test("compaction summarizes older turns and preserves recent turns and prior summary", async () => {

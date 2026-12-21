@@ -63,4 +63,4 @@ class ChatQueueStore {
   remove() { return this.snapshots.remove(); }
 }
 
-module.exports = { ChatQueueStore };
+module.exports = { ChatQueueStore, invalidState };

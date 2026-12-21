@@ -103,7 +103,8 @@ function mcpChatTools(settings, connections, localServerUrl = null) {
           }
           return parseSchema(args);
         },
-        execute: async args => formatMcpResult(await snapshot.call(args))
+        execute: async args => formatMcpResult(await snapshot.call(args)),
+        resultIsError: content => JSON.parse(content.slice(content.indexOf("\n") + 1)).isError === true
       });
     }
   }

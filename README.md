@@ -26,7 +26,7 @@ A local-first Obsidian plugin for chat, retrieval-augmented search and wiki page
    ```
 
    Ollama must be running on the same device as Obsidian, or use a compatible provider and configure its endpoint in the plugin settings.
-2. Download the platform-specific ZIP from [Releases](https://github.com/protoconal/llms-for-obsidian/releases/latest) and extract it into `<vault>/.obsidian/plugins/`. Confirm `<vault>/.obsidian/plugins/llms-for-obsidian/manifest.json` exists. Alternatively, build from source with `npm ci && npm run build`, then copy `manifest.json`, `main.js` and `re2.wasm` into that plugin folder.
+2. Download the platform-specific ZIP from [Releases](https://github.com/protoconal/llms-for-obsidian/releases/latest) and extract it into `<vault>/.obsidian/plugins/`. Confirm `<vault>/.obsidian/plugins/llms-for-obsidian/manifest.json` exists. Alternatively, build from source with `npm ci && npm run build`, then copy `manifest.json`, `main.js`, `re2.wasm`, and the four generated `7z-*` runtime and license files into that plugin folder.
 3. In Obsidian, enable **LLMs for Obsidian** under **Settings → Community plugins**.
 4. In plugin settings, set the chat and embedding models to `llama3.2` and `nomic-embed-text`. The built-in vector store needs no additional service.
 5. Run **Index vault for retrieval** from the command palette, then open **LLM Chat** from the ribbon or command palette.

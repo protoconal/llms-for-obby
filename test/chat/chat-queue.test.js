@@ -12,6 +12,7 @@ const { compactConversation } = requireWithMocks("src/chat/loop/compaction", moc
 const { chatInputEstimate } = requireWithMocks("src/tools/tool-catalog", mocks);
 const { ChatSessionManager } = requireWithMocks("src/chat/session/chat-session-manager", mocks);
 const { MESSAGE_LIMIT } = requireWithMocks("src/chat/session/chat-attachments", mocks);
+const { toolNoticeDetails } = require("../../src/chat/session/tool-display");
 
 function setup(answer, files = new Map()) {
   const adapter = {
@@ -346,6 +347,39 @@ test("searches require a decision unless the session-only guard is bypassed", as
   await until(() => !!session.pendingPermission);
   session.toggleAskBypass();
   assert.equal(await pending, true);
+});
+
+test("tool outcomes persist separately from approval and interrupted calls become unknown", async () => {
+  const { session, files } = setup(async () => "unused");
+  await session.ready;
+  const decision = session.requestToolPermission({ toolName: "vault_obsidian_search", args: "meeting" });
+  session.decideToolPermission(true, "session");
+  await decision;
+  assert.equal(session.transcript.at(-1).toolStatus, "running");
+  await session.reportToolResult({ status: "success" });
+  await session.reportToolPolicyDecision({ toolName: "vault_read_file", policy: "allow", allowed: true, args: { path: "missing.md" } });
+  await session.reportToolResult({ status: "failed" });
+  await session.reportToolPolicyDecision({ toolName: "vault_list_files", policy: "deny", allowed: false });
+  await session.reportToolResult({ status: "denied" });
+  await session.reportToolPolicyDecision({ toolName: "vault_obsidian_search", policy: "allow", allowed: true });
+
+  const restored = setup(async () => "unused", files);
+  await restored.session.ready;
+  assert.deepEqual(restored.session.transcript.map(notice => notice.toolStatus),
+    ["success", "failed", "denied", "unknown"]);
+});
+
+test("tool notices distinguish user approvals, bypasses and saved policies", () => {
+  assert.deepEqual(toolNoticeDetails("Tool vault_obsidian_search approved (session default) (Query: meeting notes)."), {
+    name: "vault_obsidian_search", approval: "Approved by you", scope: "This chat (saved default)", argument: "Query: meeting notes"
+  });
+  assert.deepEqual(toolNoticeDetails("Tool vault_read_file automatically approved (Ask-policy bypass) (File: Notes/a.md (offset 4000))."), {
+    name: "vault_read_file", approval: "Automatically allowed by Ask-policy bypass", scope: "This chat",
+    argument: "File: Notes/a.md (offset 4000)"
+  });
+  assert.deepEqual(toolNoticeDetails("Tool vault_obsidian_search allowed by session allow policy (Query: test)."), {
+    name: "vault_obsidian_search", approval: "Allowed by configured policy", scope: "This chat", argument: "Query: test"
+  });
 });
 
 test("chat session lists configured chat models and persists model changes with rollback on error", async () => {

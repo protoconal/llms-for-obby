@@ -86,6 +86,11 @@
 
 /* Chat panel */
 .llms-chat-root { padding: 8px 10px; }
+.workspace.is-left-sidedock-open .workspace-split.mod-left-split:has(.workspace-tab-header.is-active[data-type="llms-chat"]),
+.workspace.is-right-sidedock-open .workspace-split.mod-right-split:has(.workspace-tab-header.is-active[data-type="llms-chat"]),
+.workspace-split.mod-root .workspace-tabs:has(.workspace-tab-header.is-active[data-type="llms-chat"]) {
+  min-width: 300px;
+}
 .llms-rules-table { width: 100%; margin: 8px 0 16px; border-collapse: collapse; table-layout: fixed; }
 .llms-rules-table th {
   text-align: left;

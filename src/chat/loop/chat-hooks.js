@@ -16,7 +16,8 @@ const CAPABILITY_NAMES = ["askUser", "requestToolPermission", "requestExternalTo
 
 // Observers are told what happened. Their return values are ignored, and leaving one out changes nothing else.
 const OBSERVER_NAMES = ["onSearch", "onLimitWarning", "onUsage", "onRequestSent", "onBeforePrivacyScan", "onReasoning",
-  "onStreamContent", "onCompactionUsage", "onSensitiveContentAutoAction", "onToolPolicyDecision"];
+  "onStreamContent", "onCompactionUsage", "onSensitiveContentAutoAction", "onToolPolicyDecision", "onToolResult",
+  "onContextEvent"];
 
 function isPlainObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);

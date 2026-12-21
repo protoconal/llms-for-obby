@@ -31,10 +31,25 @@ async function processQueue(session) {
       try {
         let result = job.pendingResult;
         if (!result) {
+          session.fullContextEvents.push({
+            type: "turn", turnId: job.id, contextMode: job.contextMode, activeNotePath: job.activeNotePath,
+            attachments: job.attachments || [], skill: job.skill, toolsEnabled: job.toolsEnabled
+          });
           for (const path of job.attachments || []) {
             session.toolActivity = `Indexing attachment: ${path}`;
             session.emit();
             await session.plugin.indexChatAttachment(path);
+            try {
+              const file = session.plugin.app.vault.getAbstractFileByPath(path);
+              if (!file) throw new Error("Attached note was not found.");
+              session.fullContextEvents.push({
+                type: "attachment", turnId: job.id, path, content: await session.plugin.app.vault.cachedRead(file)
+              });
+            } catch (error) {
+              session.fullContextGap = true;
+              session.fullContextEvents.push({ type: "attachment-unavailable", turnId: job.id, path });
+              new Notice(`Could not capture attachment for full-context export: ${error.message}`);
+            }
           }
           const interactions = [];
           const sentRequests = [];
@@ -92,7 +107,9 @@ async function processQueue(session) {
               },
               onCompactionUsage: usage => session.reportUsage(usage, false),
               onSensitiveContentAutoAction: event => session.reportSensitiveContentAutoAction(event),
-              onToolPolicyDecision: decision => session.reportToolPolicyDecision(decision)
+              onToolPolicyDecision: decision => session.reportToolPolicyDecision(decision),
+              onToolResult: result => session.reportToolResult(result),
+              onContextEvent: event => session.fullContextEvents.push({ ...event, turnId: job.id })
             }
           });
           result = { answer, history: compacted.history, summary: compacted.summary, interactions, wasCompacted, sentRequests, reasoning: turnReasoning.trim() };
@@ -107,6 +124,7 @@ async function processQueue(session) {
         let answer = result.answer;
         if (answer.length > MESSAGE_LIMIT) {
           const file = await createAttachment(session.plugin.app.vault, answer, "response", job.id);
+          session.fullContextEvents.push({ type: "attachment", turnId: job.id, path: file.path, content: answer });
           new Notice(`Large response saved to ${file.path}; indexing it with the configured embedding provider.`);
           session.toolActivity = `Indexing response: ${file.path}`;
           session.emit();
@@ -117,8 +135,8 @@ async function processQueue(session) {
           const exchange = [{ role: "user", content: job.question }, ...result.interactions, { role: "assistant", content: answer }];
           session.history = [...result.history, ...exchange];
           session.summary = result.summary;
-          session.messages = [...session.messages, ...exchange];
-          const assistantEntry = { role: "assistant", content: answer };
+          const assistantEntry = { role: "assistant", content: answer, turnId: job.id };
+          session.messages = [...session.messages, ...exchange.slice(0, -1), { ...assistantEntry }];
           if (result.sentRequests?.length) session.requestTraces.set(assistantEntry, result.sentRequests);
           if (result.reasoning) session.reasoningTraces.set(assistantEntry, result.reasoning);
           session.transcript = [...session.transcript,

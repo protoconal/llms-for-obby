@@ -33,6 +33,10 @@ jobs:
           path: |
             main.js
             re2.wasm
+            7z-7zz.umd.js
+            7z-7zz.wasm
+            7z-License.txt
+            7z-unRarLicense.txt
             manifest.json
   bundle:
     needs: build

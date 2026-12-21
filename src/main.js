@@ -15,7 +15,7 @@ const { contextMessage, vaultTools } = require("./tools/vault-tools");
 const { ChromaStore } = require("./retrieval/chromastore");
 const { SQLiteStore } = require("./retrieval/sqlitestore");
 const { sqliteManager } = require("./retrieval/sqliteserver");
-const { LocalStore } = require("./retrieval/localstore");
+const { LocalStore, releaseLocalStores } = require("./retrieval/localstore");
 const { LLMSettings, DEFAULTS } = require("./settings/settings");
 const { diagnostic, failureDetails } = require("./shared/diagnostics");
 const { JOBS_VIEW_TYPE, IndexJobs, JobsView } = require("./retrieval/jobs");
@@ -90,6 +90,7 @@ module.exports = class LLMPlugin extends Plugin {
   }
   onunload() {
     this.unloading = true;
+    releaseLocalStores();
     if (this.subpluginToolRegistry) this.subpluginToolRegistry.close();
     sqliteManager.stopAll();
     if (this.indexJobs) this.indexJobs.cancelApprovals();
@@ -153,6 +154,7 @@ module.exports = class LLMPlugin extends Plugin {
   knowledge() {
     const settings = { ...this.settings };
     let store;
+    if (settings.vectorStore !== "local") releaseLocalStores();
     if (settings.vectorStore === "sqlite") {
       if (!Platform || !Platform.isDesktopApp || typeof this.app.vault.adapter.getBasePath !== "function") {
         throw new Error("SQLite storage requires a desktop vault and SQLite CLI. Use ChromaDB on mobile.");
@@ -290,7 +292,7 @@ module.exports = class LLMPlugin extends Plugin {
     const { onCompaction = null, ...loopCapabilities } = capabilities;
     const { onSearch = null, onCompactionUsage = null, ...loopObservers } = observers;
     const { requestToolPermission = null, requestExternalToolPermission = null, onSensitiveContent = null } = loopCapabilities;
-    const { onLimitWarning = null } = loopObservers;
+    const { onLimitWarning = null, onContextEvent = null } = loopObservers;
     const settings = {
       ...this.settings,
       ...(this.settings.toolPolicies && { toolPolicies: { ...this.settings.toolPolicies } }),
@@ -344,7 +346,7 @@ module.exports = class LLMPlugin extends Plugin {
     ];
     const budget = onCompaction ? await models.chatBudget(onLimitWarning) : null;
     const compacted = onCompaction ? await compactConversation(models, summary, history, {
-      budget, buildMessages, tools: options, onUsage: onCompactionUsage, onLimitWarning, onSensitiveContent
+      budget, buildMessages, tools: options, onUsage: onCompactionUsage, onLimitWarning, onSensitiveContent, onContextEvent
     }) : { history, summary };
     const didCompact = compacted.summary !== summary || compacted.history.length !== history.length;
     if (didCompact && typeof onCompaction === "function") await onCompaction(compacted);

@@ -31,16 +31,16 @@
 
 <Drawer title="Default tool actions" bind:open {onToggle} bodyGap="10px">
   {#snippet pills()}
-    {#if counts.allow}<span class="pill allow">Allow {counts.allow}</span>{/if}
-    {#if counts.ask}<span class="pill ask">Ask {counts.ask}</span>{/if}
-    {#if counts.deny}<span class="pill deny">Deny {counts.deny}</span>{/if}
-    {#if summary?.bypassAskPolicies}<span class="pill warn">Ask bypassed</span>{/if}
-    {#if summary?.overrideCount}<span class="pill override">{summary.overrideCount} override{summary.overrideCount === 1 ? "" : "s"}</span>{/if}
+    {#if counts.allow}<span class="pill allow" title="Allow {counts.allow}"><span class="pill-label">Allow{" "}</span><span class="pill-icon" aria-hidden="true">✓ </span>{counts.allow}</span>{/if}
+    {#if counts.ask}<span class="pill ask" title="Ask {counts.ask}"><span class="pill-label">Ask{" "}</span><span class="pill-icon" aria-hidden="true">? </span>{counts.ask}</span>{/if}
+    {#if counts.deny}<span class="pill deny" title="Deny {counts.deny}"><span class="pill-label">Deny{" "}</span><span class="pill-icon" aria-hidden="true">× </span>{counts.deny}</span>{/if}
+    {#if summary?.bypassAskPolicies}<span class="pill warn" title="Ask bypassed"><span class="pill-label">Ask bypassed</span><span class="pill-icon" aria-hidden="true">!</span></span>{/if}
+    {#if summary?.overrideCount}<span class="pill override" title="{summary.overrideCount} session overrides"><span class="pill-icon" aria-hidden="true">⚙ </span>{summary.overrideCount}<span class="pill-label">{" "}override{summary.overrideCount === 1 ? "" : "s"}</span></span>{/if}
   {/snippet}
   {#snippet openPills()}
-    {#if counts.allow}<span class="pill allow">Allow {counts.allow}</span>{/if}
-    {#if counts.ask}<span class="pill ask">Ask {counts.ask}</span>{/if}
-    {#if counts.deny}<span class="pill deny">Deny {counts.deny}</span>{/if}
+    {#if counts.allow}<span class="pill allow" title="Allow {counts.allow}"><span class="pill-label">Allow{" "}</span><span class="pill-icon" aria-hidden="true">✓ </span>{counts.allow}</span>{/if}
+    {#if counts.ask}<span class="pill ask" title="Ask {counts.ask}"><span class="pill-label">Ask{" "}</span><span class="pill-icon" aria-hidden="true">? </span>{counts.ask}</span>{/if}
+    {#if counts.deny}<span class="pill deny" title="Deny {counts.deny}"><span class="pill-label">Deny{" "}</span><span class="pill-icon" aria-hidden="true">× </span>{counts.deny}</span>{/if}
   {/snippet}
   {#snippet children()}
 <div class="overview-card">

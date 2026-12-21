@@ -1,4 +1,4 @@
-const { RE2 } = require("re2-wasm");
+const { compiledRe2 } = require("./re2-cache");
 const { persistedDynamicTargets } = require("./privacy-targets");
 
 const ALL_VAULT_CONTENT = "all_vault_content";
@@ -85,7 +85,7 @@ function validatePiiRules(rules, toolNames, { allowEmptyPatterns = false } = {})
       throw new Error(`Privacy rule "${name}" has invalid tool targets.`);
     }
     if (pattern.trim()) {
-      try { new RE2(pattern, "u"); }
+      try { compiledRe2(pattern); }
       catch (error) { throw new Error(`Privacy rule "${name}" has an invalid RE2 pattern: ${error.message}`, { cause: error }); }
     }
     ids.add(id);

@@ -10,12 +10,13 @@
   import { SUBPLUGIN_SOURCE } from "../../shared/constants";
   import { usesActiveNote, usesVault } from "../session/context-mode";
   import { MORE_MATCHES_TEXT } from "../../settings/sensitive-matches-view";
+  import { toolNoticeDetails } from "../session/tool-display";
 
-  let { session, app, owner, recommendModel, draft = $bindable(""), attachments = $bindable([]) } = $props();
+  let { session, app, owner, onBranch, onFullExport, onFullImport, draft = $bindable(""), attachments = $bindable([]) } = $props();
   const tooltipId = $props.id();
 
   const encoder = new TextEncoder();
-  let state = $state(snapshot());
+  let state = $state.raw(snapshot());
   let menuOpen = $state(false);
   let toolActionsOpen = $state(false);
   let noteDefaultsOpen = $state(false);
@@ -25,6 +26,10 @@
   let input;
   let copied = $state(-1);
   let submitting = $state(false);
+  let branching = $state(false);
+  let branchError = $state("");
+  let archiveWorking = $state(false);
+  let archiveError = $state("");
   let toolActivityMode = $state("collapsed");
   let permissionScope = $state("once");
   let rememberPrivacyDefault = $state(false);
@@ -70,7 +75,8 @@
         (total, message) => total + utf8Bytes(typeof message.content === "string" ? message.content : ""), 0)
     };
   }
-  $effect(() => session.subscribe(async () => {
+  // Streaming emits once per chunk; rebuild the snapshot at most once per interval.
+  async function refresh() {
     const previousPermission = state.pendingPermission;
     const previousSensitive = state.pendingSensitiveContent;
     state = snapshot();
@@ -78,14 +84,20 @@
     if (state.pendingSensitiveContent !== previousSensitive) rememberPrivacyDefault = false;
     await tick();
     if (scroller) scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
-  }));
+  }
+  $effect(() => {
+    let timer = null;
+    const unsubscribe = session.subscribe(() => {
+      if (timer === null) timer = setTimeout(() => { timer = null; refresh(); }, 50);
+    });
+    return () => { unsubscribe(); clearTimeout(timer); };
+  });
 
   $effect(() => {
     draft;
     if (input) { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 200) + "px"; }
   });
 
-  const advice = $derived(draft.trim() ? recommendModel(draft) : "");
   const liveContextBytes = $derived(state.conversationBytes + utf8Bytes(draft));
 
   const slashQuery = $derived.by(() => {
@@ -197,6 +209,22 @@
     try { await navigator.clipboard.writeText(text); copied = index; setTimeout(() => { if (copied === index) copied = -1; }, 1200); }
     catch (_) { /* clipboard unavailable */ }
   }
+  async function branch(turnId = null) {
+    if (branching) return;
+    branching = true;
+    branchError = "";
+    try { await onBranch(turnId); }
+    catch (error) { branchError = error.message; }
+    finally { branching = false; }
+  }
+  async function fullContext(action) {
+    if (archiveWorking) return;
+    archiveWorking = true;
+    archiveError = "";
+    try { await tick(); await action(); }
+    catch (error) { archiveError = error.message; }
+    finally { archiveWorking = false; }
+  }
   function menu(action) { menuOpen = false; action(); }
   const contexts = [["active", "Active note"], ["retrieval", "Vault embeddings"]];
   function enabled(kind) { return kind === "active" ? usesActiveNote(state.contextMode) : usesVault(state.contextMode); }
@@ -211,9 +239,12 @@
   function isToolCallNotice(message) {
     return message?.role === "notice" && typeof message.content === "string" && /^Tool\s+/.test(message.content);
   }
-  function toolNoticeSummary(content) {
-    const match = /^Tool\s+(.+?)\s+(?:automatically approved|approved|allowed|denied)\b/.exec(content);
-    return match ? `Tool call: ${match[1]}` : "Tool call";
+  function toolStatusLabel(status) {
+    if (status === "success") return "Succeeded";
+    if (status === "failed") return "Failed";
+    if (status === "denied") return "Not run";
+    if (status === "running") return "Running";
+    return "Status unknown";
   }
   function contextLabel(usage) {
     if (!usage.requests) return "No completed chat request";
@@ -254,7 +285,14 @@
           <button role="menuitem" disabled={state.busy || state.queue.length || state.loading || state.storageError || !state.hasMessages} onclick={() => menu(() => session.save())}>Save archive</button>
           <button role="menuitem" disabled={state.busy || state.queue.length || state.loading || state.storageError || !state.hasMessages} onclick={() => menu(() => session.saveCopy())}>Save as new copy</button>
           <button role="menuitem" disabled={state.busy || state.queue.length || state.loading || state.storageError || !state.hasMessages} onclick={() => menu(() => session.exportMarkdown())}>Export chat to Markdown</button>
+          <button role="menuitem" disabled={archiveWorking || state.busy || state.loading || state.storageError}
+            onclick={() => menu(() => fullContext(onFullExport))}>Export full context (encrypted 7z)…</button>
+          <button role="menuitem" disabled={archiveWorking || state.loading}
+            onclick={() => menu(() => fullContext(onFullImport))}>Import full context (encrypted 7z)…</button>
+          <button role="menuitem" disabled={branching || state.busy || state.queue.length || state.loading || state.storageError || state.dirty || !state.hasMessages}
+            onclick={() => menu(() => branch())}>Branch conversation</button>
           <button role="menuitem" disabled={state.busy || state.queue.length || state.loading || state.storageError} onclick={() => menu(() => session.restore())}>Restore archive…</button>
+          <button role="menuitem" onclick={() => menu(() => owner.plugin.openSkills())}>Skills</button>
           <hr />
           <button role="menuitem" class="danger" disabled={state.busy || state.queue.length || state.loading || state.storageError} onclick={() => menu(() => session.clear())}>Clear conversation</button>
         </div>
@@ -263,6 +301,8 @@
   </header>
 
   <div class="chat-content">
+    {#if branchError}<div class="error" role="alert">{branchError}</div>{/if}
+    {#if archiveError}<div class="error" role="alert">{archiveError}</div>{/if}
     <ToolActionsPanel
       summary={state.toolActions}
       bind:open={toolActionsOpen}
@@ -293,13 +333,22 @@
     {/if}
     {#each state.transcript as message, i (i)}
       {#if isToolCallNotice(message)}
-        {#if toolActivityMode === "visible"}
-          <div class="row notice"><div class="bubble notice"><div class="plain">{message.content}</div></div></div>
-        {:else if toolActivityMode === "collapsed"}
-          <details class="tool-activity"><summary>{toolNoticeSummary(message.content)}</summary><div class="plain">{message.content}</div></details>
+        {#if toolActivityMode !== "hidden"}
+          {@const tool = toolNoticeDetails(message.content)}
+          <details class="tool-activity" open={toolActivityMode === "visible"}>
+            <summary>
+              <span>Tool call: {tool.name}</span>
+              <span class="tool-status {message.toolStatus || 'unknown'}">{toolStatusLabel(message.toolStatus)}</span>
+              {#if tool.argument}<span class="tool-argument">{tool.argument}</span>{/if}
+            </summary>
+            <div class="tool-decision">
+              <div><strong>Approval:</strong> {tool.approval}</div>
+              {#if tool.scope}<div><strong>Scope:</strong> {tool.scope}</div>{/if}
+            </div>
+          </details>
         {/if}
       {:else}
-      <div class="row {message.role}">
+      <div class="row {message.role}" class:privacy-notice={message.role === "notice" && message.content.startsWith("Privacy scan ")}>
         <div class="bubble {message.role}">
           {#if message.role === "assistant"}
             <div class="md" use:markdown={message.content}></div>
@@ -309,10 +358,14 @@
         </div>
         {#if message.role === "assistant"}
           <button class="copy" onclick={() => copy(message.content, i)}>{copied === i ? "Copied" : "Copy"}</button>
+          {#if message.turnId}
+            <button class="copy" disabled={branching || state.busy || state.queue.length || state.loading || state.storageError || state.dirty}
+              aria-label="Branch from this response" onclick={() => branch(message.turnId)}>Branch</button>
+          {/if}
           {#if message.reasoning}
             <details class="sent-payload">
               <summary>Reasoning</summary>
-              <pre class="plain sent-message-body">{message.reasoning}</pre>
+              <pre class="plain sent-message-body reasoning-body">{message.reasoning}</pre>
             </details>
           {/if}
           {#if message.sentRequests?.length}
@@ -347,7 +400,7 @@
         <div class="row assistant">
           <details class="sent-payload" open>
             <summary>Reasoning…</summary>
-            <pre class="plain sent-message-body">{state.streamingReasoning}</pre>
+            <pre class="plain sent-message-body reasoning-body">{state.streamingReasoning}</pre>
           </details>
         </div>
       {/if}
@@ -504,24 +557,6 @@
         </select>
       {/if}
     </section>
-    <div class="chips">
-      <div class="segmented" role="group" aria-label="Chat context">
-        {#each contexts as [value, label]}
-          <button aria-pressed={enabled(value)} class:active={enabled(value)}
-            onclick={() => session.toggleContext(value)}>{label}</button>
-        {/each}
-      </div>
-      {#if state.contextMode === "none"}<span class="muted">No new vault context</span>{/if}
-      {#if state.skillId}
-        {@const activeSkill = state.skills.find(item => item.id === state.skillId)}
-        {#if activeSkill}
-          <button class="active-skill" title="Clear selected skill" onclick={() => session.setSkill("")}>
-            /{skillCommand(activeSkill)} ✕
-          </button>
-        {/if}
-      {/if}
-      <button class="skills-btn" title="Manage and register skills" onclick={() => owner.plugin.openSkills()}>Skills</button>
-    </div>
     <div class="composer">
       {#if slashMatches.length}
         <div class="slash-menu" role="listbox" aria-label="Skill slash commands">
@@ -560,11 +595,41 @@
       {/if}
       <textarea rows="1" aria-label="Chat message" placeholder="Message your vault… (type / for skills)" maxlength={MESSAGE_LIMIT} bind:value={draft} onpaste={onPaste} onkeydown={onKey} bind:this={input}></textarea>
       <div class="actions">
-        <span class="character-count">{draft.length} / {MESSAGE_LIMIT}</span>
-        <button class="send" disabled={submitting || state.loading || state.storageError || (!draft.trim() && !attachments.length) || attachments.some(item => !item.path)} onclick={submit}>{state.busy || state.queue.length ? "Queue" : "Send"}</button>
+        <div class="chips">
+          <div class="segmented" role="group" aria-label="Chat context">
+            {#each contexts as [value, label]}
+              <button aria-label={label} title={label} aria-pressed={enabled(value)} class:active={enabled(value)}
+                onclick={() => session.toggleContext(value)}>
+                {#if value === "active"}
+                  <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                    <path d="M14 2v6h6M8 13h8M8 17h8" />
+                  </svg>
+                {:else}
+                  <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                    <path d="M3 10h18" />
+                  </svg>
+                {/if}
+                <span class="context-label">{label}</span>
+              </button>
+            {/each}
+          </div>
+          {#if state.skillId}
+            {@const activeSkill = state.skills.find(item => item.id === state.skillId)}
+            {#if activeSkill}
+              <button class="active-skill" title="Clear selected skill" onclick={() => session.setSkill("")}>
+                /{skillCommand(activeSkill)} ✕
+              </button>
+            {/if}
+          {/if}
+        </div>
+        <div class="send-actions">
+          <span class="character-count">{draft.length} / {MESSAGE_LIMIT}</span>
+          <button class="send" disabled={submitting || state.loading || state.storageError || (!draft.trim() && !attachments.length) || attachments.some(item => !item.path)} onclick={submit}>{state.busy || state.queue.length ? "Queue" : "Send"}</button>
+        </div>
       </div>
     </div>
-    {#if advice}<p class="advice">{advice}</p>{/if}
   </footer>
   </div>
 </div>
@@ -595,10 +660,14 @@
 
   .tool-activity-mode { background: transparent; box-shadow: none; border: none; height: auto; padding: 4px 6px;
     color: var(--text-muted); font-size: var(--font-ui-smaller); cursor: pointer; }
-  .tool-activity { align-self: center; max-width: 94%; color: var(--text-muted); font-size: var(--font-ui-small);
+  .tool-activity { align-self: flex-start; max-width: 94%; color: var(--text-muted); font-size: var(--font-ui-small);
     border: 1px solid var(--background-modifier-border); border-radius: 8px; padding: 5px 8px; }
-  .tool-activity summary { cursor: pointer; }
-  .tool-activity div { padding-top: 4px; }
+  .tool-activity summary { cursor: pointer; overflow-wrap: anywhere; }
+  .tool-status { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--background-modifier-border); border-radius: 999px; }
+  .tool-status.success { color: var(--text-success); }
+  .tool-status.failed, .tool-status.denied { color: var(--text-error); }
+  .tool-argument { display: block; padding: 3px 0 0 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .tool-decision { padding: 4px 0 0 16px; overflow-wrap: anywhere; }
 
   .transcript { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 12px 4px; }
   .empty { margin: auto; text-align: center; max-width: 260px; color: var(--text-muted); }
@@ -614,6 +683,8 @@
   .bubble.assistant { background: var(--background-secondary); border-bottom-left-radius: 4px; }
   .bubble.error { background: var(--background-modifier-error); color: var(--text-on-accent); border-bottom-left-radius: 4px; }
   .bubble.notice { color: var(--text-muted); font-size: var(--font-ui-small); }
+  .row.privacy-notice { background: transparent; padding: 0; }
+  .privacy-notice .bubble.notice { padding: 4px 8px; background: var(--background-secondary); }
   .plain { white-space: pre-wrap; }
   .external-args { overflow-wrap: anywhere; max-height: 20em; overflow-y: auto; }
   .sensitive-matches { list-style: none; padding-left: 0; }
@@ -632,6 +703,7 @@
   .sent-message { padding: 3px 6px; border: 1px solid var(--background-modifier-border); border-radius: 6px; background: var(--background-secondary); }
   .sent-message > summary { cursor: pointer; color: var(--text-normal); }
   .sent-message-body { margin: 4px 0 0; max-height: 16em; overflow: auto; overflow-wrap: anywhere; user-select: text; font-size: var(--font-ui-smaller); }
+  .reasoning-body { max-height: 8em; }
   .scope-row { display: flex; flex-wrap: wrap; gap: 10px; margin: 6px 0; font-size: var(--font-ui-smaller); }
   .scope-row label, .default-check { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
   .default-check { display: flex; margin: 6px 0; font-size: var(--font-ui-smaller); }
@@ -656,7 +728,8 @@
     background: var(--background-secondary); box-shadow: none; color: var(--text-muted); font-size: var(--font-ui-smaller); }
   .stat-button:hover, .stat-button:focus-visible { color: var(--text-normal); border-color: var(--interactive-accent); }
   .stat-button.cost { min-width: 28px; color: var(--text-accent); font-variant-numeric: tabular-nums; }
-  .model-select { margin-left: auto; height: 28px; padding: 0 24px 0 10px; max-width: 220px;
+  .model-select { margin-left: auto; height: 28px; padding: 0 24px 0 10px; min-width: 0; max-width: 220px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     border: 1px solid var(--background-modifier-border); border-radius: 999px;
     background-color: var(--background-secondary); color: var(--text-normal); font-size: var(--font-ui-smaller); }
   .model-select:hover, .model-select:focus-visible { border-color: var(--interactive-accent); }
@@ -667,14 +740,16 @@
   .stat-tooltip strong { color: var(--text-normal); }
   .stat:hover .stat-tooltip, .stat:focus-within .stat-tooltip { display: flex; }
   .usage-tracker:has(.stat:hover) .stat:not(:hover) .stat-tooltip { display: none; }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .chips { display: flex; flex: 1 1 auto; flex-wrap: wrap; gap: 6px; align-items: center; }
   .segmented { display: inline-flex; background: var(--background-secondary); border-radius: 8px; padding: 2px; }
-  .segmented button { background: transparent; box-shadow: none; border: none; height: auto; padding: 3px 9px; font-size: var(--font-ui-smaller); color: var(--text-muted); border-radius: 6px; cursor: pointer; }
+  .segmented button { display: inline-flex; align-items: center; gap: 4px; background: transparent; box-shadow: none; border: none; height: auto; padding: 3px 9px; font-size: var(--font-ui-smaller); color: var(--text-muted); border-radius: 6px; cursor: pointer; white-space: nowrap; }
   .segmented button.active { background: var(--color-green, #4caf50); color: var(--text-on-accent); box-shadow: var(--shadow-s); }
-  .skills-btn, .active-skill { height: auto; padding: 3px 9px; font-size: var(--font-ui-smaller); }
-  .skills-btn { margin-left: auto; }
+  .active-skill { height: auto; padding: 3px 9px; font-size: var(--font-ui-smaller); }
   .active-skill { color: var(--text-accent); border: 1px solid currentColor; }
-  .composer { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--background-modifier-border); border-radius: 12px; background: var(--background-primary); }
+  .composer { container: composer / inline-size; position: relative; display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--background-modifier-border); border-radius: 12px; background: var(--background-primary); }
+  @container composer (max-width: 400px) {
+    .context-label { display: none; }
+  }
   .slash-menu { position: absolute; bottom: calc(100% + 6px); left: 0; right: 0; z-index: 20; max-height: 220px; overflow-y: auto;
     display: flex; flex-direction: column; gap: 2px; padding: 4px;
     background: var(--background-primary); border: 1px solid var(--background-modifier-border); border-radius: 8px; box-shadow: var(--shadow-s); }
@@ -687,7 +762,8 @@
   .composer:focus-within { border-color: var(--interactive-accent); box-shadow: 0 0 0 2px var(--background-modifier-active-hover, transparent); }
   textarea { width: 100%; resize: none; border: none; background: transparent; box-shadow: none; padding: 2px 4px; max-height: 200px; }
   textarea:focus { box-shadow: none; }
-  .actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .send-actions { display: flex; margin-left: auto; align-items: center; gap: 8px; }
   .character-count { color: var(--text-muted); font-size: var(--font-ui-smaller); }
   .attachment { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--font-ui-smaller); }
   .attachment span { flex: 1; overflow-wrap: anywhere; }
@@ -695,7 +771,6 @@
   .attachment-notice { color: var(--text-muted); font-size: var(--font-ui-smaller); }
   .send { background: var(--interactive-accent); color: var(--text-on-accent); }
   .send:disabled { opacity: 0.5; }
-  .advice { margin: 0; color: var(--text-faint); font-size: var(--font-ui-smaller); }
 
   @keyframes pulse { 50% { opacity: 0.35; } }
   @keyframes bounce { 0%, 80%, 100% { transform: translateY(0); opacity: 0.4; } 40% { transform: translateY(-4px); opacity: 1; } }

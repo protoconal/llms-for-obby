@@ -81,6 +81,10 @@ Enter a literal phrase in the chat input and choose **Search vault text** for a 
 
 Open **Sessions** at the top of chat, or use **Open LLM chat sessions**, to create, open, rename or delete conversations. Each chat has its own conversation, queue and usage totals. Switching chats does not stop a running request in another chat.
 
+Use **Branch** on a completed response to start an independent chat from that point, or **Branch conversation** in the conversation menu to branch from the latest completed conversation. Save the original and finish or remove queued work first. Older chats without recorded turn boundaries support branching from their latest completed conversation only. A branch starts with an empty queue, new usage totals and no session-specific tool or privacy approvals; linked attachment notes are shared, not copied. The branch is saved as a session immediately and gets its own archive when saved or continued.
+
+The branch rebuilds model history from the full messages up to the chosen response rather than reusing a summary that might include later turns. Its context may therefore differ from the original chat's compacted context and may need compaction before the next request.
+
 Messages can be queued while a response is in progress. A chat's queue runs in order. A failure pauses the queue until the failed item is retried or removed.
 
 The message box accepts up to 25,000 UTF-16 code units. A paste that exceeds the limit is saved as a Markdown note in `LLM Chat Attachments/`. The note is indexed before the message is sent, and vault retrieval is enabled for that message. The model receives the note path and can request bounded reads with the existing approval controls.
@@ -90,12 +94,17 @@ Responses over 25,000 UTF-16 code units are saved to the attachment folder and l
 The chat header shows compact context and cost indicators. **Last chat request** reports provider-reported prompt tokens or an estimated UTF-8 byte count when token usage is unavailable. Provider-reported usage and cost are accumulated for chat and compaction requests, but not embeddings.
 
 Tool activity can be shown, collapsed to a details row or hidden. The display mode applies only to the current chat panel session.
+Tool-call notices show the approval and scope separately from the execution status. A successful status means the handler returned without an error; older or interrupted calls may have an unknown status.
 
 ## Archives
 
 Successful chat turns are saved as JSON in `LLM Chat Archives/`, including the full transcript and compacted context needed to continue. **Restore archive** opens a picker. **Clear conversation** starts a new chat without deleting the archive.
 
 Use **Export chat to Markdown** in the chat header menu to create a readable note in `LLM Chat Archives/`. Each export creates a new file and is not a restorable JSON archive.
+
+**Export full context (encrypted 7z)** creates a password-protected archive in the same folder. It includes the chat state, tool notices, available provider requests and responses, reasoning and attachment snapshots; configured API keys are not deliberately included, but secrets present in chat content can be. The archive encrypts filenames as well as contents. Keep the password safe: it cannot be recovered.
+
+Extra request details and attachment snapshots are held only in memory until export. They are lost on restart, and old chats cannot recover details that were never captured. The export warns when earlier details are unavailable. **Import full context (encrypted 7z)** creates a new chat without enabling archived permissions or automatically rerunning queued work. Imported chat data and attachments are stored unencrypted in the vault; attachments are restored to their original `LLM Chat Attachments/` paths only if absent or identical. Conflicting versions stop the import. Request traces and reasoning are restored in memory and disappear again after restart.
 
 The archive folder, including Markdown files and subfolders, is excluded from indexing and full-text search. Archive JSON files are unencrypted and may contain sensitive prompts and responses. Protect or delete them accordingly.
 
@@ -114,3 +123,4 @@ The panel provides local keyword guidance for embedding, coding, reasoning, visi
 A skill is reusable instructions plus a context mode (`active`, `retrieval` or `none`). Built-ins include Summarize note, Extract action items and Find related notes.
 
 Add Markdown skills in `<vault>/LLM Skills/` or `<vault>/.obsidian/plugins/llms-for-obsidian/skills/`. The file name is the skill name and the body is the instruction. Optional front matter supports `description:` and `context:`. Run one with **Run skill** or select it in the chat panel.
+Open **Skills** from the chat's conversation actions menu to manage skills.

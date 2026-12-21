@@ -79,6 +79,8 @@
  * @property {(usage: object) => Promise<void>|void} [onCompactionUsage] Like onUsage, for the summary requests made by automatic compaction.
  * @property {(event: {action: "block"|"redact", entries: {action: string, path: string, ruleId: string, ruleName: string}[]}) => Promise<void>|void} [onSensitiveContentAutoAction] A note's default action was applied without asking.
  * @property {(decision: {toolName: string, policy: string, allowed: boolean, scope?: string, args?: object|string}) => Promise<void>|void} [onToolPolicyDecision]
+ * @property {(result: {status: "success"|"failed"|"denied"}) => Promise<void>|void} [onToolResult] Reports the outcome of the latest tool decision.
+ * @property {(event: object) => Promise<void>|void} [onContextEvent] Receives sensitive request, response and tool data for in-memory full-context export.
  */
 
 /**

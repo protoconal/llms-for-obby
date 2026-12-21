@@ -1,8 +1,11 @@
 <script>
   import { untrack } from "svelte";
+  import { Notice } from "obsidian";
   import ChatPanel from "./ChatPanel.svelte";
+  import { promptFullContext } from "./FullContextModal";
+  import { exportFullContext, importFullContext } from "../session/full-context-service";
 
-  let { manager, app, owner, recommendModel } = $props();
+  let { manager, app, owner } = $props();
   let state = $state(snapshot());
   let drafts = $state(untrack(() => Object.fromEntries(manager.items.map(item => [item.id, ""]))));
   let attachments = $state(untrack(() => Object.fromEntries(manager.items.map(item => [item.id, []]))));
@@ -38,6 +41,21 @@
     try { await owner.plugin.openChatSessions(); }
     catch (error) { launchError = error.message; }
   }
+
+  async function exportContext(session, name) {
+    const choice = await promptFullContext(app, "export", session.fullContextGap);
+    if (!choice) return;
+    const file = await exportFullContext(session, name, choice.password);
+    new Notice(`Encrypted chat context exported to ${file.path}`);
+  }
+
+  async function importContext() {
+    const choice = await promptFullContext(app, "import");
+    if (!choice) return;
+    if (choice.file.size > 64 * 1024 * 1024) throw new Error("Archive exceeds the 64 MiB limit.");
+    await importFullContext(manager, owner.plugin, new Uint8Array(await choice.file.arrayBuffer()), choice.password);
+    new Notice("Encrypted chat context imported as a new chat.");
+  }
 </script>
 
 <div class="session-manager">
@@ -60,7 +78,9 @@
     {#each state.items as item (item.id)}
       {#if item.id === state.currentId && current}
         <div class="session-chat">
-          <ChatPanel session={current} {app} {owner} {recommendModel} bind:draft={drafts[item.id]} bind:attachments={attachments[item.id]} />
+          <ChatPanel session={current} {app} {owner} onBranch={turnId => manager.branch(item.id, turnId)}
+            onFullExport={() => exportContext(current, item.name)} onFullImport={importContext}
+            bind:draft={drafts[item.id]} bind:attachments={attachments[item.id]} />
         </div>
       {/if}
     {/each}

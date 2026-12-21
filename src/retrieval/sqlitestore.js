@@ -16,7 +16,8 @@ function vectorJSON(vector) {
       !vector.some(n => Math.abs(n) >= 1.401298464e-45)) {
     throw new Error("SQLite vectors must contain finite, non-zero float32 values.");
   }
-  return JSON.stringify(vector);
+  // Nine significant digits round-trip every float32, and are about 40% shorter than the full double text.
+  return JSON.stringify(vector.map(n => Number(n.toPrecision(9))));
 }
 
 // vectorJSON only emits finite numbers, so its output is safe to embed as a plain SQL string literal.
@@ -115,10 +116,13 @@ class SQLiteStore {
   async upsert(chunks, vectors) {
     if (!chunks.length) return;
     if (chunks.length !== vectors.length) throw new Error("Chunk and vector counts do not match.");
-    const encoded = vectors.map(vectorLiteral);
     const dimensions = vectors[0].length;
     if (vectors.some(v => v.length !== dimensions)) throw new Error("Embedding dimensions do not match.");
-    const rows = chunks.map((c, i) => `(${this.collection},${sqlText(c.id)},${sqlText(c.path)},${sqlText(c.text)},vec_f32(${encoded[i]}))`).join(",");
+    // One statement keeps the file's upsert atomic; build it row by row so no per-vector array is held beside it.
+    let rows = "";
+    chunks.forEach((c, i) => {
+      rows += `${i ? "," : ""}(${this.collection},${sqlText(c.id)},${sqlText(c.path)},${sqlText(c.text)},vec_f32(${vectorLiteral(vectors[i])}))`;
+    });
     await this.execute(`
       BEGIN IMMEDIATE;
       INSERT INTO collections(name,signature,dimensions) VALUES(${this.collection},${this.signature},${dimensions}) ON CONFLICT(name) DO NOTHING;

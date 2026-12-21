@@ -13,6 +13,7 @@
     onResetAllNotePiiActions
   } = $props();
 
+  const panelId = $props.id();
   let selectedNote = $state("");
   let configureOpen = $state(false);
   let configureEl = $state(null);
@@ -126,16 +127,16 @@
 <Drawer title="Privacy scanner decisions" bind:open {onToggle} bodyGap="8px">
   {#snippet pills()}
     {#if summary?.noteCount}
-      <span class="pill">{summary.noteCount} note{summary.noteCount === 1 ? "" : "s"}</span>
-      {#if summary.counts.allow}<span class="pill allow">Allow {summary.counts.allow}</span>{/if}
-      {#if summary.counts.redact}<span class="pill override">Redact {summary.counts.redact}</span>{/if}
-      {#if summary.counts.block}<span class="pill deny">Block {summary.counts.block}</span>{/if}
+      <span class="pill" title="{summary.noteCount} notes"><span class="pill-icon" aria-hidden="true">▤ </span>{summary.noteCount}<span class="pill-label">{" "}note{summary.noteCount === 1 ? "" : "s"}</span></span>
+      {#if summary.counts.allow}<span class="pill allow" title="Allow {summary.counts.allow}"><span class="pill-label">Allow{" "}</span><span class="pill-icon" aria-hidden="true">✓ </span>{summary.counts.allow}</span>{/if}
+      {#if summary.counts.redact}<span class="pill override" title="Redact {summary.counts.redact}"><span class="pill-label">Redact{" "}</span><span class="pill-icon" aria-hidden="true">▧ </span>{summary.counts.redact}</span>{/if}
+      {#if summary.counts.block}<span class="pill deny" title="Block {summary.counts.block}"><span class="pill-label">Block{" "}</span><span class="pill-icon" aria-hidden="true">× </span>{summary.counts.block}</span>{/if}
     {:else}
-      <span class="pill">None</span>
+      <span class="pill" title="None"><span class="pill-label">None</span><span class="pill-icon" aria-hidden="true">0</span></span>
     {/if}
   {/snippet}
   {#snippet openPills()}
-    {#if summary?.noteCount}<span class="pill">{summary.noteCount} note{summary.noteCount === 1 ? "" : "s"}</span>{/if}
+    {#if summary?.noteCount}<span class="pill" title="{summary.noteCount} notes"><span class="pill-icon" aria-hidden="true">▤ </span>{summary.noteCount}<span class="pill-label">{" "}note{summary.noteCount === 1 ? "" : "s"}</span></span>{/if}
   {/snippet}
   {#snippet children()}
 <div class="overview-card">
@@ -149,13 +150,6 @@
             <span class="pill">{summary.ruleCount} rule{summary.ruleCount === 1 ? "" : "s"} across {summary.noteCount} note{summary.noteCount === 1 ? "" : "s"}</span>
           </div>
         </div>
-        {#if summary.ruleCount > 0}
-          <div class="overview-controls">
-            <button type="button" class="reset-all-btn" onclick={onResetAllNotePiiActions}>
-              Reset all note defaults ({summary.ruleCount})
-            </button>
-          </div>
-        {/if}
         <p class="muted">
           Per-note privacy defaults are remembered across restarts for this chat session. Allow defaults automatically reset if the note is modified.
         </p>
@@ -164,7 +158,14 @@
       <div class="saved-notes-card">
         <div class="section-heading">
           <strong>Configured decisions</strong>
-          <span class="muted">{summary.notes.length} note{summary.notes.length === 1 ? "" : "s"}</span>
+          <div class="section-heading-controls">
+            <span class="muted">{summary.notes.length} note{summary.notes.length === 1 ? "" : "s"}</span>
+            {#if summary.ruleCount > 0}
+              <button type="button" class="reset-all-btn" onclick={onResetAllNotePiiActions}>
+                Reset all note defaults ({summary.ruleCount})
+              </button>
+            {/if}
+          </div>
         </div>
         {#if summary.notes.length}
           <div class="note-list">
@@ -470,12 +471,6 @@
   .overview-label {
     color: var(--text-muted);
   }
-  .overview-controls {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    align-items: center;
-  }
   .overview-card p {
     margin: 0;
   }
@@ -484,6 +479,9 @@
     flex: none;
     display: flex;
     flex-direction: column;
+    box-sizing: border-box;
+    max-height: 80vh;
+    overflow-y: auto;
     gap: 8px;
     padding: 8px 10px;
     border: 1px solid var(--background-modifier-border);
@@ -498,9 +496,16 @@
     display: flex;
     align-items: baseline;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: 8px;
     padding-top: 2px;
     font-size: var(--font-ui-small);
+  }
+  .section-heading-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
   }
   .configure-card {
     flex: none;

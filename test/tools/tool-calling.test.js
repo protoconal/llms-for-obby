@@ -35,6 +35,7 @@ test("chat executes multiple search rounds and sends results using tool call IDs
   const answer = await client.chat([{ role: "user", content: "question" }], {
     searchVault: async query => { queries.push(query); return `excerpt: ${query}`; }
   });
+
   assert.equal(answer, "answer");
   assert.deepEqual(queries, ["first", "second", "third"]);
   const second = JSON.parse(requests[1].body);
@@ -44,6 +45,35 @@ test("chat executes multiple search rounds and sends results using tool call IDs
     { role: "tool", tool_call_id: "b", content: "excerpt: second" }
   ]);
   assert.equal(JSON.parse(requests[2].body).messages.at(-1).tool_call_id, "c");
+});
+
+test("tool result observer distinguishes success, denial and execution failure", async t => {
+  quiet(t);
+  const results = [];
+  respond = () => requests.length === 1
+    ? ok({ role: "assistant", tool_calls: [call("first", "first"), call("second", "second")] })
+    : ok({ role: "assistant", content: "done" });
+  const client = new ModelClient(settings);
+  await client.chat([], { searchVault: async () => "result", onToolResult: event => results.push(event.status) });
+  assert.deepEqual(results, ["success", "success"]);
+
+  requests.length = 0;
+  results.length = 0;
+  respond = () => requests.length === 1
+    ? ok({ role: "assistant", tool_calls: [call("denied", "query")] })
+    : ok({ role: "assistant", content: "done" });
+  await new ModelClient({ ...settings, toolPolicies: { vault_embeddings_search: "deny" } }).chat([], {
+    searchVault: async () => "not called", onToolResult: event => results.push(event.status)
+  });
+  assert.deepEqual(results, ["denied"]);
+
+  requests.length = 0;
+  results.length = 0;
+  await assert.rejects(client.chat([], {
+    searchVault: async () => { throw new Error("search failed"); },
+    onToolResult: event => results.push(event.status)
+  }), /search failed/);
+  assert.deepEqual(results, ["failed"]);
 });
 
 test("chat exposes separate filename, directory listing, Obsidian text, embedding and bounded file-read tools", async t => {
@@ -375,6 +405,7 @@ test("PII approval separately checks tool arguments and results before the next 
 test("redacting PII replaces matches before sending and reports the redacted payload to onRequestSent", async t => {
   quiet(t);
   const sent = [];
+  const contextEvents = [];
   respond = () => ok({ role: "assistant", content: "safe reply" });
   const client = new ModelClient({ ...settings, piiScanEnabled: true, piiRules: [{
     id: "email", name: "Email address", pattern: String.raw`(?i)\b\S+@\S+\.\S+\b`, targets: ["all_vault_content"]
@@ -382,7 +413,8 @@ test("redacting PII replaces matches before sending and reports the redacted pay
   const original = [{ role: "user", content: "Email me at secret@example.com please." }];
   assert.equal(await client.chat(original, {
     onSensitiveContent: () => ({ action: "redact" }),
-    onRequestSent: payload => sent.push(payload)
+    onRequestSent: payload => sent.push(payload),
+    onContextEvent: event => contextEvents.push(event)
   }), "safe reply");
   assert.equal(requests.length, 1);
   assert.equal(JSON.parse(requests[0].body).messages[0].content, "Email me at [REDACTED: Email address] please.");
@@ -390,6 +422,10 @@ test("redacting PII replaces matches before sending and reports the redacted pay
   assert.equal(sent.length, 1);
   assert.equal(sent[0].model, settings.chatModel);
   assert.equal(sent[0].messages[0].content, "Email me at [REDACTED: Email address] please.");
+  assert.equal(contextEvents[0].type, "request");
+  assert.equal(contextEvents[0].payload.messages[0].content, "Email me at [REDACTED: Email address] please.");
+  assert.equal(contextEvents[1].type, "response");
+  assert.equal(JSON.stringify(contextEvents).includes("secret@example.com"), false);
 });
 
 test("note privacy defaults auto-block or auto-redact attributed files and session tool policies override Ask", async t => {

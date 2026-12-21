@@ -1,5 +1,6 @@
 const { pluginDataPath } = require("../../shared/plugin-paths");
 const { SnapshotFile } = require("../../shared/snapshot-file");
+const { ChatQueueStore } = require("./chat-queue-store");
 
 function invalidList(record) {
   return !Array.isArray(record.items) || !record.items.length ||
@@ -12,6 +13,8 @@ function invalidList(record) {
 
 class ChatSessionManager {
   constructor(vault, pluginId, createSession) {
+    this.vault = vault;
+    this.pluginId = pluginId;
     this.adapter = vault.adapter;
     this.snapshots = new SnapshotFile(vault.adapter, pluginDataPath(vault, pluginId, "chat-sessions"), {
       label: "Chat session list",
@@ -91,6 +94,81 @@ class ChatSessionManager {
       this.getSession(id);
       this.emit();
     });
+  }
+  branch(sourceId, turnId = null) {
+    return this.run(async () => {
+      const sourceItem = this.items.find(item => item.id === sourceId);
+      if (!sourceItem) throw new Error("Chat session not found.");
+      const source = this.getSession(sourceId);
+      await source.ready;
+      const state = await source.exclusive(() => source.branchState(turnId));
+      await this.publishState(state, `${sourceItem.name.slice(0, 91)} (branch)`);
+    });
+  }
+  importFullContext(data) {
+    return this.run(async () => {
+      const session = await this.publishState(data.state, `${(data.name || "Chat").slice(0, 91)} (import)`, "Import");
+      session.fullContextEvents = data.events;
+      session.fullContextGap = data.earlierContextUnavailable;
+      for (const trace of data.displayTraces) {
+        const message = session.transcript[trace.index];
+        if (trace.requests.length) session.requestTraces.set(message, trace.requests);
+        if (trace.reasoning) session.reasoningTraces.set(message, trace.reasoning);
+      }
+      session.emit();
+    });
+  }
+  async publishState(state, name, kind = "Branch") {
+      let id, store;
+      do {
+        id = `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+        store = new ChatQueueStore(this.vault, this.pluginId, id);
+      } while (this.items.some(item => item.id === id) ||
+        (await Promise.all(store.snapshots.paths().map(path => this.adapter.exists(path)))).some(Boolean));
+      const item = { id, name };
+      const items = [...this.items, item];
+      try {
+        await store.save(state);
+      } catch (error) {
+        if (typeof this.adapter.remove !== "function") {
+          throw new Error(`${kind} could not be saved: ${error.message}. Unlisted ${kind.toLowerCase()} snapshots may remain.`, { cause: error });
+        }
+        try { await store.remove(); }
+        catch (cleanup) {
+          throw new Error(`${kind} could not be saved: ${error.message}. Snapshot cleanup failed: ${cleanup.message}`, { cause: cleanup });
+        }
+        throw error;
+      }
+      try {
+        await this.save(items, id);
+      } catch (error) {
+        let record;
+        try { record = await this.snapshots.load(value => !invalidList(value)); }
+        catch (readError) {
+          throw new Error(`${kind} list could not be saved: ${error.message}. Its state was retained because the list could not be checked: ${readError.message}`, { cause: readError });
+        }
+        if (record?.items.some(entry => entry.id === id)) {
+          this.items = record.items;
+          this.currentId = record.currentId;
+          this.getSession(id);
+          this.emit();
+          throw new Error(`${kind} list write reported an error, but the ${kind.toLowerCase()} is present: ${error.message}`, { cause: error });
+        }
+        if (typeof this.adapter.remove !== "function") {
+          throw new Error(`${kind} could not be saved: ${error.message}. Unlisted ${kind.toLowerCase()} snapshots remain.`, { cause: error });
+        }
+        try { await store.remove(); }
+        catch (cleanup) {
+          throw new Error(`${kind} could not be saved: ${error.message}. Snapshot cleanup failed: ${cleanup.message}`, { cause: cleanup });
+        }
+        throw error;
+      }
+      this.items = items;
+      this.currentId = id;
+      const branch = this.getSession(id);
+      await branch.ready;
+      this.emit();
+      return branch;
   }
   switchTo(id) {
     return this.run(async () => {

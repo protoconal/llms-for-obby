@@ -39,7 +39,7 @@ Official sqlite-vec npm packages support Linux and macOS x64/arm64 and Windows x
 
 Release zips contain `bin-checksums.json`, which lists the SHA-256 of `bin/sqlite3` (or `.exe`) and `bin/vec0.*`. The release's `main.js` embeds the hash of each platform's manifest, so a planted binary cannot be paired with a replaced manifest. Before the plugin runs or loads one of these files it checks the hash and refuses to continue on a mismatch, an unlisted file or a missing manifest. A `bin/` binary with no manifest at all (a build from source or a manual install) is not trusted: the `sqlite3` on `PATH` and the npm-installed sqlite-vec are used instead. Searching is an exact scan over all chunks (`vec_distance_cosine`, no `vec0` index), which is fast for typical vaults; moving to an indexed `vec0` table would need a schema migration and is not done yet.
 
-To verify a download yourself, run `sha256sum -c SHA256SUMS` next to the zips and `gh attestation verify <zip> --repo protoconal/llms-for-obsidian`. See [Development](development.md#releasing) for how releases are built and published.
+To verify a download yourself, run `sha256sum -c SHA256SUMS` next to the release assets and `gh attestation verify <file> --repo protoconal/llms-for-obsidian`. See [Development](development.md#releasing-to-the-community-directory) for how releases are built and published. An extension from your own `npm ci` is not covered by the release checksums (it is only checked if the manifest lists it), so treat the plugin folder's `node_modules` as trusted code.
 
 ## Incremental and scheduled indexing
 

@@ -20,7 +20,7 @@ binaries the plugin runs.
 - Keys are sent only over HTTPS or to loopback hosts, and authenticated streaming requests refuse redirects.
 - Release builds verify `sqlite3` and the sqlite-vec extension against SHA-256 hashes before running or loading them.
   Releases are created as drafts with `SHA256SUMS` and build provenance, and published only after verification.
-  See [Storage](docs/storage.md#binary-verification) and [Development](docs/development.md#releasing).
+  See [Storage](docs/storage.md#binary-verification) and [Development](docs/development.md#releasing-to-the-community-directory).
 - Local and "private" mean the loopback hosts `localhost`, `127.0.0.1` and `[::1]` everywhere; LAN addresses are
   treated as remote.
 

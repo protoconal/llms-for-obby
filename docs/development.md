@@ -15,7 +15,7 @@ The source modules are in `src/`. `npm run build` runs esbuild with Svelte for t
 
 ## Releasing to the Community directory
 
-The plugin `id` (`llms-for-obby`) must not contain "obsidian", and `scripts/check-manifest.js` enforces the other manifest rules (description, `isDesktopOnly`, `versions.json`). Tag a release with the bare manifest version, for example `0.2.0`, with no `v` prefix: the installer downloads the release whose tag equals `manifest.json`'s `version`. Pushing such a tag runs the `bundle` workflow, which builds each platform's SQLite add-on payload, then builds one `main.js` embedding every platform's `bin-checksums.json` hash (`LLMS_BIN_MANIFEST_HASHES`) and creates a draft release. The draft holds `main.js`, `manifest.json`, `styles.css`, one complete zip per platform (`scripts/package-release.js`), `SHA256SUMS` and attestations. Run `publish-release` with the tag to verify and publish it.
+The plugin `id` (`llms-for-obby`) must not contain "obsidian", and `scripts/check-manifest.js` enforces the other manifest rules (description, `isDesktopOnly`, `versions.json`). Tag a release with the bare manifest version, for example `0.2.0`, with no `v` prefix: the installer downloads the release whose tag equals `manifest.json`'s `version`. Pushing such a tag runs the `bundle` workflow, which builds each platform's SQLite add-on payload, then builds one `main.js` embedding every platform's `bin-checksums.json` hash (`LLMS_BIN_MANIFEST_HASHES`) and creates a draft release. The draft holds `main.js`, `manifest.json`, `styles.css`, one complete zip per platform (`scripts/package-release.js`), `SHA256SUMS` and attestations. Run `publish-release` with the tag to verify and publish it: it re-checks the versions and manifest, requires the release to still be a draft, verifies `SHA256SUMS` and every asset's attestation, and only then publishes. Give the `release` environment required reviewers in the repository settings to make publishing an approved step, and review the draft (try a zip in a vault) before running it. All workflow actions are pinned to full commit SHAs (a test enforces it); update the SHA and its version comment together.
 
 Community plugins may not install or update their own dependencies, so the plugin never downloads the SQLite add-on. `src/retrieval/addon-release.js` detects when the sqlite-vec extension is missing and the SQLite error then names the platform zip in this version's release for the user to unzip.
 
@@ -109,15 +109,6 @@ CI also runs CodeQL (`codeql.yml`), `npm audit --omit=dev --audit-level=high` (`
 4. Restore an archived chat.
 5. Generate a wiki page.
 6. Rename or delete a note, reindex and verify old results are gone.
-
-## Releasing
-
-Releases are built from a version tag and published in two steps, so they can be checked before launch:
-
-1. Set the same version in `manifest.json`, `package.json` and `package-lock.json`, merge, then push a tag such as `v1.2.3`. The **bundle** workflow checks the versions agree (`scripts/check-release-version.js`), lints, tests, builds each platform bundle and creates a **draft** release containing the zips and a `SHA256SUMS` file, with build provenance attested by GitHub. Each platform's `main.js` is built after its binaries are collected: `scripts/write-bin-checksums.js` writes `bin-checksums.json` and the manifest hash is compiled in through `LLMS_BIN_MANIFEST_SHA256` (see `esbuild.config.mjs` and `src/retrieval/binary-integrity.js`).
-2. Review the draft (download a zip, try it in a vault), then run the **publish-release** workflow with the tag. It re-checks the versions, requires the release to still be a draft, verifies `SHA256SUMS` and every zip's attestation, and only then publishes. Give the `release` environment required reviewers in the repository settings to make this an approved step.
-
-All workflow actions are pinned to full commit SHAs (a test enforces it); update the SHA and the version comment together.
 
 ## Live OpenRouter tests
 

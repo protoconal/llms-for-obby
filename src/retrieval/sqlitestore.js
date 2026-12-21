@@ -71,7 +71,8 @@ class SQLiteStore {
           throw new Error(`sqlite-vec extension unavailable: ${first.message}. ${remedy} See setup instructions.`, { cause: first });
         }
       }
-      verifyBinary(pluginDir, extension);
+      // An extension from the user's own `npm ci` is not part of the release checksums, so it is checked only if listed.
+      verifyBinary(pluginDir, extension, { optional: true });
     }
     if (/[\r\n]/.test(extension)) throw new Error("Invalid sqlite-vec installation path.");
     return forwardSlashes(extension);

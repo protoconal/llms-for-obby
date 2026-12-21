@@ -45,6 +45,30 @@ test("a release build rejects a missing, replaced or incomplete manifest", t => 
   assert.throws(() => verifyBinary(dir, other, { expectedManifestHash: null }), /is not listed/);
 });
 
+test("an npm-installed extension is accepted without a manifest entry, but a listed one must still match", t => {
+  const dir = pluginFolder(t);
+  const vec = path.join(dir, "node_modules", "sqlite-vec-linux-x64", "vec0.so");
+  fs.mkdirSync(path.dirname(vec), { recursive: true });
+  fs.writeFileSync(vec, "extension");
+  const release = { expectedManifestHash: "0".repeat(64), optional: true };
+  // A release build with no manifest at all (manual `npm ci` install) still loads the user's own extension.
+  assert.equal(verifyBinary(dir, vec, release), "unverified");
+  assert.throws(() => verifyBinary(dir, vec, { expectedManifestHash: "0".repeat(64) }), /missing from the plugin folder/);
+
+  // A manifest that is not this build's is still rejected, and a listed file must match its hash.
+  const manifestHash = writeChecksums(dir);
+  assert.throws(() => verifyBinary(dir, vec, release), /does not match this plugin build/);
+  assert.equal(verifyBinary(dir, vec, { expectedManifestHash: manifestHash, optional: true }), "verified");
+  fs.writeFileSync(vec, "tampered");
+  assert.throws(() => verifyBinary(dir, vec, { expectedManifestHash: manifestHash, optional: true }), /failed its SHA-256 integrity check/);
+
+  // A manifest from the add-on zip lists only bin/, so the npm file is simply not covered.
+  fs.writeFileSync(path.join(dir, "bin-checksums.json"), JSON.stringify({ files: { "bin/sqlite3": sha256("binary") } }));
+  const zipOnly = sha256(fs.readFileSync(path.join(dir, "bin-checksums.json")));
+  assert.equal(verifyBinary(dir, vec, { expectedManifestHash: zipOnly, optional: true }), "unverified");
+  assert.throws(() => verifyBinary(dir, vec, { expectedManifestHash: zipOnly }), /is not listed/);
+});
+
 test("the checksum script covers bin/ and the platform sqlite-vec extension", t => {
   const dir = pluginFolder(t);
   const vec = path.join(dir, "node_modules", "sqlite-vec-linux-x64");

@@ -16,10 +16,6 @@ on:
         description: Version tag to build and draft a release for (the bare manifest version)
         required: true
         type: string
-    secrets:
-      ADDON_SIGNING_KEY:
-        description: Ed25519 private key (PKCS8 DER, base64) that signs the SQLite add-on checksum manifests
-        required: false
 permissions:
   contents: read
 env:
@@ -164,23 +160,52 @@ jobs:
             ")
           fi
           ls payload/bin
-      - name: Record and sign binary checksums
-        env:
-          ADDON_SIGNING_KEY: ${{ secrets.ADDON_SIGNING_KEY }}
+      - name: Record binary checksums
         run: |
-          # The manifest is signed so the plugin can trust it without any release data compiled into main.js; a release
-          # (RELEASE_TAG set) must be signed with the key matching src/retrieval/addon-public-key.js.
-          flags=""
-          if [ -n "$RELEASE_TAG" ]; then flags="--require-signature"; fi
-          hash="$(node scripts/write-bin-checksums.js payload $flags)"
+          # Unsigned here: the `sign` job signs release manifests, so the signing key never reaches a job that installs
+          # dependencies or builds native code.
+          hash="$(node scripts/write-bin-checksums.js payload)"
           echo "${{ matrix.name }} bin-checksums.json sha256: $hash" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: addon-${{ matrix.name }}
           path: payload
-  release:
+  sign:
+    # The add-on signing key is a secret of the `release` environment (protect it with required reviewers), so only an
+    # approved release run can use it. This job installs no dependencies and runs only Node built-ins: it regenerates
+    # each add-on's checksum manifest from the built payload (identical to the unsigned one) and signs it with the key
+    # matching src/retrieval/addon-public-key.js.
     if: inputs.tag || startsWith(github.ref, 'refs/tags/')
     needs: bundle
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: addon-*
+          path: addons
+      - name: Sign the add-on checksum manifests
+        env:
+          ADDON_SIGNING_KEY: ${{ secrets.ADDON_SIGNING_KEY }}
+        run: |
+          for dir in addons/addon-*; do
+            hash="$(node scripts/write-bin-checksums.js "$dir" --require-signature)"
+            echo "${dir#addons/} signed bin-checksums.json sha256: $hash" >> "$GITHUB_STEP_SUMMARY"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: signed-addons
+          path: addons
+  release:
+    if: inputs.tag || startsWith(github.ref, 'refs/tags/')
+    needs: sign
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -197,7 +222,7 @@ jobs:
       - run: npm ci
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: addon-*
+          name: signed-addons
           path: addons
       - name: Build main.js and package the release assets
         run: |

@@ -17,6 +17,16 @@ class ChromaStore {
     const s = this.settings;
     return endpoint(s.chromaUrl, `/api/v2/tenants/${encodeURIComponent(s.chromaTenant)}/databases/${encodeURIComponent(s.chromaDatabase)}`);
   }
+  // The collection ID is cached for the store's lifetime; if the server no longer knows it (deleted or recreated
+  // collection), the next lookup fetches it again.
+  async collectionRequest(path, method, body) {
+    try { return await this.request(`${await this.collection()}${path}`, method, body); }
+    catch (error) {
+      if (error.status !== 404 || !this.collectionId) throw error;
+      this.collectionId = null;
+      return this.request(`${await this.collection()}${path}`, method, body);
+    }
+  }
   async collection() {
     if (!this.collectionId) {
       const result = await this.request(`${this.base()}/collections`, "POST",
@@ -28,13 +38,13 @@ class ChromaStore {
   }
   async upsert(chunks, vectors) {
     if (!chunks.length) return;
-    await this.request(`${await this.collection()}/upsert`, "POST", {
+    await this.collectionRequest("/upsert", "POST", {
       ids: chunks.map(c => c.id), documents: chunks.map(c => c.text),
       metadatas: chunks.map(c => ({ path: c.path })), embeddings: vectors
     });
   }
   async delete(ids) {
-    if (ids.length) await this.request(`${await this.collection()}/delete`, "POST", { ids });
+    if (ids.length) await this.collectionRequest("/delete", "POST", { ids });
   }
   async page(url, offset) {
     const result = await this.request(url, "POST", { include: ["metadatas"], limit: PAGE_SIZE, offset });
@@ -66,7 +76,7 @@ class ChromaStore {
   }
   async search(vector, limit = 5) {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw new Error("Invalid search limit.");
-    const result = await this.request(`${await this.collection()}/query`, "POST", {
+    const result = await this.collectionRequest("/query", "POST", {
       query_embeddings: [vector], n_results: limit, include: ["documents", "metadatas"]
     });
     const documents = result.documents && result.documents[0];

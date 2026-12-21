@@ -17,7 +17,9 @@
     "customizations": {
         "vscode": {
             "extensions": [
-                "svelte.svelte-vscode"
+                "svelte.svelte-vscode",
+                "ms-python.python",
+                "esbenp.prettier-vscode"
             ]
         }
     }

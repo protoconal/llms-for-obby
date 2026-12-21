@@ -304,6 +304,33 @@ test("archive paths are excluded and previously indexed chat chunks are removed"
   assert.deepEqual(await kb.search("question"), [{ path: "note.md", text: "note" }]);
 });
 
+test("search over-fetches so filtered archive results do not shrink the answer below the limit", async () => {
+  const requested = [];
+  const ranked = [
+    ...Array.from({ length: 4 }, (_, i) => ({ path: `LLM Chat Archives/${i}.md`, text: "archived" })),
+    ...Array.from({ length: 8 }, (_, i) => ({ path: `n${i}.md`, text: `note ${i}` }))
+  ];
+  const store = { search: async (vector, limit) => { requested.push(limit); return ranked.slice(0, limit); } };
+  const kb = new KnowledgeBase({}, { embed: async texts => texts.map(() => [1]) }, store);
+  assert.deepEqual((await kb.search("question")).map(result => result.path), ["n0.md", "n1.md", "n2.md", "n3.md", "n4.md"]);
+  assert.deepEqual(requested, [15]);
+  assert.equal((await kb.search("question", undefined, { limit: 2 })).length, 2);
+});
+
+test("periodic flushes back off in proportion to how long the last flush took", async t => {
+  t.mock.timers.enable({ apis: ["Date"] });
+  const files = Array.from({ length: 6 }, (_, i) => ({ path: `n${i}.md` }));
+  const vault = { getMarkdownFiles: () => files, cachedRead: async () => "text" };
+  // Each file takes a minute to embed; each flush takes ten minutes, as rewriting a very large index might.
+  const models = { embed: async texts => { t.mock.timers.tick(61_000); return texts.map(() => [1]); } };
+  let flushes = 0;
+  const store = { list: async () => [], upsert: async () => {}, delete: async () => {},
+    flush: async () => { flushes++; t.mock.timers.tick(600_000); } };
+  await new KnowledgeBase(vault, models, store).index();
+  // One periodic flush after the first file (then 200 minutes must pass), plus the final flush.
+  assert.equal(flushes, 2);
+});
+
 test("incremental index re-embeds only files whose stat changed and drops removed paths", async () => {
   const embedded = [], deleted = [];
   let files = [{ path: "a.md", stat: { mtime: 1, size: 5 } }, { path: "b.md", stat: { mtime: 1, size: 5 } }];

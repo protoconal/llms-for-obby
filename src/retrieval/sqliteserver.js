@@ -126,6 +126,9 @@ class SQLiteManager {
   list() {
     return [...this.servers.values()].map(server => server.info()).filter(info => info.running);
   }
+  isRunning(databasePath) {
+    return !!this.servers.get(databasePath)?.running;
+  }
   stopAll() {
     let stopped = 0;
     for (const server of this.servers.values()) if (server.stop()) stopped++;

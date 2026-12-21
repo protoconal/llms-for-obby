@@ -19,6 +19,20 @@ class Setting {
     callback(button);
     return this;
   }
+  addTextArea(callback) {
+    const listeners = {};
+    const area = {
+      value: "",
+      inputEl: { rows: 0, addEventListener(type, handler) { listeners[type] = handler; } },
+      blur: () => listeners.blur(),
+      setPlaceholder() { return this; },
+      setValue(value) { this.value = value; return this; },
+      getValue() { return this.value; }
+    };
+    this.textArea = area;
+    callback(area);
+    return this;
+  }
 }
 Setting.instances = [];
 
@@ -171,4 +185,15 @@ test("a colour that cannot be saved is rolled back with a notice", async () => {
   await swatch.onchange();
   assert.deepEqual(plugin.settings.piiRuleColors, { one: "#112233" });
   assert.match(notices.at(-1), /Rule colour not saved: disk full/);
+});
+
+test("the remote media host list is sanitized and saved when the field loses focus", async () => {
+  const { plugin, counts } = setup([rule("keep")]);
+  plugin.settings.remoteMediaAllowedHosts = [];
+  const area = Setting.instances.find(setting => setting.name === "Hosts loaded without review").textArea;
+  area.setValue("Upload.Wikimedia.org\nhttps://bad.test\n\nupload.wikimedia.org, cdn.example.com");
+  await area.blur();
+  assert.deepEqual(plugin.settings.remoteMediaAllowedHosts, ["upload.wikimedia.org", "cdn.example.com"]);
+  assert.equal(area.getValue(), "upload.wikimedia.org\ncdn.example.com");
+  assert.equal(counts().saves, 1);
 });

@@ -185,3 +185,34 @@
 .llms-jobs-warn, .llms-jobs-deny { --tone: var(--color-orange); color: var(--tone); background: color-mix(in srgb, var(--tone) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 45%, transparent); }
 .llms-jobs-deny { --tone: var(--color-red); }
 .llms-jobs-warn:hover, .llms-jobs-deny:hover { background: color-mix(in srgb, var(--tone) 24%, transparent); }
+
+.llms-remote-media {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  max-width: 100%;
+  font-size: var(--font-ui-small);
+  border: 1px dashed var(--background-modifier-border);
+  white-space: normal;
+  text-align: left;
+}
+
+.llms-media-review .llms-media-risk {
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border-left: 4px solid currentColor;
+  background: var(--background-secondary);
+}
+.llms-media-review .llms-media-risk.is-low { color: var(--color-green); }
+.llms-media-review .llms-media-risk.is-medium { color: var(--color-orange); }
+.llms-media-review .llms-media-risk.is-high { color: var(--color-red); font-weight: var(--font-semibold); }
+.llms-media-review .llms-media-warning { color: var(--text-warning, var(--text-error)); font-size: var(--font-ui-small); }
+.llms-media-review .llms-media-url { margin: 8px 0; padding: 8px; border: 1px solid var(--background-modifier-border); border-radius: 6px; }
+.llms-media-review .llms-media-href { margin: 0 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; font-size: var(--font-ui-small); }
+.llms-media-review .llms-media-parts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; margin: 0; font-size: var(--font-ui-small); }
+.llms-media-review .llms-media-parts dt { color: var(--text-muted); }
+.llms-media-review .llms-media-parts dd { margin: 0; font-family: var(--font-monospace); overflow-wrap: anywhere; user-select: text; }
+.llms-media-review .llms-media-signals { margin: 6px 0 0; padding-left: 18px; font-size: var(--font-ui-small); }
+.llms-media-review .llms-media-signals .is-high { color: var(--color-red); }
+.llms-media-review .llms-media-signals .is-medium { color: var(--color-orange); }

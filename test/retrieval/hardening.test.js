@@ -134,3 +134,20 @@ test("built-in index IDs and collection names that look like object internals ar
   const reloaded = localStore("proto-1.json", written.get("proto-1.json"), "__proto__");
   assert.deepEqual(await reloaded.store.search([0, 1], 1), [{ path: "b.md", text: "two" }]);
 });
+
+test("a ChromaDB store re-fetches its collection ID once when the server no longer knows it", async t => {
+  t.mock.method(console, "error", () => {});
+  let id = "old";
+  h.requests = [];
+  h.respond = options => {
+    if (options.url.endsWith("/collections")) return response({ id });
+    if (options.url.includes("/collections/old/")) return { status: 404, text: "collection not found" };
+    return response({ ids: [["new-id"]], documents: [["text"]], metadatas: [[{ path: "a.md" }]] });
+  };
+  const store = new ChromaStore(chromaSettings());
+  await store.collection();
+  id = "new";
+  assert.deepEqual(await store.search([1]), [{ text: "text", path: "a.md" }]);
+  assert.deepEqual(h.requests.map(r => new URL(r.url).pathname.split("/").slice(-2).join("/")),
+    ["d/collections", "old/query", "d/collections", "new/query"]);
+});

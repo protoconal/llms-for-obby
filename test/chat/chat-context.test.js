@@ -35,6 +35,41 @@ test("chat sends retrieved context and wiki never overwrites an existing page", 
   assert.deepEqual(created, { path: "note - Wiki 1.md", text: "generated" });
 });
 
+test("wiki generation attributes note text to its files and applies the current chat's note defaults", async () => {
+  h.requests = [];
+  h.respond = options => {
+    if (options.url.endsWith("/api/embed")) return response({ embeddings: [[1]] });
+    if (options.url.endsWith("/collections")) return response({ id: "id" });
+    if (options.url.endsWith("/query")) return response({ documents: [["write to other@example.com"]], metadatas: [[{ path: "other.md" }]] });
+    if (options.url.endsWith("/api/chat")) return response({ message: { content: "generated" } });
+    throw new Error("Unexpected request");
+  };
+  const plugin = new LLMPlugin();
+  plugin.settings = { ...DEFAULTS, vectorStore: "chroma" };
+  let active = { path: "note.md", extension: "md" };
+  plugin.app = {
+    vault: { cachedRead: async () => "mail me at me@example.com", getAbstractFileByPath: () => null, create: async () => ({}) },
+    workspace: { getActiveFile: () => active, getLeaf: () => ({ openFile: async () => {} }) }
+  };
+  const prompts = [];
+  plugin.confirmSensitiveContent = async rules => { prompts.push(rules); return true; };
+  Notice.messages = [];
+  await plugin.generateWiki();
+  assert.deepEqual(prompts.map(rules => rules.find(rule => rule.ruleId === "email-address").paths.sort()), [["note.md", "other.md"]]);
+
+  plugin.chatManager = { current: { notePiiActions: new Map([["other.md", new Map([["email-address", "block"]])]]) } };
+  prompts.length = 0;
+  h.requests = [];
+  await plugin.generateWiki();
+  assert.equal(prompts.length, 0);
+  assert.ok(!h.requests.some(r => r.url.endsWith("/api/chat")));
+  assert.match(Notice.messages.at(-1), /Wiki generation failed: Chat request blocked by default action \(Email address on other\.md\)/);
+
+  active = { path: "LLM Chat Archives/old.md", extension: "md" };
+  await plugin.generateWiki();
+  assert.match(Notice.messages.at(-1), /Open a non-archive Markdown note first/);
+});
+
 test("plugin bootstraps commands and chat session can send and clear a message", async () => {
   const plugin = new LLMPlugin();
   const commands = [];

@@ -12,7 +12,8 @@ function addonAssetName(platform = process.platform, arch = process.arch) {
   return `${PLUGIN_ID}-${platform === "win32" ? "windows" : platform}-${arch}.zip`;
 }
 
-function loadableExtension(platform) {
+// File name of the sqlite-vec loadable extension for a platform.
+function loadableExtension(platform = process.platform) {
   return `vec0.${platform === "win32" ? "dll" : platform === "darwin" ? "dylib" : "so"}`;
 }
 
@@ -38,4 +39,4 @@ function sqliteAddonStatus(pluginDir, { platform = process.platform, arch = proc
   };
 }
 
-module.exports = { RELEASE_REPOSITORY, addonAssetName, sqliteAddonStatus };
+module.exports = { RELEASE_REPOSITORY, addonAssetName, loadableExtension, sqliteAddonStatus };

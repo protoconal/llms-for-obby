@@ -61,9 +61,16 @@ function availableTools(options = {}) {
   return availableToolEntries(options).map(tool => tool.definition);
 }
 
-function chatInputEstimate(messages, options = {}) {
+const messageBytes = message => estimatedTokens(JSON.stringify(message) ?? "null");
+
+// Exactly the UTF-8 size of JSON.stringify({ messages, tools }), assembled from per-message sizes so callers that
+// already know them (`messageSize`, e.g. a cache) do not serialize the whole conversation again.
+function chatInputEstimate(messages, options = {}, messageSize = messageBytes) {
   const tools = availableTools(options);
-  return estimatedTokens(JSON.stringify({ messages, ...(tools.length && { tools }) }));
+  let total = estimatedTokens('{"messages":[]}') + Math.max(0, messages.length - 1);
+  for (const message of messages) total += messageSize(message);
+  if (tools.length) total += estimatedTokens(`,"tools":${JSON.stringify(tools)}`);
+  return total;
 }
 
 function toolArguments(call) {

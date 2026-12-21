@@ -4,17 +4,19 @@
   import QuestionPrompt from "./QuestionPrompt.svelte";
   import ToolActionsPanel from "./ToolActionsPanel.svelte";
   import NoteDefaultsPanel from "./NoteDefaultsPanel.svelte";
+  import SentRequests from "./SentRequests.svelte";
+  import ToolPermissionPrompt from "./ToolPermissionPrompt.svelte";
+  import SensitiveContentPrompt from "./SensitiveContentPrompt.svelte";
   import { MESSAGE_LIMIT } from "../session/chat-attachments";
   import { skillCommand } from "../../vault/skills";
-  import { SUBPLUGIN_SOURCE } from "../../shared/constants";
   import { usesActiveNote, usesVault } from "../session/context-mode";
-  import { MORE_MATCHES_TEXT } from "../../settings/sensitive-matches-view";
   import { ruleColor } from "../../settings/rule-colors";
-  import { readableTextColor } from "../../shared/color-contrast";
   // A rule is identified by the colour set for it under Settings > Privacy (or its deterministic default), as its circle there.
   const colorOf = rule => ruleColor(session.plugin.settings.piiRuleColors, rule.ruleId);
   import { toolNoticeDetails, compactToolArgument } from "../session/tool-display";
   import { isPrivacyNotice } from "../session/notice-kind";
+  import { renderGatedMarkdown } from "./remote-media";
+  import { remoteMediaGate } from "./remote-media-review";
 
   let { session, app, owner, onBranch, onFullExport, onFullImport, title = "LLM Chat", sessionCount = 1, onOpenSessions = null,
     draft = $bindable(""), attachments = $bindable([]) } = $props();
@@ -37,8 +39,6 @@
   let archiveError = $state("");
   let toolActivityMode = $state("collapsed");
   let privacyNoticesHidden = $state(false);
-  let permissionScope = $state("once");
-  let rememberPrivacyDefault = $state(false);
   function utf8Bytes(text) {
     return encoder.encode(text).length;
   }
@@ -83,11 +83,7 @@
   }
   // Streaming emits once per chunk; rebuild the snapshot at most once per interval.
   async function refresh() {
-    const previousPermission = state.pendingPermission;
-    const previousSensitive = state.pendingSensitiveContent;
     state = snapshot();
-    if (state.pendingPermission !== previousPermission) permissionScope = "once";
-    if (state.pendingSensitiveContent !== previousSensitive) rememberPrivacyDefault = false;
     await tick();
     if (scroller) scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
   }
@@ -202,11 +198,17 @@
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); submit(); }
   }
   // Assistant replies are Markdown; render them with Obsidian so links, code and lists match the vault theme.
+  // Remote media in a reply stays a placeholder until the user reviews and approves loading it (see remote-media.js).
+  const mediaGate = $derived(remoteMediaGate(session.plugin, session, app));
   function markdown(node, text) {
+    let generation = 0;
     const render = value => {
-      node.empty?.();
+      const current = ++generation;
       if (!MarkdownRenderer || !MarkdownRenderer.render) { node.textContent = value; return; }
-      MarkdownRenderer.render(app, value, node, "", owner).catch(() => { node.textContent = value; });
+      renderGatedMarkdown(node, value, (source, staging) => {
+        if (current !== generation) return Promise.resolve();
+        return MarkdownRenderer.render(app, source, staging, "", owner);
+      }, mediaGate).catch(() => { if (current === generation) node.textContent = value; });
     };
     render(text);
     return { update: render };
@@ -392,27 +394,7 @@
             </details>
           {/if}
           {#if message.sentRequests?.length}
-            <details class="sent-payload">
-              <summary>Sent to provider ({message.sentRequests.length} request{message.sentRequests.length === 1 ? "" : "s"} · {message.sentRequests.at(-1).model})</summary>
-              {#each message.sentRequests as req, reqIndex (reqIndex)}
-                <div class="sent-request">
-                  <div class="sent-request-meta">
-                    <strong>Request {reqIndex + 1}</strong> · {req.model} · {req.messages.length} message{req.messages.length === 1 ? "" : "s"}{#if req.toolNames?.length} · {req.toolNames.length} tool{req.toolNames.length === 1 ? "" : "s"}{/if}
-                    {#if req.unredactedPaths?.length}
-                      <span class="disclosure-badge unredacted">Unredacted: {req.unredactedPaths.join(", ")} -> {req.providerOrigin}</span>
-                    {:else if req.redactedPaths?.length}
-                      <span class="disclosure-badge redacted">Redacted: {req.redactedPaths.join(", ")}</span>
-                    {/if}
-                  </div>
-                  {#each req.messages as sentMsg, msgIndex (msgIndex)}
-                    <details class="sent-message">
-                      <summary>[{msgIndex + 1}] {sentMsg.role}{sentMsg.tool_name ? ` (${sentMsg.tool_name})` : ""}{sentMsg.tool_calls?.length ? ` (${sentMsg.tool_calls.length} tool call${sentMsg.tool_calls.length === 1 ? "" : "s"})` : ""}</summary>
-                      <pre class="plain sent-message-body">{typeof sentMsg.content === "string" && !sentMsg.tool_calls?.length ? sentMsg.content : JSON.stringify(sentMsg, null, 2)}</pre>
-                    </details>
-                  {/each}
-                </div>
-              {/each}
-            </details>
+            <SentRequests requests={message.sentRequests} />
           {/if}
         {/if}
       </div>
@@ -458,95 +440,15 @@
     {/key}
   {/if}
   {#if state.pendingPermission}
-    <section class="queue" role="group" aria-label="Tool permission">
-      <strong>Allow this tool call?</strong>
-      {#if state.pendingPermission.external}
-        <div>Provider: <span class="plain">{state.pendingPermission.provider}</span></div>
-        <div>Destination: <span class="plain">{state.pendingPermission.destination}</span></div>
-        <div>Tool: <span class="plain">{state.pendingPermission.toolName}</span></div>
-        <p class="muted">
-          {state.pendingPermission.source === SUBPLUGIN_SOURCE
-            ? "This calls trusted code running inside Obsidian with the plugin's privileges."
-            : "These arguments will be sent to an external MCP server."}
-          Potential personal information is checked separately.
-        </p>
-        <div>Arguments (JSON):</div>
-        <pre class="plain external-args">{state.pendingPermission.argsDisplay}</pre>
-      {:else}
-        <div class="plain">{state.pendingPermission.toolName}</div>
-        {#if state.pendingPermission.argsDisplay}
-          <pre class="plain external-args">{state.pendingPermission.argsDisplay}</pre>
-        {/if}
-        <p class="muted">The tool result may be included in the next chat request. Potential personal information is checked separately.</p>
-      {/if}
-      <div class="decision-row">
-        {#if !state.pendingPermission.external}
-          <div class="scope-segment" class:session={permissionScope === "session"} role="radiogroup" aria-label="Tool decision scope">
-            <span class="scope-thumb" aria-hidden="true"></span>
-            <input type="radio" id="{tooltipId}-scope-once" name="tool-scope-{tooltipId}" value="once" bind:group={permissionScope} />
-            <label for="{tooltipId}-scope-once" class:active={permissionScope === "once"}>This Call</label>
-            <input type="radio" id="{tooltipId}-scope-session" name="tool-scope-{tooltipId}" value="session" bind:group={permissionScope} />
-            <label for="{tooltipId}-scope-session" class:active={permissionScope === "session"}>This Session</label>
-          </div>
-        {/if}
-        <div class="decision-buttons">
-          <button class="allow" onclick={() => session.decideToolPermission(true, state.pendingPermission.external ? "once" : permissionScope)}>
-            {state.pendingPermission.external || permissionScope === "once" ? "Allow once" : "Allow for session"}
-          </button>
-          <button class="deny" onclick={() => session.decideToolPermission(false, state.pendingPermission.external ? "once" : permissionScope)}>
-            {state.pendingPermission.external || permissionScope === "once" ? "Deny" : "Deny for session"}
-          </button>
-        </div>
-      </div>
-    </section>
+    {#key state.pendingPermission}
+      <ToolPermissionPrompt permission={state.pendingPermission} {session} idPrefix={tooltipId} />
+    {/key}
   {/if}
   {#if state.pendingSensitiveContent}
-    <section class="queue" role="group" aria-label="Personal information approval">
-      <strong>Potential personal information detected</strong>
-      <p class="muted">The request contains text that breaks these enabled privacy rules. Approve once to send it to {state.pendingSensitiveContent.destination ?? "the configured chat provider"}.</p>
-      <ul class="sensitive-rules">
-        {#each state.pendingSensitiveContent.rules as rule (rule.ruleId)}
-          <li class="sensitive-rule" style="--rule-color: {colorOf(rule)}; --rule-text: {readableTextColor(colorOf(rule))}">
-            <div class="rule-head">
-              <span class="rule-dot" aria-hidden="true"></span>
-              <span class="rule-badge">{rule.name}</span>
-              <span class="muted">{rule.count} {rule.count === 1 ? "match" : "matches"}{#if rule.paths?.length}{" in " + rule.paths.join(", ")}{/if}</span>
-            </div>
-            {#each rule.matches || [] as match, index (index)}
-              <div class="rule-match">
-                <code class="plain">{match}</code>
-                {#if rule.contexts?.[index]}<div class="muted">Context: <code class="plain">{rule.contexts[index]}</code></div>{/if}
-              </div>
-            {/each}
-            {#if rule.moreMatches}<div class="muted">{MORE_MATCHES_TEXT}</div>{/if}
-          </li>
-        {/each}
-      </ul>
-      {#if state.pendingSensitiveContent.destination === undefined}
-        {#each [...new Set(state.pendingSensitiveContent.rules.flatMap(rule => rule.paths || []))] as path (path)}
-          {#if state.unredactedDisclosures[path]?.length}
-            <p class="disclosure-warning">Already sent unredacted to {state.unredactedDisclosures[path].join(", ")} in this session: {path}</p>
-          {/if}
-        {/each}
-        {#if state.pendingSensitiveContent.rules.some(rule => rule.paths?.length)}
-          <label class="default-check">
-            <input type="checkbox" bind:checked={rememberPrivacyDefault} />
-            <span>Set as default action in this session for:
-              {#each [...new Set(state.pendingSensitiveContent.rules.flatMap(rule => rule.paths || []))] as path (path)}
-                <span class="default-file">{path}</span>
-              {/each}
-            </span>
-          </label>
-        {/if}
-      {/if}
-      <div class="decision-buttons">
-        {#if state.pendingSensitiveContent.destination === undefined}
-          <button class="allow" onclick={() => session.redactSensitiveContentPermission(rememberPrivacyDefault)}>Redact and send</button>
-        {/if}
-        <button class="warn" onclick={() => session.decideSensitiveContentPermission(true, rememberPrivacyDefault)}>Approve once</button>
-        <button class="deny" onclick={() => session.decideSensitiveContentPermission(false, rememberPrivacyDefault)}>Block request</button>
-      </div>
-    </section>
+    {#key state.pendingSensitiveContent}
+      <SensitiveContentPrompt pending={state.pendingSensitiveContent} {session}
+        unredactedDisclosures={state.unredactedDisclosures} {colorOf} />
+    {/key}
   {/if}
   {#if state.queue.length}
     <section class="queue" aria-label="Chat queue">
@@ -744,7 +646,7 @@
   .empty { margin: auto; text-align: center; max-width: 260px; color: var(--text-muted); }
   .empty p { margin: 4px 0; }
   .empty-icon { font-size: 32px; opacity: 0.7; }
-  .muted { color: var(--text-muted); font-size: var(--font-ui-small); }
+  .chat :global(.muted) { color: var(--text-muted); font-size: var(--font-ui-small); }
   .row { display: flex; flex-direction: column; gap: 2px; max-width: 100%; }
   .row.user { align-items: flex-end; }
   .row.assistant, .row.error { align-items: flex-start; }
@@ -757,75 +659,34 @@
   .row.privacy-notice { background: transparent; padding: 0; }
   .transcript.hide-privacy .row.privacy-notice { display: none; }
   .bubble.chat-notice { background: color-mix(in srgb, var(--background-secondary) 55%, black); border-radius: 8px; padding: 4px 10px; }
-  .plain { white-space: pre-wrap; }
-  .external-args { overflow-wrap: anywhere; max-height: 20em; overflow-y: auto; }
-  .sensitive-rules { list-style: none; padding-left: 0; margin: 6px 0; display: flex; flex-direction: column; gap: 8px; }
-  .sensitive-rule { padding: 6px 8px; border: 1px solid color-mix(in srgb, var(--rule-color) 45%, transparent); border-left-width: 3px; border-radius: 6px; background: color-mix(in srgb, var(--rule-color) 9%, transparent); }
-  .rule-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-bottom: 4px; }
-  /* Solid fill in the rule colour; the text is black or white, whichever contrasts more with that colour. */
-  .rule-badge { padding: 1px 10px; border-radius: 999px; font-weight: var(--font-semibold); color: var(--rule-text); background: var(--rule-color); }
-  .rule-dot { width: 12px; height: 12px; border-radius: 50%; flex: none; background: var(--rule-color); box-shadow: 0 0 0 2px color-mix(in srgb, var(--rule-color) 30%, transparent); }
-  .rule-match { margin-top: 4px; }
-  .sensitive-rules code { background: var(--background-modifier-hover); padding: 1px 6px; border-radius: 4px; word-break: break-all; }
+  .chat :global(.plain) { white-space: pre-wrap; }
   .md > :global(:first-child) { margin-top: 0; }
   .md > :global(:last-child) { margin-bottom: 0; }
   .md :global(pre) { overflow-x: auto; }
   .row-actions { display: flex; align-items: center; gap: 6px; }
   .copy { background: transparent; box-shadow: none; border: none; height: auto; padding: 0 6px; font-size: var(--font-ui-smaller); color: var(--text-faint); cursor: pointer; opacity: 0; transition: opacity 0.15s; }
   .row:hover .copy, .copy:focus-visible { opacity: 1; }
-  .sent-payload { max-width: 94%; margin-top: 2px; padding: 4px 8px; border: 1px solid var(--background-modifier-border);
+  .chat :global(.sent-payload) { max-width: 94%; margin-top: 2px; padding: 4px 8px; border: 1px solid var(--background-modifier-border);
     border-radius: 8px; background: var(--background-primary); color: var(--text-muted); font-size: var(--font-ui-smaller); }
-  .sent-payload > summary { cursor: pointer; }
-  .sent-request { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--background-modifier-border); display: flex; flex-direction: column; gap: 4px; }
-  .sent-request-meta { color: var(--text-muted); overflow-wrap: anywhere; }
-  .sent-message { padding: 3px 6px; border: 1px solid var(--background-modifier-border); border-radius: 6px; background: var(--background-secondary); }
-  .sent-message > summary { cursor: pointer; color: var(--text-normal); }
-  .sent-message-body { margin: 4px 0 0; max-height: 16em; overflow: auto; overflow-wrap: anywhere; user-select: text; font-size: var(--font-ui-smaller); }
+  .chat :global(.sent-payload > summary) { cursor: pointer; }
+  .chat :global(.sent-message-body) { margin: 4px 0 0; max-height: 16em; overflow: auto; overflow-wrap: anywhere; user-select: text; font-size: var(--font-ui-smaller); }
   .reasoning-body { max-height: 8em; }
-  .decision-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 6px 0 0; }
-  .queue > .decision-buttons { margin-top: 8px; }
-  .decision-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
+  .chat :global(.queue > .decision-buttons) { margin-top: 8px; }
+  .chat :global(.decision-buttons) { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
+  /* Shared with the prompt and inspector components, so these reach into them but stay scoped to this panel. */
   /* Green allows and red denies, taken from the theme so they follow light and dark modes. */
-  .decision-buttons button.allow { color: var(--color-green); background: color-mix(in srgb, var(--color-green) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-green) 45%, transparent); }
-  .decision-buttons button.deny { color: var(--color-red); background: color-mix(in srgb, var(--color-red) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-red) 45%, transparent); }
-  .decision-buttons button.warn { color: var(--color-orange); background: color-mix(in srgb, var(--color-orange) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-orange) 45%, transparent); }
-  .decision-buttons button.warn:hover { background: color-mix(in srgb, var(--color-orange) 24%, transparent); }
-  .decision-buttons button.allow:hover { background: color-mix(in srgb, var(--color-green) 24%, transparent); }
-  .decision-buttons button.deny:hover { background: color-mix(in srgb, var(--color-red) 24%, transparent); }
-  /* Segmented control: both choices sit in one rounded track and a pill slides under the selected one. The radios stay
-     in the DOM (visually hidden) so arrow keys and assistive technology behave as for any radio group. */
-  .scope-segment {
-    position: relative; display: inline-grid; grid-template-columns: 1fr 1fr; grid-auto-flow: column; align-items: stretch;
-    padding: 3px; border-radius: 999px; font-size: var(--font-ui-smaller); user-select: none;
-    background: color-mix(in srgb, var(--text-normal) 8%, transparent);
-  }
-  .scope-segment label { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; padding: 4px 14px; border-radius: 999px; white-space: nowrap; cursor: pointer; color: var(--text-muted); transition: color 0.2s ease; }
-  .scope-segment label.active { color: var(--text-normal); font-weight: var(--font-semibold); }
-  .scope-segment input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
-  .scope-segment input:focus-visible + label { outline: 2px solid var(--interactive-accent); outline-offset: -1px; }
-  .scope-thumb {
-    position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc(50% - 3px); border-radius: 999px; pointer-events: none;
-    /* This Call is a light tint of the accent colour, This Session a dark shade of it. */
-    background: color-mix(in srgb, var(--interactive-accent) 40%, white);
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
-    transition: transform 0.25s ease, background 0.25s ease;
-  }
-  .scope-segment:not(.session) label.active { color: #1b1b1f; }
-  .scope-segment.session label.active { color: #ffffff; }
-  .scope-segment.session .scope-thumb { transform: translateX(100%); background: color-mix(in srgb, var(--interactive-accent) 72%, black); }
-  .default-check { display: flex; align-items: flex-start; gap: 5px; margin: 6px 0; cursor: pointer; font-size: var(--font-ui-smaller); }
-  .default-check input { margin-top: 2px; }
-  .default-file { display: block; font-family: var(--font-monospace); overflow-wrap: anywhere; }
-  .disclosure-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 10px; font-size: var(--font-ui-smaller); }
-  .disclosure-badge.unredacted { color: var(--text-warning, var(--text-error)); border: 1px solid currentColor; }
-  .disclosure-badge.redacted { color: var(--color-green, #4caf50); border: 1px solid currentColor; }
-  .disclosure-warning { margin: 4px 0; color: var(--text-warning, var(--text-error)); font-size: var(--font-ui-smaller); }
+  .chat :global(.decision-buttons button.allow) { color: var(--color-green); background: color-mix(in srgb, var(--color-green) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-green) 45%, transparent); }
+  .chat :global(.decision-buttons button.deny) { color: var(--color-red); background: color-mix(in srgb, var(--color-red) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-red) 45%, transparent); }
+  .chat :global(.decision-buttons button.warn) { color: var(--color-orange); background: color-mix(in srgb, var(--color-orange) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-orange) 45%, transparent); }
+  .chat :global(.decision-buttons button.warn:hover) { background: color-mix(in srgb, var(--color-orange) 24%, transparent); }
+  .chat :global(.decision-buttons button.allow:hover) { background: color-mix(in srgb, var(--color-green) 24%, transparent); }
+  .chat :global(.decision-buttons button.deny:hover) { background: color-mix(in srgb, var(--color-red) 24%, transparent); }
   .typing { display: flex; gap: 4px; padding: 12px 14px; }
   .typing span { width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted); animation: bounce 1.2s infinite ease-in-out; }
   .typing span:nth-child(2) { animation-delay: 0.15s; }
   .typing span:nth-child(3) { animation-delay: 0.3s; }
 
-  .queue { max-height: 30%; overflow-y: auto; padding: 8px; border: 1px solid var(--background-modifier-border); border-radius: 8px; background: color-mix(in srgb, var(--background-secondary) 55%, black); font-size: var(--font-ui-small); }
+  .chat :global(.queue) { max-height: 30%; overflow-y: auto; padding: 8px; border: 1px solid var(--background-modifier-border); border-radius: 8px; background: color-mix(in srgb, var(--background-secondary) 55%, black); font-size: var(--font-ui-small); }
   .queue-item { display: flex; align-items: flex-start; gap: 6px; margin-top: 6px; padding: 6px 8px; border-radius: 8px; background: var(--background-secondary); }
   .queue-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .queue-actions { display: flex; flex-direction: column; gap: 4px; margin-left: auto; flex: none; }

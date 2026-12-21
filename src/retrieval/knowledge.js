@@ -7,7 +7,12 @@ const { approveEmbedding } = require("./embedding-privacy");
 const { abortError } = require("../models/http");
 
 const EMBEDDING_CONCURRENCY = 3;
+const SEARCH_RESULTS = 5;
+const SEARCH_OVERFETCH = 3;
 const FLUSH_INTERVAL_MS = 60 * 1000;
+// A periodic flush waits at least this many times as long as the previous flush took. The built-in store rewrites its
+// whole file on every flush, so for large indexes this keeps flushing to about 5% of the run instead of dominating it.
+const FLUSH_COST_RATIO = 20;
 
 const MIN_CHUNK_SIZE = CHUNK_SIZE / 2;
 // Boundaries in order of preference: sentence or line end, then comma-like punctuation, then any whitespace.
@@ -124,6 +129,7 @@ class KnowledgeBase {
         if (ids) ids.push(entry.id); else idsByPath.set(entry.path, [entry.id]);
       }
       let lastFlush = Date.now();
+      let flushCost = 0;
       for (let index = 0; index < changed.length; index++) {
         if (signal?.aborted) throw abortError("Indexing cancelled.");
         const file = changed[index];
@@ -140,9 +146,12 @@ class KnowledgeBase {
         if (activeJob) this.jobs.update(activeJob, "saving");
         activeJob = null;
         // A long run persists periodically so an interruption does not discard all embedding work.
-        if (typeof this.store.flush === "function" && Date.now() - lastFlush >= FLUSH_INTERVAL_MS) {
+        if (typeof this.store.flush === "function" &&
+            Date.now() - lastFlush >= Math.max(FLUSH_INTERVAL_MS, flushCost * FLUSH_COST_RATIO)) {
+          const started = Date.now();
           await this.store.flush();
           lastFlush = Date.now();
+          flushCost = lastFlush - started;
         }
       }
       await this.store.delete(existing.filter(e => typeof e.path === "string" && !isArchivePath(e.path) && !paths.has(e.path)).map(e => e.id));
@@ -164,13 +173,17 @@ class KnowledgeBase {
     }
     return files.length;
   }
-  async search(query, requestApproval = this.requestApproval, { signal = undefined } = {}) {
+  async search(query, requestApproval = this.requestApproval, { signal = undefined, limit = SEARCH_RESULTS } = {}) {
     if (this.embeddingPrivacy && !await approveEmbedding(this.embeddingPrivacy, [query],
       { type: "query" }, requestApproval)) {
       throw new Error("Embedding query blocked: content was not approved.");
     }
     const [vector] = await this.models.embed([query], "query", { signal });
-    return (await this.store.search(vector)).filter(result => isSupportedFile({ path: result.path }, this.includeBinaryFiles));
+    // Archived or disabled-type chunks are dropped after the store ranks them, so ask for spares to still return
+    // `limit` results when some are filtered out.
+    return (await this.store.search(vector, limit * SEARCH_OVERFETCH))
+      .filter(result => isSupportedFile({ path: result.path }, this.includeBinaryFiles))
+      .slice(0, limit);
   }
 }
 

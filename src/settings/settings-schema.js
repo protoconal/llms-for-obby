@@ -23,6 +23,7 @@ const DEFAULTS = {
   piiScanEnabled: true,
   piiRules: DEFAULT_PII_RULES.map(rule => ({ ...rule, targets: [...rule.targets] })),
   piiRuleColors: {},
+  remoteMediaAllowedHosts: [],
   mcpServers: [],
   localMcpTools: [],
   embeddingProvider: "ollama",
@@ -46,10 +47,18 @@ const DEFAULTS = {
   fullReindexDays: 7
 };
 
+// Hostnames whose low-risk media in chat replies loads without review: lowercase, unique, no scheme, port or path.
+const HOSTNAME = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
+function sanitizeHostList(value) {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.filter(host => typeof host === "string").map(host => host.trim().toLowerCase())
+    .filter(host => HOSTNAME.test(host)))];
+}
+
 // Numeric settings are positive numbers; anything else means "unset" (0).
 function parsePositiveNumber(value, integer = false) {
   const n = Number(value);
   return Number.isFinite(n) && n > 0 ? (integer ? Math.floor(n) : n) : 0;
 }
 
-module.exports = { DEFAULTS, TOOL_NAMES, parsePositiveNumber };
+module.exports = { DEFAULTS, TOOL_NAMES, parsePositiveNumber, sanitizeHostList };

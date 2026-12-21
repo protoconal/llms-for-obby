@@ -76,7 +76,7 @@ if (require.main === module) {
         throw new Error("ADDON_SIGNING_KEY does not match the public key in src/retrieval/addon-public-key.js. Run `node scripts/generate-addon-key.js`, commit the new public key and update the secret.");
       }
     } else if (requireSignature) {
-      throw new Error("ADDON_SIGNING_KEY is not set. Run `node scripts/generate-addon-key.js`, commit the public key it writes, and store the private key it prints as the ADDON_SIGNING_KEY repository secret.");
+      throw new Error("ADDON_SIGNING_KEY is not set. Run `node scripts/generate-addon-key.js`, commit the public key it writes, and store the private key it prints as the ADDON_SIGNING_KEY secret of the `release` environment.");
     } else {
       console.error("ADDON_SIGNING_KEY is not set: the add-on manifest is unsigned, so the plugin will not trust its binaries.");
     }

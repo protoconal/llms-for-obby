@@ -176,3 +176,21 @@ test("PII matches are capped and truncated for display", () => {
   assert.equal(long.matches[0].length, 121);
   assert.ok(long.matches[0].endsWith("…"));
 });
+
+test("the clean-message cache skips messages that matched nothing, but not matched or approved ones", () => {
+  const rules = validatePiiRules(DEFAULT_PII_RULES, toolNames);
+  const plain = { role: "user", content: "nothing sensitive" };
+  const sensitive = { role: "user", content: "mail me@example.com" };
+  const approvedMessage = { role: "user", content: "call 555-123-4567" };
+  const approved = new WeakMap([[approvedMessage, new Set(["phone-number"])]]);
+  const clean = new WeakSet();
+  const findings = findSensitiveContent([plain, sensitive, approvedMessage], rules, approved, new Map(), clean);
+  assert.deepEqual(findings.map(finding => finding.ruleId), ["email-address"]);
+  assert.equal(clean.has(plain), true);
+  assert.equal(clean.has(sensitive), false);
+  assert.equal(clean.has(approvedMessage), false);
+  // A message in the cache is not scanned again, so only its absence from the cache keeps it checked.
+  const cachedButSensitive = { role: "user", content: "mail me@example.com" };
+  clean.add(cachedButSensitive);
+  assert.deepEqual(findSensitiveContent([cachedButSensitive], rules, new WeakMap(), new Map(), clean), []);
+});

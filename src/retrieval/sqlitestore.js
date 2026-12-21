@@ -1,6 +1,6 @@
 const { sqliteManager } = require("./sqliteserver");
 const { verifyBinary } = require("./binary-integrity");
-const { sqliteAddonStatus } = require("./addon-release");
+const { loadableExtension, sqliteAddonStatus } = require("./addon-release");
 const { CollectionMismatchError, signatureOf, describeEmbedding } = require("./collection-signature");
 
 function sqlText(value) {
@@ -30,6 +30,18 @@ function vectorLiteral(vector) {
   return `'${json}'`;
 }
 
+// Embeddings are stored before the chunk text: a search reads every embedding, and SQLite has to walk a long text
+// value's overflow pages to reach a column stored after it, which roughly halves search speed on large indexes.
+// Databases from earlier versions keep chunks in `chunks` (text before embedding) and are moved over once, in one
+// transaction; values, including legacy JSON-text embeddings, are copied unchanged.
+const CHUNK_TABLE_SCHEMA = `
+      CREATE TABLE IF NOT EXISTS chunk_vectors (collection TEXT NOT NULL, id TEXT NOT NULL, path TEXT NOT NULL, embedding BLOB NOT NULL, text TEXT NOT NULL, PRIMARY KEY(collection, id));
+      BEGIN IMMEDIATE;
+      CREATE TABLE IF NOT EXISTS chunks (collection TEXT NOT NULL, id TEXT NOT NULL, path TEXT NOT NULL, text TEXT NOT NULL, embedding TEXT NOT NULL, PRIMARY KEY(collection, id));
+      INSERT OR IGNORE INTO chunk_vectors(collection, id, path, embedding, text) SELECT collection, id, path, embedding, text FROM chunks;
+      DROP TABLE chunks;
+      COMMIT;`;
+
 class SQLiteStore {
   constructor(settings, databasePath, { version } = {}) {
     this.version = version;
@@ -53,8 +65,7 @@ class SQLiteStore {
   extensionPath() {
     const path = require("node:path"), fs = require("node:fs");
     const pluginDir = path.dirname(this.databasePath);
-    const suffix = process.platform === "win32" ? "dll" : process.platform === "darwin" ? "dylib" : "so";
-    const bundled = path.join(pluginDir, "bin", `vec0.${suffix}`);
+    const bundled = path.join(pluginDir, "bin", loadableExtension());
     let extension;
     if (fs.existsSync(bundled) && verifyBinary(pluginDir, bundled) === "verified") {
       extension = bundled;
@@ -78,8 +89,13 @@ class SQLiteStore {
     if (/[\r\n]/.test(extension)) throw new Error("Invalid sqlite-vec installation path.");
     return forwardSlashes(extension);
   }
+  // Binary paths are resolved and verified again whenever a new sqlite3 process is about to start, and reused while
+  // the current one runs, so each query does not repeat the filesystem checks.
   server() {
-    return sqliteManager.acquire({ cli: this.cliPath(), extension: this.extensionPath(), databasePath: this.databasePath });
+    if (!this.binaries || !sqliteManager.isRunning(this.databasePath)) {
+      this.binaries = { cli: this.cliPath(), extension: this.extensionPath() };
+    }
+    return sqliteManager.acquire({ ...this.binaries, databasePath: this.databasePath });
   }
   // Starts the background process now rather than on the first query.
   start() { this.server().start(); }
@@ -88,7 +104,7 @@ class SQLiteStore {
     // The persistent tables are created once per sqlite3 process; the temporary guard is per request.
     const schema = (server.schemaReady ? "" : `
       CREATE TABLE IF NOT EXISTS collections (name TEXT PRIMARY KEY, signature TEXT NOT NULL, dimensions INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS chunks (collection TEXT NOT NULL, id TEXT NOT NULL, path TEXT NOT NULL, text TEXT NOT NULL, embedding TEXT NOT NULL, PRIMARY KEY(collection, id));
+      ${CHUNK_TABLE_SCHEMA}
     `) + (guard ? `
       DROP TABLE IF EXISTS temp.collection_guard;
       CREATE TEMP TABLE collection_guard (ok INTEGER CHECK(ok=1));
@@ -107,7 +123,7 @@ class SQLiteStore {
     catch { throw new Error("SQLite returned invalid JSON."); }
   }
   async list() {
-    return this.execute(`SELECT id, path FROM chunks WHERE collection=${this.collection};`);
+    return this.execute(`SELECT id, path FROM chunk_vectors WHERE collection=${this.collection};`);
   }
   async stats() {
     const fs = require("node:fs/promises");
@@ -116,7 +132,7 @@ class SQLiteStore {
       try { fileBytes += (await fs.stat(this.databasePath + suffix)).size; }
       catch (error) { if (error.code !== "ENOENT") throw error; }
     }
-    const [row] = await this.execute(`SELECT COUNT(*) AS chunks, COUNT(DISTINCT path) AS notes, COALESCE(SUM(LENGTH(CAST(text AS BLOB))),0) AS textBytes FROM chunks WHERE collection=${this.collection};`, false);
+    const [row] = await this.execute(`SELECT COUNT(*) AS chunks, COUNT(DISTINCT path) AS notes, COALESCE(SUM(LENGTH(CAST(text AS BLOB))),0) AS textBytes FROM chunk_vectors WHERE collection=${this.collection};`, false);
     const [meta] = await this.execute(`SELECT signature, dimensions FROM collections WHERE name=${this.collection};`, false);
     const result = { store: "SQLite + sqlite-vec", chunks: row.chunks, notes: row.notes, textBytes: row.textBytes, fileBytes, canReset: true, embedding: null };
     if (meta) {
@@ -126,7 +142,7 @@ class SQLiteStore {
   }
   // Clears this collection, including its recorded embedding signature, without the signature guard.
   async reset() {
-    await this.execute(`BEGIN IMMEDIATE; DELETE FROM chunks WHERE collection=${this.collection}; DELETE FROM collections WHERE name=${this.collection}; COMMIT;`, false);
+    await this.execute(`BEGIN IMMEDIATE; DELETE FROM chunk_vectors WHERE collection=${this.collection}; DELETE FROM collections WHERE name=${this.collection}; COMMIT;`, false);
   }
   async upsert(chunks, vectors) {
     if (!chunks.length) return;
@@ -142,21 +158,21 @@ class SQLiteStore {
       BEGIN IMMEDIATE;
       INSERT INTO collections(name,signature,dimensions) VALUES(${this.collection},${this.signature},${dimensions}) ON CONFLICT(name) DO NOTHING;
       INSERT INTO collection_guard SELECT CASE WHEN signature=${this.signature} AND dimensions=${dimensions} THEN 1 ELSE 0 END FROM collections WHERE name=${this.collection};
-      INSERT INTO chunks(collection,id,path,text,embedding) VALUES ${rows}
+      INSERT INTO chunk_vectors(collection,id,path,text,embedding) VALUES ${rows}
         ON CONFLICT(collection,id) DO UPDATE SET path=excluded.path,text=excluded.text,embedding=excluded.embedding;
       COMMIT;
     `);
   }
   async delete(ids) {
     if (!ids.length) return;
-    await this.execute(`BEGIN IMMEDIATE; DELETE FROM chunks WHERE collection=${this.collection} AND id IN (${ids.map(sqlText).join(",")}); COMMIT;`);
+    await this.execute(`BEGIN IMMEDIATE; DELETE FROM chunk_vectors WHERE collection=${this.collection} AND id IN (${ids.map(sqlText).join(",")}); COMMIT;`);
   }
   async search(vector, limit = 5) {
     const encoded = vectorLiteral(vector);
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw new Error("Invalid search limit.");
     return this.execute(`
       INSERT INTO collection_guard SELECT CASE WHEN dimensions=${vector.length} THEN 1 ELSE 0 END FROM collections WHERE name=${this.collection};
-      SELECT path,text FROM chunks WHERE collection=${this.collection}
+      SELECT path,text FROM chunk_vectors WHERE collection=${this.collection}
       ORDER BY vec_distance_cosine(embedding, (SELECT vec_f32(${encoded}))) ASC, id ASC LIMIT ${limit};
     `);
   }

@@ -337,30 +337,30 @@ class LoopbackMcpServer {
     return { transport, mcp: server };
   }
 
+  // Every await can outlast a stop, a credential revocation, a tool deselection or a vault switch, so the call is
+  // re-authorized after each one.
+  #stillAuthorized(toolName, credential) {
+    return this.#active && !!credential && this.#credential === credential &&
+      this.#selectedTools().has(toolName) && this.#sameVault();
+  }
+
   async #invokeTool(toolName, args) {
     const credential = this.#credential;
     try {
-      if (!this.#active || !credential || typeof this.#requestApproval !== "function" ||
-          typeof this.#checkResultPrivacy !== "function" || !Object.hasOwn(READ_ONLY_TOOLS, toolName) ||
-          !this.#selectedTools().has(toolName) || !this.#sameVault()) return failureResponse();
+      if (typeof this.#requestApproval !== "function" || typeof this.#checkResultPrivacy !== "function" ||
+          !Object.hasOwn(READ_ONLY_TOOLS, toolName) || !this.#stillAuthorized(toolName, credential)) return failureResponse();
       const parsed = z.object(READ_ONLY_TOOLS[toolName].schema).strict().parse(args);
       if (toolName === "vault_read_file" && isArchivePath(parsed.path)) return failureResponse();
       if (toolName === "vault_list_files" && isArchivePath(parsed.path.replace(/^\/+|\/+$/g, ""))) return failureResponse();
       const safeArgs = freezeJson(jsonSnapshot(parsed, 16 * 1024));
+      const call = Object.freeze({ source: "local-mcp", toolName, args: safeArgs, vault: this.#vault });
 
-      if (await this.#requestApproval({
-        source: "local-mcp", toolName, args: safeArgs, vault: this.#vault
-      }) !== true ||
-          !this.#active || this.#credential !== credential ||
-          !this.#selectedTools().has(toolName) || !this.#sameVault()) {
+      if (await this.#requestApproval(call) !== true || !this.#stillAuthorized(toolName, credential)) {
         return failureResponse("Tool call denied.");
       }
 
-      const execution = await this.#executeTool({
-        source: "local-mcp", toolName, args: safeArgs, vault: this.#vault
-      });
-      if (!this.#active || this.#credential !== credential ||
-          !this.#selectedTools().has(toolName) || !this.#sameVault() ||
+      const execution = await this.#executeTool(call);
+      if (!this.#stillAuthorized(toolName, credential) ||
           !execution || typeof execution !== "object" || Array.isArray(execution) ||
           !Object.hasOwn(execution, "result") ||
           Object.keys(execution).some(key => !["result", "sources"].includes(key))) return failureResponse();
@@ -370,10 +370,8 @@ class LoopbackMcpServer {
         return failureResponse();
       }
       const sources = freezeJson(validateSources(execution.sources));
-      if (await this.#checkResultPrivacy({
-        source: "local-mcp", toolName, args: safeArgs, result, sources, vault: this.#vault
-      }) !== true || !this.#active || this.#credential !== credential ||
-          !this.#selectedTools().has(toolName) || !this.#sameVault()) {
+      if (await this.#checkResultPrivacy({ ...call, result, sources }) !== true ||
+          !this.#stillAuthorized(toolName, credential)) {
         return failureResponse("Tool result was not approved for disclosure.");
       }
 

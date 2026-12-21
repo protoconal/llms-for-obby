@@ -33,6 +33,24 @@ test("binaries are verified against the signed checksum manifest", t => {
   assert.throws(() => verifyBinary(dir, file, { publicKey: key.publicKey }), /failed its SHA-256 integrity check/);
 });
 
+test("a cached verification does not survive a same-size swap with the old mtime restored", t => {
+  const dir = pluginFolder(t);
+  const file = path.join(dir, "bin", "sqlite3");
+  const key = signingKey();
+  signedAddon(dir, key);
+  // A whole-second mtime can be restored exactly, as an attacker would.
+  fs.utimesSync(file, 1_000_000, 1_000_000);
+  assert.equal(verifyBinary(dir, file, { publicKey: key.publicKey }), "verified");
+  const before = fs.statSync(file);
+  const started = Date.now();
+  while (Date.now() - started < 20) { /* let the clock move so ctime differs */ }
+  fs.writeFileSync(file, "BINARY");
+  fs.utimesSync(file, 1_000_000, 1_000_000);
+  const after = fs.statSync(file);
+  assert.deepEqual([after.size, after.mtimeMs], [before.size, before.mtimeMs]);
+  assert.throws(() => verifyBinary(dir, file, { publicKey: key.publicKey }), /failed its SHA-256 integrity check/);
+});
+
 test("a manifest that is unsigned, signed by another key, or edited is rejected", t => {
   const dir = pluginFolder(t);
   const file = path.join(dir, "bin", "sqlite3");

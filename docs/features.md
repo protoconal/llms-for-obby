@@ -32,7 +32,10 @@ MCP input schemas support object roots, basic types, properties, required
 fields, additional properties, arrays, numeric and size constraints, scalar
 enums and constants, and title, description, default and examples annotations.
 Other keywords (including references, alternatives, patterns and formats) are
-rejected and shown as unsupported. Arguments are limited to 8 KiB. Text and
+rejected and shown as unsupported. Annotations are removed before a schema is
+sent to the model, and property names (which cannot be removed) must be 1 to 64
+ASCII letters, digits, `_`, `.` or `-`, so a server cannot smuggle instructions
+through them; a tool with other names is shown as unsupported. Arguments are limited to 8 KiB. Text and
 structured tool results are supported; image, audio and resource content are
 reported as unsupported. An MCP tool may have side effects, including modifying
 external data. Calls are not automatically retried after uncertain failures;

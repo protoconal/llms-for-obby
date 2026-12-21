@@ -60,8 +60,10 @@ function verifyBinary(pluginDir, file, { publicKey = trust.key, optional = false
     throw new Error(`${MANIFEST_NAME} is not signed (${SIGNATURE_NAME} is missing); reinstall the plugin from its release.`, { cause: error });
   }
   const fileStat = fs.statSync(file);
-  const key = [file, fileStat.size, fileStat.mtimeMs, manifestStat.size, manifestStat.mtimeMs,
-    signatureStat.size, signatureStat.mtimeMs, publicKey].join("|");
+  // ctime changes on every write or replacement and, unlike mtime, cannot be set back with utimes, so a swapped file
+  // with its old size and mtime restored is hashed again instead of matching the cached result.
+  const identity = stat => [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(":");
+  const key = [file, identity(fileStat), identity(manifestStat), identity(signatureStat), publicKey].join("|");
   if (cache.get(key) === "verified") return "verified";
 
   const manifestBytes = fs.readFileSync(manifestPath);

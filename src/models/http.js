@@ -1,10 +1,12 @@
-const { requestUrl } = require("obsidian");
+const { requestUrl, Platform } = require("obsidian");
 const { diagnostic } = require("../shared/diagnostics");
 const { isLoopbackHost } = require("../shared/loopback");
 
 const MIN_REDACTED_LENGTH = 4;
 const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 const MAX_ERROR_BODY_CHARS = 4096;
+const MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
+const MAX_STREAM_BYTES = 16 * 1024 * 1024;
 
 function abortError(message) {
   const error = new Error(message);
@@ -131,6 +133,65 @@ function parseBaseUrl(base, label = "Endpoint") {
   return url;
 }
 
+// Obsidian's requestUrl follows redirects, forwarding the Authorization header and (for 307/308) the request body to
+// whichever host the redirect names. On desktop, requests therefore use Node's HTTP client, which follows none:
+// a redirect is an error. requestUrl remains the transport where Node is unavailable (mobile).
+function nodeTransport() {
+  if (!Platform?.isDesktopApp) return null;
+  try {
+    return { http: require("node:http"), https: require("node:https"), zlib: require("node:zlib") };
+  } catch (_) {
+    return null;
+  }
+}
+
+function decoded(response, zlib) {
+  const encoding = String(response.headers["content-encoding"] || "").trim().toLowerCase();
+  if (encoding === "gzip" || encoding === "x-gzip") return response.pipe(zlib.createGunzip());
+  if (encoding === "deflate") return response.pipe(zlib.createInflate());
+  if (encoding === "br") return response.pipe(zlib.createBrotliDecompress());
+  return response;
+}
+
+// Resolves to the same { status, text, json } shape as requestUrl. `signal` cancels the request itself.
+function nodeRequest(transport, { url, method, headers, body, signal }) {
+  return new Promise((resolve, reject) => {
+    const target = new URL(url);
+    const client = target.protocol === "https:" ? transport.https : transport.http;
+    const requestHeaders = { ...headers, "Accept-Encoding": "gzip, deflate, br",
+      ...(body !== undefined && { "Content-Length": Buffer.byteLength(body) }) };
+    const request = client.request(target, { method, headers: requestHeaders, signal }, response => {
+      const status = response.statusCode;
+      if (status >= 300 && status < 400 && response.headers.location) {
+        response.resume();
+        let destination = "another location";
+        try { destination = new URL(response.headers.location, target).origin; } catch (_) { /* unparsable Location */ }
+        reject(new Error(`Refused HTTP ${status} redirect to ${destination}; set the endpoint to the final URL instead.`));
+        return;
+      }
+      const chunks = [];
+      let size = 0;
+      const stream = decoded(response, transport.zlib);
+      stream.on("data", chunk => {
+        size += chunk.length;
+        if (size > MAX_RESPONSE_BYTES) {
+          request.destroy();
+          reject(new Error(`Response exceeded ${MAX_RESPONSE_BYTES} bytes.`));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      stream.on("error", reject);
+      stream.on("end", () => {
+        const text = Buffer.concat(chunks).toString("utf8");
+        resolve({ status, text, get json() { return JSON.parse(text); } });
+      });
+    });
+    request.on("error", reject);
+    request.end(body);
+  });
+}
+
 async function jsonRequest(url, method = "GET", body, key = "", options = {}) {
   const target = new URL(url);
   const context = requestContext(method, target, body);
@@ -146,10 +207,12 @@ async function jsonRequest(url, method = "GET", body, key = "", options = {}) {
   const count = Array.isArray(body?.input) ? body.input.length : undefined;
   diagnostic("API request started", { count });
   const control = requestControl(options);
+  const transport = nodeTransport();
+  const payload = body === undefined ? undefined : JSON.stringify(body);
   try {
-    response = await raceAbort(requestUrl({
-      url, method, headers, body: body === undefined ? undefined : JSON.stringify(body), throw: false
-    }), control.signal);
+    response = await raceAbort(transport
+      ? nodeRequest(transport, { url, method, headers, body: payload, signal: control.signal })
+      : requestUrl({ url, method, headers, body: payload, throw: false }), control.signal);
   } catch (error) {
     diagnostic("API request failed", { durationMs: Date.now() - started });
     if (isAbortError(control.signal.reason) && control.signal.aborted) {
@@ -179,8 +242,6 @@ function isOpenRouter(base) {
   return (url.protocol === "https:" || url.protocol === "http:") &&
     (url.hostname === "openrouter.ai" || url.hostname.endsWith(".openrouter.ai"));
 }
-
-const MAX_STREAM_BYTES = 16 * 1024 * 1024;
 
 async function streamChatRequest(url, body, key = "", ollama = false, onDelta = null, options = {}) {
   if (typeof fetch !== "function") throw new Error("Streaming requires fetch, which is unavailable in this environment.");
@@ -305,12 +366,12 @@ async function consumeStream(response, ollama, onDelta, control, started) {
       totalBytes += value.byteLength;
       if (totalBytes > MAX_STREAM_BYTES) throw new Error(`Streaming response exceeded ${MAX_STREAM_BYTES} bytes.`);
       buffer += decoder.decode(value, { stream: true });
-      let newline;
-      while ((newline = buffer.indexOf("\n")) >= 0) {
-        const line = buffer.slice(0, newline);
-        buffer = buffer.slice(newline + 1);
-        handleLine(line);
+      // Walk the lines with a cursor and drop the consumed prefix once per chunk, not once per line.
+      let start = 0;
+      for (let newline; (newline = buffer.indexOf("\n", start)) >= 0; start = newline + 1) {
+        handleLine(buffer.slice(start, newline));
       }
+      if (start) buffer = buffer.slice(start);
     }
     buffer += decoder.decode();
     if (buffer.trim()) {

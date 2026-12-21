@@ -175,11 +175,28 @@ test("SQLite stores float32 BLOBs and still searches legacy JSON-text embeddings
   t.after(() => { sqliteManager.stopAll(); fs.rmSync(dir, { recursive: true, force: true }); });
   const store = new SQLiteStore({ ...DEFAULTS, collection: "blob" }, path.join(dir, "vectors.sqlite3"));
   await store.upsert([{ id: "new", path: "new.md", text: "new" }], [[1, 0]]);
-  await store.execute(`INSERT INTO chunks(collection,id,path,text,embedding) VALUES(${store.collection},'legacy','legacy.md','legacy','[0,1]');`, false);
-  const types = await store.execute(`SELECT id, typeof(embedding) AS type FROM chunks ORDER BY id;`, false);
+  await store.execute(`INSERT INTO chunk_vectors(collection,id,path,text,embedding) VALUES(${store.collection},'legacy','legacy.md','legacy','[0,1]');`, false);
+  const types = await store.execute(`SELECT id, typeof(embedding) AS type FROM chunk_vectors ORDER BY id;`, false);
   assert.deepEqual(types, [{ id: "legacy", type: "text" }, { id: "new", type: "blob" }]);
   assert.equal((await store.search([1, 0], 1))[0].path, "new.md");
   assert.equal((await store.search([0, 1], 1))[0].path, "legacy.md");
+});
+
+test("an index from an earlier version moves to the embedding-first table once and stays searchable", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "obsidian-sqlite-migrate-"));
+  t.after(() => { sqliteManager.stopAll(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const databasePath = path.join(dir, "vectors.sqlite3");
+  const store = new SQLiteStore({ ...DEFAULTS, collection: "old" }, databasePath);
+  // The layout earlier versions created: text before embedding, in `chunks`.
+  require("node:child_process").execFileSync("sqlite3", [databasePath, `
+    CREATE TABLE collections (name TEXT PRIMARY KEY, signature TEXT NOT NULL, dimensions INTEGER NOT NULL);
+    CREATE TABLE chunks (collection TEXT NOT NULL, id TEXT NOT NULL, path TEXT NOT NULL, text TEXT NOT NULL, embedding TEXT NOT NULL, PRIMARY KEY(collection, id));
+    INSERT INTO collections VALUES ('old', '${store.signatureValue.replace(/'/g, "''")}', 2);
+    INSERT INTO chunks VALUES ('old', 'a.md:0', 'a.md', 'alpha', '[1,0]'), ('old', 'b.md:0', 'b.md', 'beta', '[0,1]');`]);
+  assert.deepEqual((await store.list()).map(entry => entry.id).sort(), ["a.md:0", "b.md:0"]);
+  assert.deepEqual(await store.search([0, 1], 1), [{ path: "b.md", text: "beta" }]);
+  const tables = await store.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;", false);
+  assert.deepEqual(tables.map(row => row.name), ["chunk_vectors", "collections"]);
 });
 
 test("SQLiteStore prefers a bundled vec0 extension in <plugin>/bin before node_modules", t => {
@@ -202,4 +219,15 @@ test("SQLiteStore prefers a bundled vec0 extension in <plugin>/bin before node_m
   assert.equal(store.extensionPath(), process.platform === "win32" ? bundled.replace(/\\/g, "/") : bundled);
   fs.writeFileSync(bundled, "tampered");
   assert.throws(() => store.extensionPath(), /failed its SHA-256 integrity check/);
+});
+
+test("the knowledge base is reused until a setting changes", () => {
+  const plugin = new Plugin();
+  plugin.settings = { ...DEFAULTS, vectorStore: "chroma" };
+  plugin.manifest = { id: "llms-for-obby" };
+  plugin.app = { vault: { configDir: ".obsidian", adapter: {} } };
+  const first = plugin.knowledge();
+  assert.equal(plugin.knowledge(), first);
+  plugin.settings.chromaUrl = "https://chroma.example";
+  assert.notEqual(plugin.knowledge(), first);
 });

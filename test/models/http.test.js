@@ -97,3 +97,35 @@ test("streaming error responses are read only up to a bound", async t => {
     error => error.status === 502);
   assert.ok(pulled < 20, `read ${pulled} chunks`);
 });
+
+test("desktop requests refuse redirects so the key and body never reach the redirect target", async t => {
+  quiet(t);
+  const http = require("node:http");
+  const zlib = require("node:zlib");
+  delete require.cache[require.resolve("../../src/models/http")];
+  const desktop = requireWithMocks("src/models/http", {
+    obsidian: createObsidianMock({ Platform: { isDesktopApp: true }, requestUrl: () => assert.fail("requestUrl must not be used on desktop") })
+  });
+  const targetHits = [];
+  const target = http.createServer((request, response) => { targetHits.push(request.headers.authorization); response.end("{}"); });
+  const origin = http.createServer((request, response) => {
+    request.resume();
+    if (request.url === "/gzip") {
+      response.writeHead(200, { "content-type": "application/json", "content-encoding": "gzip" });
+      response.end(zlib.gzipSync(JSON.stringify({ ok: request.headers.authorization === "Bearer sk-secret" })));
+      return;
+    }
+    const code = Number(request.url.slice(1));
+    response.writeHead(code, { location: `http://localhost:${target.address().port}/stolen` });
+    response.end();
+  });
+  await Promise.all([target, origin].map(server => new Promise(resolve => server.listen(0, "127.0.0.1", resolve))));
+  t.after(() => { target.close(); origin.close(); });
+  const base = `http://127.0.0.1:${origin.address().port}`;
+  for (const code of [301, 302, 307, 308]) {
+    await assert.rejects(desktop.jsonRequest(`${base}/${code}`, "POST", { input: ["private note"] }, "sk-secret"),
+      error => new RegExp(`Refused HTTP ${code} redirect to http://localhost:`).test(error.message) && !error.message.includes("sk-secret"));
+  }
+  assert.deepEqual(targetHits, []);
+  assert.deepEqual(await desktop.jsonRequest(`${base}/gzip`, "GET", undefined, "sk-secret"), { ok: true });
+});

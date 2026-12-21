@@ -5,7 +5,7 @@ const { createObsidianMock, requireWithMocks } = require("../../test-support/obs
 const mocks = { obsidian: createObsidianMock() };
 const { availableTools, toolByName, getToolDefinitions, chatInputEstimate } = requireWithMocks("src/tools/tool-catalog", mocks);
 const { ToolRegistry } = require("../../src/tools/registry");
-const { DEFAULTS, parsePositiveNumber } = requireWithMocks("src/settings/settings-schema", mocks);
+const { DEFAULTS, parsePositiveNumber, sanitizeHostList } = requireWithMocks("src/settings/settings-schema", mocks);
 const { CollectionMismatchError, signatureOf, describeEmbedding } = requireWithMocks("src/retrieval/collection-signature", mocks);
 
 test("tool registry exposes only tools with a handler and validates arguments per tool", () => {
@@ -102,4 +102,23 @@ test("collection signatures describe embeddings and mismatches share one error t
   const error = new CollectionMismatchError();
   assert.ok(error instanceof Error);
   assert.match(error.message, /Collection uses a different embedding provider/);
+});
+
+test("chat input estimate equals the UTF-8 size of the serialized request and accepts cached message sizes", () => {
+  const messages = [{ role: "user", content: "héllo ✓" }, { role: "assistant", content: "", tool_calls: [] }, { role: "tool", content: "{}" }];
+  const options = { readFile() {} };
+  const exact = new TextEncoder().encode(JSON.stringify({ messages, tools: availableTools(options) })).length;
+  assert.equal(chatInputEstimate(messages, options), exact);
+  assert.equal(chatInputEstimate([], {}), new TextEncoder().encode(JSON.stringify({ messages: [] })).length);
+  const sized = [];
+  assert.equal(chatInputEstimate(messages, options, message => { sized.push(message); return 10; }),
+    exact - messages.reduce((sum, message) => sum + new TextEncoder().encode(JSON.stringify(message)).length, 0) + 30);
+  assert.deepEqual(sized, messages);
+});
+
+test("remote media host lists keep only unique, bare, lowercase hostnames", () => {
+  assert.deepEqual(DEFAULTS.remoteMediaAllowedHosts, []);
+  assert.deepEqual(sanitizeHostList([" Upload.Wikimedia.org ", "upload.wikimedia.org", "https://x.test", "a.test/p", "b.test:80", "", 3, "127.0.0.1"]),
+    ["upload.wikimedia.org", "127.0.0.1"]);
+  assert.deepEqual(sanitizeHostList("x.test"), []);
 });

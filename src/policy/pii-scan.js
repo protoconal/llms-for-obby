@@ -186,10 +186,14 @@ function compileRules(rules) {
 
 // Each finding names a rule that matched a message and carries the matched text (shown only in the approval
 // prompt, so callers must not log or persist it).
-function findSensitiveContent(messages, rules, approved = new WeakMap(), silenced = new Map()) {
+// `clean`, when given, is a WeakSet of messages already known to match none of `rules`: they are skipped, and
+// messages found to match nothing (before approvals and silencing) are added. Only reuse it with the same rules.
+function findSensitiveContent(messages, rules, approved = new WeakMap(), silenced = new Map(), clean = null) {
   const findings = [];
   const compiledRules = compileRules(rules);
   for (const message of messages) {
+    if (clean?.has(message)) continue;
+    let matchedOrSkipped = false;
     const approvedRules = approved.get(message) || new Set();
     const globalSegments = extractMessageSegments(message, message);
     const segments = [];
@@ -212,12 +216,13 @@ function findSensitiveContent(messages, rules, approved = new WeakMap(), silence
       }
     }
     for (const { rule, regex } of compiledRules) {
-      if (approvedRules.has(rule.id)) continue;
+      if (approvedRules.has(rule.id)) { matchedOrSkipped = true; continue; }
       const global = rule.targets.includes(ALL_VAULT_CONTENT);
       const matches = global
         ? globalSegments.flatMap(segment => collectMatches(regex, segment.text, segment.sources))
         : segments.filter(segment => rule.targets.includes(segment.toolName))
           .flatMap(segment => collectMatches(regex, segment.text, segment.sources));
+      if (matches.length) matchedOrSkipped = true;
       const unsilenced = matches.filter(match => !match.path || !silenced.get(match.path)?.has(rule.id));
       if (unsilenced.length) {
         const distinct = new Map();
@@ -236,18 +241,18 @@ function findSensitiveContent(messages, rules, approved = new WeakMap(), silence
         });
       }
     }
+    if (clean && !matchedOrSkipped && message && typeof message === "object") clean.add(message);
   }
   return findings;
 }
 
-function redactString(text, options) {
-  const {
-    activeRules,
-    sources = [],
-    silenced = new Map(),
-    onlyFileRules = null,
-    redactedPaths = null
-  } = options;
+// A redaction context holds what is shared by every value of one message:
+//   activeRules    compiled { rule, regex } pairs to apply
+//   silenced       path -> rule IDs silenced for that file
+//   onlyFileRules  when set, path -> rule IDs: only matches attributed to these files and rules are redacted
+//   redactedPaths  when set, collects the paths of files whose text was redacted
+function redactString(text, context, sources = []) {
+  const { activeRules, silenced = new Map(), onlyFileRules = null, redactedPaths = null } = context;
   if (typeof text !== "string" || !text || !activeRules.length) return { text, changed: false };
   const spans = [];
   for (const { rule, regex } of activeRules) {
@@ -273,90 +278,32 @@ function redactString(text, options) {
   return { text: output, changed: true };
 }
 
-function redactTextValue(text, options) {
-  const {
-    activeRules,
-    sources = [],
-    silenced = new Map(),
-    depth = 0,
-    onlyFileRules = null,
-    redactedPaths = null
-  } = options;
-  if (typeof text !== "string" || !text || !activeRules.length) return { text, changed: false };
-  const transformSegment = (segment, segmentSources) => redactString(segment, {
-    activeRules,
-    sources: segmentSources,
-    silenced,
-    onlyFileRules,
-    redactedPaths
-  });
-  const transformPrefix = header => redactString(header, {
-    activeRules,
-    sources: [],
-    silenced,
-    onlyFileRules,
-    redactedPaths
-  });
-  return walkTextValue(text, { sources, depth, transformPrefix }, transformSegment);
+function redactTextValue(text, context, sources = []) {
+  if (typeof text !== "string" || !text || !context.activeRules.length) return { text, changed: false };
+  return walkTextValue(text, { sources, transformPrefix: header => redactString(header, context) },
+    (segment, segmentSources) => redactString(segment, context, segmentSources));
 }
 
-function redactValue(value, options) {
-  const {
-    activeRules,
-    rootMessage = null,
-    silenced = new Map(),
-    onlyFileRules = null,
-    redactedPaths = null
-  } = options;
-  if (typeof value === "string") return redactTextValue(value, {
-    activeRules,
-    sources: [],
-    silenced,
-    depth: 0,
-    onlyFileRules,
-    redactedPaths
-  });
+// Strings yield { text, changed }; other values { value, changed }. Only `rootMessage.content` carries file sources.
+function redactValue(value, context, rootMessage = null) {
+  if (typeof value === "string") return redactTextValue(value, context);
   if (!value || typeof value !== "object") return { value, changed: false };
+  const redactedChild = child => {
+    const redacted = redactValue(child, context);
+    return redacted.changed ? (typeof child === "string" ? redacted.text : redacted.value) : child;
+  };
   if (Array.isArray(value)) {
-    let changed = false;
-    const next = value.map(item => {
-      const redacted = redactValue(item, {
-        activeRules,
-        rootMessage: null,
-        silenced,
-        onlyFileRules,
-        redactedPaths
-      });
-      if (redacted.changed) changed = true;
-      return redacted.changed ? (typeof item === "string" ? redacted.text : redacted.value) : item;
-    });
+    const next = value.map(redactedChild);
+    const changed = next.some((item, index) => item !== value[index]);
     return { value: changed ? next : value, changed };
   }
   let changed = false;
   const next = {};
   for (const [key, child] of Object.entries(value)) {
-    if (rootMessage === value && key === "content" && typeof child === "string") {
-      const redacted = redactTextValue(child, {
-        activeRules,
-        sources: Array.isArray(value.piiFileSources) ? value.piiFileSources : [],
-        silenced,
-        depth: 0,
-        onlyFileRules,
-        redactedPaths
-      });
-      next[key] = redacted.text;
-      if (redacted.changed) changed = true;
-    } else {
-      const redacted = redactValue(child, {
-        activeRules,
-        rootMessage: null,
-        silenced,
-        onlyFileRules,
-        redactedPaths
-      });
-      next[key] = redacted.changed ? (typeof child === "string" ? redacted.text : redacted.value) : child;
-      if (redacted.changed) changed = true;
-    }
+    next[key] = rootMessage === value && key === "content" && typeof child === "string"
+      ? redactTextValue(child, context, Array.isArray(value.piiFileSources) ? value.piiFileSources : []).text
+      : redactedChild(child);
+    if (next[key] !== child) changed = true;
   }
   return { value: changed ? next : value, changed };
 }
@@ -370,81 +317,37 @@ function redactSensitiveContent(messages, rules, approved = new WeakMap(), silen
     const globalRules = active.filter(({ rule }) => rule.targets.includes(ALL_VAULT_CONTENT));
     const targetedRules = active.filter(({ rule }) => !rule.targets.includes(ALL_VAULT_CONTENT));
     if (typeof message === "string") {
-      return redactTextValue(message, {
-        activeRules: globalRules,
-        sources: [],
-        silenced,
-        depth: 0,
-        onlyFileRules
-      }).text;
+      return redactTextValue(message, { activeRules: globalRules, silenced, onlyFileRules }).text;
     }
     if (!message || typeof message !== "object") return message;
     const redactedPaths = new Set(message.piiRedactedPaths || []);
+    const context = activeRules => ({ activeRules, silenced, onlyFileRules, redactedPaths });
+    const rulesFor = toolName => targetedRules.filter(({ rule }) => rule.targets.includes(toolName));
     let current = message;
-    let changed = false;
     if (globalRules.length) {
-      const redacted = redactValue(current, {
-        activeRules: globalRules,
-        rootMessage: current,
-        silenced,
-        onlyFileRules,
-        redactedPaths
-      });
-      if (redacted.changed) { current = redacted.value; changed = true; }
+      current = redactValue(current, context(globalRules), current).value;
     }
     if (targetedRules.length) {
-      if (typeof message.piiToolName === "string" && typeof current.content === "string") {
-        const toolRules = targetedRules.filter(({ rule }) => rule.targets.includes(message.piiToolName));
-        if (toolRules.length) {
-          const redacted = redactTextValue(current.content, {
-            activeRules: toolRules,
-            sources: Array.isArray(message.piiFileSources) ? message.piiFileSources : [],
-            silenced,
-            depth: 0,
-            onlyFileRules,
-            redactedPaths
-          });
-          if (redacted.changed) {
-            current = { ...current, content: redacted.text };
-            changed = true;
-          }
-        }
+      const toolRules = typeof message.piiToolName === "string" ? rulesFor(message.piiToolName) : [];
+      if (toolRules.length && typeof current.content === "string") {
+        const redacted = redactTextValue(current.content, context(toolRules),
+          Array.isArray(message.piiFileSources) ? message.piiFileSources : []);
+        if (redacted.changed) current = { ...current, content: redacted.text };
       }
       if (Array.isArray(current.tool_calls)) {
-        let callsChanged = false;
         const nextCalls = current.tool_calls.map(call => {
           const toolName = call?.function?.name;
-          if (typeof toolName !== "string") return call;
-          const toolRules = targetedRules.filter(({ rule }) => rule.targets.includes(toolName));
-          if (!toolRules.length) return call;
+          const callRules = typeof toolName === "string" ? rulesFor(toolName) : [];
+          if (!callRules.length) return call;
           const args = call.function.arguments;
-          const redacted = typeof args === "string"
-            ? redactTextValue(args, {
-              activeRules: toolRules,
-              sources: [],
-              silenced,
-              depth: 0,
-              onlyFileRules,
-              redactedPaths
-            })
-            : redactValue(args, {
-              activeRules: toolRules,
-              rootMessage: null,
-              silenced,
-              onlyFileRules,
-              redactedPaths
-            });
+          const redacted = redactValue(args, context(callRules));
           if (!redacted.changed) return call;
-          callsChanged = true;
           return { ...call, function: { ...call.function, arguments: typeof args === "string" ? redacted.text : redacted.value } };
         });
-        if (callsChanged) {
-          current = { ...current, tool_calls: nextCalls };
-          changed = true;
-        }
+        if (nextCalls.some((call, index) => call !== current.tool_calls[index])) current = { ...current, tool_calls: nextCalls };
       }
     }
-    if (!changed) return message;
+    if (current === message) return message;
     if (typeof message.piiToolName === "string") {
       Object.defineProperty(current, "piiToolName", { value: message.piiToolName });
     }

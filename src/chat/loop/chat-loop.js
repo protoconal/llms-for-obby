@@ -232,7 +232,7 @@ async function runChat(settings, limitsTracker, messages, options = {}) {
   const messageSizes = new WeakMap();
   // Messages are never mutated once added (redaction replaces them), so their size is measured once.
   const messageEstimate = message => {
-    if (message === null || typeof message !== "object") return estimatedTokens(JSON.stringify(message ?? {}));
+    if (message === null || typeof message !== "object") return estimatedTokens(JSON.stringify(message) ?? "null");
     let size = messageSizes.get(message);
     if (size === undefined) messageSizes.set(message, size = estimatedTokens(JSON.stringify(message)));
     return size;
@@ -260,7 +260,7 @@ async function runChat(settings, limitsTracker, messages, options = {}) {
     const available = availableToolEntries(options);
     const tools = available.length && (bypassToolCallLimit || toolCount < maxToolCalls)
       ? available.map(tool => tool.definition) : undefined;
-    if (budget !== null && chatInputEstimate(conversation, tools ? options : {}) > budget) {
+    if (budget !== null && chatInputEstimate(conversation, tools ? options : {}, messageEstimate) > budget) {
       throw new Error("Chat input exceeds the estimated prompt budget; reduce the context or increase the configured context limit. No content was omitted.");
     }
     const estimate = conversation.reduce((sum, message) => sum + messageEstimate(message), 0);

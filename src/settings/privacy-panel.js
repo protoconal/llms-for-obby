@@ -2,7 +2,7 @@ const { Modal, Setting, Notice } = require("obsidian");
 const { ALL_VAULT_CONTENT, exportPiiRules, importPiiRules, validatePiiRules } = require("../policy/pii-rules");
 const { ruleColor, sanitizeRuleColors } = require("./rule-colors");
 const { privacyToolTargets } = require("../policy/privacy-targets");
-const { TOOL_NAMES } = require("./settings-schema");
+const { TOOL_NAMES, sanitizeHostList } = require("./settings-schema");
 
 class RuleTargetsModal extends Modal {
   constructor(app, ruleName, options, selected, onSubmit) {
@@ -168,6 +168,20 @@ function privacyPanel(el, plugin, { app, redraw }) {
         await plugin.saveSettings();
         redraw();
       }));
+
+    new Setting(el).setName("Remote media in replies").setHeading();
+    new Setting(el).setName("Hosts loaded without review")
+      .setDesc("Images and other media in chat replies load only after you review them, because a reply can hide conversation text in a media URL. Media from these hostnames (one per line, for example upload.wikimedia.org) loads directly when nothing about its URL looks risky; anything flagged is still reviewed. Empty by default.")
+      .addTextArea(text => {
+        text.setPlaceholder("upload.wikimedia.org").setValue((plugin.settings.remoteMediaAllowedHosts || []).join("\n"));
+        text.inputEl.rows = 3;
+        text.inputEl.addEventListener("blur", async () => {
+          const hosts = sanitizeHostList(text.getValue().split(/[\s,]+/));
+          plugin.settings.remoteMediaAllowedHosts = hosts;
+          text.setValue(hosts.join("\n"));
+          await plugin.saveSettings();
+        });
+      });
 }
 
 module.exports = { privacyPanel };

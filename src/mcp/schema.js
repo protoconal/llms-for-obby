@@ -16,6 +16,9 @@ const COUNT_KEYWORDS = [
   "minProperties", "maxProperties", "minItems", "maxItems", "minLength", "maxLength"
 ];
 const NUMBER_KEYWORDS = ["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"];
+// Parameter names reach the model verbatim (annotations are stripped, names cannot be), so they are limited to
+// identifier-like text that cannot carry instructions.
+const PROPERTY_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
 const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const isScalar = value => value === null || ["string", "number", "boolean"].includes(typeof value);
@@ -105,12 +108,16 @@ function checkSchema(schema, root = false) {
         has(schema.properties, "__proto__")) {
       throw new Error("Invalid or unsupported properties.");
     }
+    if (Object.keys(schema.properties).some(name => !PROPERTY_NAME.test(name))) {
+      throw new Error("Property names must be 1 to 64 letters, digits, '_', '.' or '-'.");
+    }
     for (const child of Object.values(schema.properties)) checkSchema(child);
   }
   if (has(schema, "required")) {
     const required = schema.required;
     if (!Array.isArray(required) || required.length > 64 ||
-        required.some(name => typeof name !== "string") || new Set(required).size !== required.length) {
+        required.some(name => typeof name !== "string" || !PROPERTY_NAME.test(name)) ||
+        new Set(required).size !== required.length) {
       throw new Error("Invalid required list.");
     }
   }
@@ -128,6 +135,11 @@ function checkSchema(schema, root = false) {
   }
 }
 
+// Compiled validators keyed by the normalized schema text. Tool schemas are recompiled for every chat turn otherwise,
+// and an AJV compile costs far more than the copy and serialization used as the key. Least recently used go first.
+const MAX_COMPILED = 256;
+const compiled = new Map();
+
 function compileMcpInputSchema(schema) {
   let normalized;
   try {
@@ -135,6 +147,20 @@ function compileMcpInputSchema(schema) {
   } catch {
     throw new Error("Invalid MCP input schema: expected bounded JSON.");
   }
+  const key = JSON.stringify(normalized);
+  const cached = compiled.get(key);
+  if (cached) {
+    compiled.delete(key);
+    compiled.set(key, cached);
+    return cached;
+  }
+  const parse = compileNormalized(normalized);
+  if (compiled.size >= MAX_COMPILED) compiled.delete(compiled.keys().next().value);
+  compiled.set(key, parse);
+  return parse;
+}
+
+function compileNormalized(normalized) {
   try {
     checkSchema(normalized, true);
   } catch (error) {

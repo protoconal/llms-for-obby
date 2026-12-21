@@ -1,6 +1,6 @@
 {
   "name": "llms-for-obsidian",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "private": true,
   "description": "Local-first chat, retrieval and wiki generation for Obsidian",
   "main": "main.js",

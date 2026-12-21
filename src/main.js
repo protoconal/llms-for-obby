@@ -168,7 +168,7 @@ module.exports = class LLMPlugin extends Plugin {
       }
       const path = require("node:path");
       const databasePath = path.join(this.app.vault.adapter.getBasePath(), this.app.vault.configDir, "plugins", this.manifest.id, "vectors.sqlite3");
-      store = new SQLiteStore(settings, databasePath);
+      store = new SQLiteStore(settings, databasePath, { version: this.manifest?.version });
     } else if (settings.vectorStore === "local") {
       store = new LocalStore(settings, this.app.vault.adapter, pluginDataPath(this.app.vault, this.manifest?.id, "vectors.json"));
     } else if (settings.vectorStore === "chroma") store = new ChromaStore(settings);

@@ -39,11 +39,6 @@ function addonFolders(addonsDir) {
   });
 }
 
-function manifestHashes(addonsDir) {
-  return Object.fromEntries(addonFolders(addonsDir).map(({ name, folder }) =>
-    [PLATFORMS[name], sha256(fs.readFileSync(path.join(folder, MANIFEST_NAME)))]));
-}
-
 // A zip with deterministic timestamps whose entries sit under <id>/, ready to unzip into <vault>/.obsidian/plugins/.
 function platformZip({ id, folder, root }) {
   const entries = {};
@@ -67,10 +62,9 @@ function packageRelease(addonsDir, releaseDir, root = path.join(__dirname, "..")
 if (require.main === module) {
   const [command, addonsDir, releaseDir] = process.argv.slice(2);
   try {
-    if (command === "hashes" && addonsDir) console.log(JSON.stringify(manifestHashes(addonsDir)));
-    else if (command === "package" && addonsDir && releaseDir) packageRelease(addonsDir, releaseDir);
+    if (command === "package" && addonsDir && releaseDir) packageRelease(addonsDir, releaseDir);
     else {
-      console.error("Usage: node scripts/package-release.js hashes <addons-dir> | package <addons-dir> <release-dir>");
+      console.error("Usage: node scripts/package-release.js package <addons-dir> <release-dir>");
       process.exit(2);
     }
   } catch (error) {
@@ -79,4 +73,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { PLATFORMS, LOOSE_ASSETS, manifestHashes, packageRelease };
+module.exports = { PLATFORMS, LOOSE_ASSETS, packageRelease };

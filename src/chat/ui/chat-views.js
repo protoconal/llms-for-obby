@@ -38,10 +38,23 @@ class ChatView extends PanelView {
   getViewType() { return CHAT_VIEW_TYPE; }
   getDisplayText() { return "LLM Chat"; }
   getIcon() { return "messages-square"; }
+  // Keeps the chat usable in a narrow sidebar. The classes are set here rather than selected with CSS :has(), whose
+  // broad selector invalidation is costly on every workspace change.
+  markContainers(on) {
+    for (const [selector, name] of [[".workspace-tabs", "llms-chat-tabs"],
+      [".workspace-split.mod-left-split, .workspace-split.mod-right-split", "llms-chat-split"]]) {
+      this.containerEl?.closest?.(selector)?.classList.toggle(name, on);
+    }
+  }
   async onOpen() {
     this.prepare();
+    this.markContainers(true);
     await this.manager.ready;
     this.component = mount(ChatManagerPanel, { target: this.contentEl, props: { manager: this.manager, app: this.plugin.app, owner: this } });
+  }
+  async onClose() {
+    this.markContainers(false);
+    await super.onClose();
   }
 }
 

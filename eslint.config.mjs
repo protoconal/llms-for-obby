@@ -1,7 +1,7 @@
-const js = require("@eslint/js");
-const globals = require("globals");
+import js from "@eslint/js";
+import globals from "globals";
 
-module.exports = [
+export default [
   { ignores: ["main.js", "node_modules/**", ".e2e/**", "test-data/**", "coverage/**"] },
   js.configs.recommended,
   {

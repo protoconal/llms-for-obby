@@ -37,7 +37,7 @@ test("release workflow creates missing releases and uploads assets", () => {
   assert.deepEqual(calls, [
     ["release", "view", "v1.0.0", "--repo", "owner/repo"],
     ["api", "-X", "POST", "repos/owner/repo/releases/generate-notes", "-f", "tag_name=v1.0.0", "--jq", ".body"],
-    ["release", "create", "v1.0.0", "--repo", "owner/repo", "--draft", "--notes-file", "release-notes.md"],
+    ["release", "create", "v1.0.0", "--repo", "owner/repo", "--draft", "--title", "v1.0.0", "--notes-file", "release-notes.md"],
     ["release", "upload", "v1.0.0", "release/bundle.zip", "--repo", "owner/repo", "--clobber"]
   ]);
 });
@@ -104,7 +104,7 @@ test("the one-button release workflow bumps, tags and calls the bundle and publi
 });
 
 test("releases are created as drafts and published only by the verifying workflow", () => {
-  assert.match(workflow, /gh release create .* --draft /);
+  assert.match(workflow, /gh release create .* --draft --title "\$RELEASE_TAG" /);
   const publish = fs.readFileSync(path.join(__dirname, "../../.github/workflows/publish-release.yml"), "utf8");
   for (const step of ["check-release-version.js", "sha256sum -c SHA256SUMS", "gh attestation verify", "--draft=false"]) {
     assert.ok(publish.includes(step), step);

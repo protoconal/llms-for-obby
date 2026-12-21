@@ -3,10 +3,12 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { sha256, verifyBinary } = require("../../src/retrieval/binary-integrity");
+const { MANIFEST_NAME, SIGNATURE_NAME, sha256, verifyBinary } = require("../../src/retrieval/binary-integrity");
 const { SQLiteServer } = require("../../src/retrieval/sqliteserver");
-const { writeChecksums, binaryFiles } = require("../../scripts/write-bin-checksums");
+const { binaryFiles, writeChecksums } = require("../../scripts/write-bin-checksums");
+const { generateAddonKey } = require("../../scripts/generate-addon-key");
 const { checkReleaseVersion } = require("../../scripts/check-release-version");
+const { signedAddon, signingKey } = require("../../test-support/addon-signing");
 
 function pluginFolder(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "obsidian-integrity-"));
@@ -16,57 +18,80 @@ function pluginFolder(t) {
   return dir;
 }
 
-test("binaries are verified against the checksum manifest", t => {
+test("binaries are verified against the signed checksum manifest", t => {
   const dir = pluginFolder(t);
   const file = path.join(dir, "bin", "sqlite3");
-  assert.equal(verifyBinary(dir, file, { expectedManifestHash: null }), "unverified");
-  assert.equal(verifyBinary(dir, path.join(os.tmpdir(), "elsewhere"), { expectedManifestHash: null }), "outside");
+  const key = signingKey();
+  // No manifest (a build from source or a manual install): nothing to trust, and nothing to reject.
+  assert.equal(verifyBinary(dir, file, { publicKey: key.publicKey }), "unverified");
+  assert.equal(verifyBinary(dir, path.join(os.tmpdir(), "elsewhere"), { publicKey: key.publicKey }), "outside");
 
-  const manifestHash = writeChecksums(dir);
-  assert.equal(verifyBinary(dir, file, { expectedManifestHash: manifestHash }), "verified");
+  signedAddon(dir, key);
+  assert.equal(verifyBinary(dir, file, { publicKey: key.publicKey }), "verified");
 
   fs.writeFileSync(file, "tampered");
-  assert.throws(() => verifyBinary(dir, file, { expectedManifestHash: manifestHash }), /failed its SHA-256 integrity check/);
+  assert.throws(() => verifyBinary(dir, file, { publicKey: key.publicKey }), /failed its SHA-256 integrity check/);
 });
 
-test("a release build rejects a missing, replaced or incomplete manifest", t => {
+test("a manifest that is unsigned, signed by another key, or edited is rejected", t => {
   const dir = pluginFolder(t);
   const file = path.join(dir, "bin", "sqlite3");
-  assert.throws(() => verifyBinary(dir, file, { expectedManifestHash: "0".repeat(64) }), /missing from the plugin folder/);
+  const key = signingKey();
+  writeChecksums(dir);
+  assert.throws(() => verifyBinary(dir, file, { publicKey: key.publicKey }), /is not signed/);
 
-  const manifestHash = writeChecksums(dir);
-  // An attacker who plants a binary and a matching manifest still cannot match the hash embedded in main.js.
+  // An attacker who plants a binary and a matching manifest cannot sign it: the key is not theirs to use.
   fs.writeFileSync(file, "planted");
-  fs.writeFileSync(path.join(dir, "bin-checksums.json"), JSON.stringify({ files: { "bin/sqlite3": sha256("planted") } }));
-  assert.throws(() => verifyBinary(dir, file, { expectedManifestHash: manifestHash }), /does not match this plugin build/);
+  signedAddon(dir, signingKey());
+  assert.throws(() => verifyBinary(dir, file, { publicKey: key.publicKey }), /was not signed with this plugin's release key/);
 
+  signedAddon(dir, key);
+  assert.equal(verifyBinary(dir, file, { publicKey: key.publicKey }), "verified");
+  fs.writeFileSync(path.join(dir, MANIFEST_NAME), fs.readFileSync(path.join(dir, MANIFEST_NAME), "utf8").replace(/[0-9a-f]{64}/, "0".repeat(64)));
+  assert.throws(() => verifyBinary(dir, file, { publicKey: key.publicKey }), /was not signed with this plugin's release key/);
+  fs.writeFileSync(path.join(dir, SIGNATURE_NAME), "not base64 signature");
+  assert.throws(() => verifyBinary(dir, file, { publicKey: key.publicKey }), /was not signed with this plugin's release key/);
+});
+
+test("with no release key configured a manifest cannot be trusted, so its binaries stay unverified", t => {
+  const dir = pluginFolder(t);
+  signedAddon(dir, signingKey());
+  assert.equal(verifyBinary(dir, path.join(dir, "bin", "sqlite3"), { publicKey: null }), "unverified");
+});
+
+test("an unlisted binary is rejected", t => {
+  const dir = pluginFolder(t);
+  const key = signingKey();
+  signedAddon(dir, key);
   const other = path.join(dir, "bin", "other");
   fs.writeFileSync(other, "x");
-  assert.throws(() => verifyBinary(dir, other, { expectedManifestHash: null }), /is not listed/);
+  assert.throws(() => verifyBinary(dir, other, { publicKey: key.publicKey }), /is not listed/);
 });
 
 test("an npm-installed extension is accepted without a manifest entry, but a listed one must still match", t => {
   const dir = pluginFolder(t);
+  const key = signingKey();
   const vec = path.join(dir, "node_modules", "sqlite-vec-linux-x64", "vec0.so");
   fs.mkdirSync(path.dirname(vec), { recursive: true });
   fs.writeFileSync(vec, "extension");
-  const release = { expectedManifestHash: "0".repeat(64), optional: true };
-  // A release build with no manifest at all (manual `npm ci` install) still loads the user's own extension.
-  assert.equal(verifyBinary(dir, vec, release), "unverified");
-  assert.throws(() => verifyBinary(dir, vec, { expectedManifestHash: "0".repeat(64) }), /missing from the plugin folder/);
+  const options = { publicKey: key.publicKey, optional: true };
+  // A manual `npm ci` install has no manifest at all, and the user's own extension still loads.
+  assert.equal(verifyBinary(dir, vec, options), "unverified");
 
-  // A manifest that is not this build's is still rejected, and a listed file must match its hash.
-  const manifestHash = writeChecksums(dir);
-  assert.throws(() => verifyBinary(dir, vec, release), /does not match this plugin build/);
-  assert.equal(verifyBinary(dir, vec, { expectedManifestHash: manifestHash, optional: true }), "verified");
+  signedAddon(dir, key);
+  assert.equal(verifyBinary(dir, vec, options), "verified");
   fs.writeFileSync(vec, "tampered");
-  assert.throws(() => verifyBinary(dir, vec, { expectedManifestHash: manifestHash, optional: true }), /failed its SHA-256 integrity check/);
+  assert.throws(() => verifyBinary(dir, vec, options), /failed its SHA-256 integrity check/);
 
   // A manifest from the add-on zip lists only bin/, so the npm file is simply not covered.
-  fs.writeFileSync(path.join(dir, "bin-checksums.json"), JSON.stringify({ files: { "bin/sqlite3": sha256("binary") } }));
-  const zipOnly = sha256(fs.readFileSync(path.join(dir, "bin-checksums.json")));
-  assert.equal(verifyBinary(dir, vec, { expectedManifestHash: zipOnly, optional: true }), "unverified");
-  assert.throws(() => verifyBinary(dir, vec, { expectedManifestHash: zipOnly }), /is not listed/);
+  fs.rmSync(path.join(dir, "node_modules"), { recursive: true });
+  fs.mkdirSync(path.dirname(vec), { recursive: true });
+  fs.writeFileSync(vec, "extension");
+  assert.equal(binaryFiles(dir).includes("node_modules/sqlite-vec-linux-x64/vec0.so"), true);
+  fs.writeFileSync(path.join(dir, MANIFEST_NAME), JSON.stringify({ files: { "bin/sqlite3": sha256("binary") } }));
+  assert.throws(() => verifyBinary(dir, vec, options), /was not signed/);
+  signedAddon(dir, key);
+  assert.equal(verifyBinary(dir, vec, options), "unverified");
 });
 
 test("the checksum script covers bin/ and the platform sqlite-vec extension", t => {
@@ -77,8 +102,25 @@ test("the checksum script covers bin/ and the platform sqlite-vec extension", t 
   fs.writeFileSync(path.join(vec, "package.json"), "{}");
   assert.deepEqual(binaryFiles(dir), ["bin/sqlite3", "node_modules/sqlite-vec-linux-x64/vec0.so"]);
   const manifest = writeChecksums(dir);
-  assert.equal(manifest, sha256(fs.readFileSync(path.join(dir, "bin-checksums.json"))));
-  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "bin-checksums.json"), "utf8")).files["bin/sqlite3"], sha256("binary"));
+  assert.equal(manifest, sha256(fs.readFileSync(path.join(dir, MANIFEST_NAME))));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, MANIFEST_NAME), "utf8")).files["bin/sqlite3"], sha256("binary"));
+});
+
+test("the key generator writes the public key into source and refuses to replace it without --force", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "obsidian-keygen-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "addon-public-key.js");
+  fs.writeFileSync(file, "module.exports = { key: null };\n");
+  const first = generateAddonKey({ file });
+  assert.equal(require(file).key, first.publicKey);
+  assert.throws(() => generateAddonKey({ file }), /already set/);
+  const second = generateAddonKey({ file, force: true });
+  assert.notEqual(second.publicKey, first.publicKey);
+
+  // The private key it prints signs manifests that the committed public key then verifies.
+  const folder = pluginFolder(t);
+  signedAddon(folder, second);
+  assert.equal(verifyBinary(folder, path.join(folder, "bin", "sqlite3"), { publicKey: second.publicKey }), "verified");
 });
 
 test("the release version check requires the tag, manifest, package and lock file to agree", t => {

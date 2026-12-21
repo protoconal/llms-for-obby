@@ -1,11 +1,16 @@
-// Writes bin-checksums.json for a plugin folder and prints the SHA-256 of that manifest. The release workflow embeds the
-// printed value in main.js so the plugin can verify the manifest, and through it every binary it runs.
-//   node scripts/write-bin-checksums.js <plugin-folder>
-const { createHash } = require("node:crypto");
+// Writes bin-checksums.json for a plugin folder and, when ADDON_SIGNING_KEY is set, signs it (bin-checksums.sig). The
+// plugin trusts a manifest only if the signature verifies against the public key committed in
+// src/retrieval/addon-public-key.js. Prints the SHA-256 of the manifest.
+//   node scripts/write-bin-checksums.js <plugin-folder> [--require-signature]
+// With --require-signature (releases) a missing key, or one that does not match the committed public key, is an error.
+const { createHash, createPrivateKey, sign } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
+const trust = require("../src/retrieval/addon-public-key");
+const { signatureMatches } = require("../src/retrieval/binary-integrity");
 
 const MANIFEST_NAME = "bin-checksums.json";
+const SIGNATURE_NAME = "bin-checksums.sig";
 
 function sha256(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
@@ -43,13 +48,43 @@ function writeChecksums(pluginDir) {
   return sha256(bytes);
 }
 
-if (require.main === module) {
-  const [pluginDir] = process.argv.slice(2);
-  if (!pluginDir) {
-    console.error("Usage: node scripts/write-bin-checksums.js <plugin-folder>");
-    process.exit(2);
-  }
-  console.log(writeChecksums(path.resolve(pluginDir)));
+// Signs the manifest in a plugin folder with an Ed25519 private key (PKCS8 DER, base64) and writes the signature.
+function signChecksums(pluginDir, privateKey) {
+  const bytes = fs.readFileSync(path.join(pluginDir, MANIFEST_NAME));
+  const key = createPrivateKey({ key: Buffer.from(privateKey, "base64"), format: "der", type: "pkcs8" });
+  const signature = sign(null, bytes, key).toString("base64");
+  fs.writeFileSync(path.join(pluginDir, SIGNATURE_NAME), signature + "\n");
+  return signature;
 }
 
-module.exports = { MANIFEST_NAME, binaryFiles, writeChecksums };
+if (require.main === module) {
+  const args = process.argv.slice(2);
+  const requireSignature = args.includes("--require-signature");
+  const [pluginDir] = args.filter(arg => !arg.startsWith("--"));
+  if (!pluginDir) {
+    console.error("Usage: node scripts/write-bin-checksums.js <plugin-folder> [--require-signature]");
+    process.exit(2);
+  }
+  try {
+    const dir = path.resolve(pluginDir);
+    const hash = writeChecksums(dir);
+    const privateKey = process.env.ADDON_SIGNING_KEY;
+    if (privateKey) {
+      signChecksums(dir, privateKey);
+      if (!trust.key || !signatureMatches(fs.readFileSync(path.join(dir, MANIFEST_NAME)),
+        fs.readFileSync(path.join(dir, SIGNATURE_NAME), "utf8"), trust.key)) {
+        throw new Error("ADDON_SIGNING_KEY does not match the public key in src/retrieval/addon-public-key.js. Run `node scripts/generate-addon-key.js`, commit the new public key and update the secret.");
+      }
+    } else if (requireSignature) {
+      throw new Error("ADDON_SIGNING_KEY is not set. Run `node scripts/generate-addon-key.js`, commit the public key it writes, and store the private key it prints as the ADDON_SIGNING_KEY repository secret.");
+    } else {
+      console.error("ADDON_SIGNING_KEY is not set: the add-on manifest is unsigned, so the plugin will not trust its binaries.");
+    }
+    console.log(hash);
+  } catch (error) {
+    console.error(error.message);
+    process.exit(1);
+  }
+}
+
+module.exports = { MANIFEST_NAME, SIGNATURE_NAME, binaryFiles, signChecksums, writeChecksums };

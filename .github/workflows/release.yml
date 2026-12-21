@@ -89,6 +89,8 @@ jobs:
     uses: ./.github/workflows/bundle.yml
     with:
       tag: ${{ needs.prepare.outputs.tag }}
+    secrets:
+      ADDON_SIGNING_KEY: ${{ secrets.ADDON_SIGNING_KEY }}
     permissions:
       contents: write
       id-token: write

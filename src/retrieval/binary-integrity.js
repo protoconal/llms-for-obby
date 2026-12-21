@@ -1,10 +1,13 @@
-const { createHash } = require("node:crypto");
+const { createHash, createPublicKey, verify } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
+const trust = require("./addon-public-key");
 
-// Written next to main.js by the release workflow (scripts/write-bin-checksums.js). Maps plugin-relative paths of every
-// executable or loadable binary the plugin may run to their SHA-256.
+// Written by the release workflow (scripts/write-bin-checksums.js) into the add-on payload. The manifest maps
+// plugin-relative paths of every executable or loadable binary the plugin may run to their SHA-256, and the signature
+// file holds a base64 Ed25519 signature of the manifest's exact bytes made with the release key.
 const MANIFEST_NAME = "bin-checksums.json";
+const SIGNATURE_NAME = "bin-checksums.sig";
 
 const cache = new Map();
 
@@ -12,19 +15,16 @@ function sha256(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-// Release builds embed the SHA-256 of the manifest (esbuild `define`, see esbuild.config.mjs), so the manifest itself
-// cannot be swapped together with a planted binary. Builds from source have no embedded value.
-// A single main.js can serve every platform: the release build may instead embed a map of `${platform}-${arch}` to that
-// platform's manifest hash. A platform missing from the map has no add-on, so any binary in the plugin folder is refused.
-const NO_ADDON_FOR_PLATFORM = "none";
-
-function embeddedManifestHash(platform = process.platform, arch = process.arch) {
-  /* global __BIN_MANIFEST_SHA256__, __BIN_MANIFEST_HASHES__ */
-  if (typeof __BIN_MANIFEST_SHA256__ === "string") return __BIN_MANIFEST_SHA256__;
-  if (typeof __BIN_MANIFEST_HASHES__ === "object" && __BIN_MANIFEST_HASHES__ !== null) {
-    return __BIN_MANIFEST_HASHES__[`${platform}-${arch}`] || NO_ADDON_FOR_PLATFORM;
+// The signature authenticates the manifest, so a planted binary cannot be paired with a planted manifest: only the
+// holder of the release key can produce a signature that matches the public key committed in the source. Because the
+// key is source, not release data, main.js builds identically from a clean checkout.
+function signatureMatches(manifestBytes, signatureText, publicKey) {
+  try {
+    const key = createPublicKey({ key: Buffer.from(publicKey, "base64"), format: "der", type: "spki" });
+    return verify(null, manifestBytes, key, Buffer.from(signatureText.trim(), "base64"));
+  } catch {
+    return false;
   }
-  return null;
 }
 
 function relativeToPlugin(pluginDir, file) {
@@ -32,32 +32,41 @@ function relativeToPlugin(pluginDir, file) {
   return !relative || relative === ".." || relative.startsWith("../") || path.isAbsolute(relative) ? null : relative;
 }
 
-// Checks a binary inside the plugin folder against the manifest.
+// Checks a binary inside the plugin folder against the signed manifest.
 //   "outside"    the file is not in the plugin folder, so nothing is expected of it
-//   "unverified" there is no manifest (build from source or manual install), or, with `optional`, the file is not listed
-//   "verified"   the manifest lists the file and its hash matches
-// Anything else throws: a hash mismatch, an unlisted file, or a missing/mismatched manifest in a release build.
+//   "unverified" there is no manifest (build from source or manual install), no release key is configured, or, with
+//                `optional`, the file is not listed. Callers must not run an unverified bin/ binary.
+//   "verified"   the signed manifest lists the file and its hash matches
+// Anything else throws: an unsigned or wrongly signed manifest, a hash mismatch, or an unlisted file.
 // `optional` is for files the release checksums never cover, such as an extension from the user's own `npm ci`: they
-// are accepted when the manifest is absent or does not list them, but a listed file must still match, and a manifest
-// that does not belong to this build is still an error.
-function verifyBinary(pluginDir, file, { expectedManifestHash = embeddedManifestHash(), optional = false } = {}) {
+// are accepted when the manifest does not list them, but a listed file must still match.
+function verifyBinary(pluginDir, file, { publicKey = trust.key, optional = false } = {}) {
   const relative = relativeToPlugin(pluginDir, file);
   if (!relative) return "outside";
   const manifestPath = path.join(pluginDir, MANIFEST_NAME);
+  const signaturePath = path.join(pluginDir, SIGNATURE_NAME);
   let manifestStat;
   try { manifestStat = fs.statSync(manifestPath); }
   catch (error) {
     if (error.code !== "ENOENT") throw error;
-    if (expectedManifestHash && !optional) throw new Error(`${MANIFEST_NAME} is missing from the plugin folder; reinstall the plugin from its release.`, { cause: error });
     return "unverified";
   }
+  if (!publicKey) return "unverified";
+
+  let signatureStat;
+  try { signatureStat = fs.statSync(signaturePath); }
+  catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    throw new Error(`${MANIFEST_NAME} is not signed (${SIGNATURE_NAME} is missing); reinstall the plugin from its release.`, { cause: error });
+  }
   const fileStat = fs.statSync(file);
-  const key = [file, fileStat.size, fileStat.mtimeMs, manifestStat.size, manifestStat.mtimeMs, expectedManifestHash].join("|");
+  const key = [file, fileStat.size, fileStat.mtimeMs, manifestStat.size, manifestStat.mtimeMs,
+    signatureStat.size, signatureStat.mtimeMs, publicKey].join("|");
   if (cache.get(key) === "verified") return "verified";
 
   const manifestBytes = fs.readFileSync(manifestPath);
-  if (expectedManifestHash && sha256(manifestBytes) !== expectedManifestHash) {
-    throw new Error(`${MANIFEST_NAME} does not match this plugin build; reinstall the plugin from its release.`);
+  if (!signatureMatches(manifestBytes, fs.readFileSync(signaturePath, "utf8"), publicKey)) {
+    throw new Error(`${MANIFEST_NAME} was not signed with this plugin's release key; reinstall the plugin from its release.`);
   }
   let files;
   try { files = JSON.parse(manifestBytes.toString("utf8")).files; }
@@ -74,4 +83,4 @@ function verifyBinary(pluginDir, file, { expectedManifestHash = embeddedManifest
   return "verified";
 }
 
-module.exports = { MANIFEST_NAME, sha256, verifyBinary };
+module.exports = { MANIFEST_NAME, SIGNATURE_NAME, sha256, signatureMatches, verifyBinary };

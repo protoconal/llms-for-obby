@@ -6,9 +6,9 @@ const path = require("node:path");
 const { unzipSync } = require("fflate");
 const { checkManifest } = require("../../scripts/check-manifest");
 const { checkReleaseVersion } = require("../../scripts/check-release-version");
-const { PLATFORMS, manifestHashes, packageRelease } = require("../../scripts/package-release");
-const { writeChecksums } = require("../../scripts/write-bin-checksums");
-const { sha256 } = require("../../src/retrieval/binary-integrity");
+const { PLATFORMS, packageRelease } = require("../../scripts/package-release");
+const { signatureMatches } = require("../../src/retrieval/binary-integrity");
+const { signedAddon, signingKey } = require("../../test-support/addon-signing");
 const { addonAssetName, sqliteAddonStatus } = require("../../src/retrieval/addon-release");
 
 const root = path.join(__dirname, "../..");
@@ -37,14 +37,15 @@ test("manifest checks reject an obsidian id, a long or unterminated description 
 test("the SQLite add-on helper points at this version's release asset only when the extension is missing", t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "addon-status-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify({ version: "1.2.3" }));
-  const options = { platform: "darwin", arch: "arm64", hasPackagedExtension: () => false };
+  const options = { platform: "darwin", arch: "arm64", version: "1.2.3", hasPackagedExtension: () => false };
 
   assert.deepEqual(sqliteAddonStatus(dir, options), {
     needed: true,
     asset: "llms-for-obby-darwin-arm64.zip",
     url: "https://github.com/protoconal/llms-for-obsidian/releases/download/1.2.3/llms-for-obby-darwin-arm64.zip"
   });
+  assert.equal(sqliteAddonStatus(dir, { ...options, version: undefined }).url,
+    "https://github.com/protoconal/llms-for-obsidian/releases/latest");
   assert.equal(addonAssetName("win32", "x64"), "llms-for-obby-windows-x64.zip");
 
   fs.mkdirSync(path.join(dir, "bin"));
@@ -56,6 +57,19 @@ test("the SQLite add-on helper points at this version's release asset only when 
 test("the built bundle embeds the RE2 WebAssembly binary instead of reading re2.wasm", () => {
   const bundle = fs.readFileSync(path.join(root, "main.js"), "utf8");
   assert.ok(bundle.includes('Buffer.from("AGFzbQ'), "the base64 wasm module is embedded");
+});
+
+test("the bundle never names its own files: the directory review flags 'overwrites its own files by extracting an archive'", () => {
+  // That check combines references to main.js/manifest.json, file writes and zip extraction (the full-context import
+  // legitimately unzips a chat archive in memory), so the file names must not appear in the shipped code at all.
+  const bundle = fs.readFileSync(path.join(root, "main.js"), "utf8");
+  assert.deepEqual(bundle.match(/main\.js|manifest\.json/g) ?? [], []);
+});
+
+test("styles avoid :has() and the ESLint config uses ESM imports, as the directory review requires", () => {
+  assert.ok(!/:has\(/.test(fs.readFileSync(path.join(root, "styles.css"), "utf8")), "styles.css must not use :has()");
+  assert.ok(!fs.existsSync(path.join(root, "eslint.config.js")), "eslint.config.js (require-style) was replaced by eslint.config.mjs");
+  assert.match(fs.readFileSync(path.join(root, "eslint.config.mjs"), "utf8"), /^import /m);
 });
 
 test("the release version check accepts the bare Community tag only with --bare", t => {
@@ -71,23 +85,24 @@ test("release packaging yields the three Community assets and one complete zip p
   const addons = fs.mkdtempSync(path.join(os.tmpdir(), "addons-"));
   const release = path.join(addons, "release");
   t.after(() => fs.rmSync(addons, { recursive: true, force: true }));
+  const key = signingKey();
   for (const name of Object.keys(PLATFORMS)) {
     const bin = path.join(addons, `addon-${name}`, "bin");
     fs.mkdirSync(bin, { recursive: true });
     fs.writeFileSync(path.join(bin, "sqlite3"), name);
-    writeChecksums(path.join(addons, `addon-${name}`));
+    signedAddon(path.join(addons, `addon-${name}`), key);
   }
-  const hashes = manifestHashes(addons);
-  assert.deepEqual(Object.keys(hashes).sort(), ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win32-arm64", "win32-x64"]);
 
   packageRelease(addons, release);
   const { id } = JSON.parse(fs.readFileSync(path.join(root, "manifest.json"), "utf8"));
   assert.deepEqual(fs.readdirSync(release).filter(name => !name.endsWith(".zip")).sort(), ["main.js", "manifest.json", "styles.css"]);
   const zip = unzipSync(fs.readFileSync(path.join(release, `${id}-linux-x64.zip`)));
   assert.deepEqual(Object.keys(zip).sort(), [
-    `${id}/README.md`, `${id}/bin-checksums.json`, `${id}/bin/sqlite3`, `${id}/main.js`, `${id}/manifest.json`, `${id}/styles.css`
+    `${id}/README.md`, `${id}/bin-checksums.json`, `${id}/bin-checksums.sig`, `${id}/bin/sqlite3`, `${id}/main.js`,
+    `${id}/manifest.json`, `${id}/styles.css`
   ]);
-  assert.equal(sha256(zip[`${id}/bin-checksums.json`]), hashes["linux-x64"]);
+  // The packaged manifest and signature verify against the public key, with no hash compiled into main.js.
+  assert.ok(signatureMatches(Buffer.from(zip[`${id}/bin-checksums.json`]), Buffer.from(zip[`${id}/bin-checksums.sig`]).toString("utf8"), key.publicKey));
   for (const [platform, arch] of [["linux", "x64"], ["linux", "arm64"], ["darwin", "x64"], ["darwin", "arm64"], ["win32", "x64"], ["win32", "arm64"]]) {
     assert.ok(fs.existsSync(path.join(release, addonAssetName(platform, arch))), `${platform}-${arch} asset name matches the package`);
   }

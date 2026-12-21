@@ -31,7 +31,8 @@ function vectorLiteral(vector) {
 }
 
 class SQLiteStore {
-  constructor(settings, databasePath) {
+  constructor(settings, databasePath, { version } = {}) {
+    this.version = version;
     this.settings = settings;
     this.databasePath = databasePath;
     this.collection = sqlText(settings.collection);
@@ -60,11 +61,11 @@ class SQLiteStore {
     } else {
       try {
         const { createRequire } = require("node:module");
-        extension = createRequire(path.join(pluginDir, "main.js"))("sqlite-vec").getLoadablePath();
+        extension = createRequire(path.join(pluginDir, "package.json"))("sqlite-vec").getLoadablePath();
       } catch (first) {
         try { extension = require("sqlite-vec").getLoadablePath(); }
         catch {
-          const addon = sqliteAddonStatus(pluginDir);
+          const addon = sqliteAddonStatus(pluginDir, { version: this.version });
           const remedy = addon.needed
             ? `Download ${addon.asset} from ${addon.url} and unzip it into ${path.dirname(pluginDir)}, or install sqlite-vec in ${pluginDir} with "npm ci --omit=dev".`
             : `Install it in ${pluginDir} with "npm ci --omit=dev".`;

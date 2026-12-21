@@ -3,11 +3,6 @@ Releases
 Warning
 The release name null does not include the version 0.2.5 from manifest.json.
 
-Recommendation
-Release contains extra unsupported files
-llms-for-obby-darwin-arm64.zip, llms-for-obby-darwin-x64.zip, llms-for-obby-linux-arm64.zip, llms-for-obby-linux-x64.zip, llms-for-obby-windows-arm64.zip, llms-for-obby-windows-x64.zip, SHA256SUMS
-All other files will not be downloaded by Obsidian.
-
 Pass
 The main.js release asset has a verified GitHub artifact attestation.
 

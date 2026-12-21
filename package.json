@@ -13,7 +13,7 @@
     "test:setup": "node scripts/setup-test-pipeline.js",
     "obsidian:e2e": "npm run build && npm run test:setup && xvfb-run -a -s '-screen 0 1280x800x24' node scripts/obsidian-e2e.mjs",
     "test:e2e": "npm run obsidian:e2e -- --smoke",
-    "lint": "eslint src test test-support scripts esbuild.config.mjs eslint.config.js"
+    "lint": "eslint src test test-support scripts esbuild.config.mjs eslint.config.mjs"
   },
   "license": "Apache-2.0",
   "engines": {

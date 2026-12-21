@@ -16,6 +16,10 @@ on:
         description: Version tag to build and draft a release for (the bare manifest version)
         required: true
         type: string
+    secrets:
+      ADDON_SIGNING_KEY:
+        description: Ed25519 private key (PKCS8 DER, base64) that signs the SQLite add-on checksum manifests
+        required: false
 permissions:
   contents: read
 env:
@@ -160,9 +164,15 @@ jobs:
             ")
           fi
           ls payload/bin
-      - name: Record binary checksums
+      - name: Record and sign binary checksums
+        env:
+          ADDON_SIGNING_KEY: ${{ secrets.ADDON_SIGNING_KEY }}
         run: |
-          hash="$(node scripts/write-bin-checksums.js payload)"
+          # The manifest is signed so the plugin can trust it without any release data compiled into main.js; a release
+          # (RELEASE_TAG set) must be signed with the key matching src/retrieval/addon-public-key.js.
+          flags=""
+          if [ -n "$RELEASE_TAG" ]; then flags="--require-signature"; fi
+          hash="$(node scripts/write-bin-checksums.js payload $flags)"
           echo "${{ matrix.name }} bin-checksums.json sha256: $hash" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -191,11 +201,9 @@ jobs:
           path: addons
       - name: Build main.js and package the release assets
         run: |
-          # One main.js serves every platform. It embeds each platform's manifest hash, so the plugin can reject a swapped
-          # manifest or binary whichever add-on zip the user installs.
-          hashes="$(node scripts/package-release.js hashes addons)"
-          echo "$hashes" >> "$GITHUB_STEP_SUMMARY"
-          LLMS_BIN_MANIFEST_HASHES="$hashes" npm run build
+          # One main.js serves every platform and is built from source alone (the add-on trust anchor is the public key
+          # committed in src/retrieval/addon-public-key.js), so anyone can rebuild it and compare.
+          npm run build
           node scripts/package-release.js package addons release
       - name: Write SHA256SUMS
         working-directory: release
@@ -214,7 +222,7 @@ jobs:
               -f tag_name="$RELEASE_TAG" --jq .body)"
             printf '%s\n\nQuick start guide: https://github.com/%s/blob/%s/README.md#quick-start\n\nVerify a download with `sha256sum -c SHA256SUMS` and `gh attestation verify <file> --repo %s`.\n' \
               "$notes" "$GITHUB_REPOSITORY" "$RELEASE_TAG" "$GITHUB_REPOSITORY" > release-notes.md
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft --notes-file release-notes.md
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft --title "$RELEASE_TAG" --notes-file release-notes.md
           fi
           gh release upload "$RELEASE_TAG" release/* --repo "$GITHUB_REPOSITORY" --clobber
         env:

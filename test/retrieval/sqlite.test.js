@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { createObsidianMock, requireWithMocks } = require("../../test-support/obsidian-mock");
+const { signedAddon, signingKey } = require("../../test-support/addon-signing");
 const obsidian = createObsidianMock({ Platform: { isDesktopApp: true } });
 const Plugin = requireWithMocks("main.js", { obsidian });
 const { SQLiteStore } = requireWithMocks("src/retrieval/sqlitestore", { obsidian });
@@ -183,7 +184,11 @@ test("SQLite stores float32 BLOBs and still searches legacy JSON-text embeddings
 
 test("SQLiteStore prefers a bundled vec0 extension in <plugin>/bin before node_modules", t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "obsidian-sqlite-ext-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const trust = require("../../src/retrieval/addon-public-key");
+  const key = signingKey();
+  const original = trust.key;
+  trust.key = key.publicKey;
+  t.after(() => { trust.key = original; fs.rmSync(dir, { recursive: true, force: true }); });
   const store = new SQLiteStore(DEFAULTS, path.join(dir, "vectors.sqlite3"));
   const fallback = store.extensionPath();
   assert.ok(fs.existsSync(fallback));
@@ -193,9 +198,7 @@ test("SQLiteStore prefers a bundled vec0 extension in <plugin>/bin before node_m
   fs.writeFileSync(bundled, "");
   // Without a checksum manifest the bundled file is not trusted, so resolution falls back to node_modules.
   assert.equal(store.extensionPath(), fallback);
-  fs.writeFileSync(path.join(dir, "bin-checksums.json"), JSON.stringify({
-    files: { [`bin/vec0.${suffix}`]: require("node:crypto").createHash("sha256").update("").digest("hex") }
-  }));
+  signedAddon(dir, key);
   assert.equal(store.extensionPath(), process.platform === "win32" ? bundled.replace(/\\/g, "/") : bundled);
   fs.writeFileSync(bundled, "tampered");
   assert.throws(() => store.extensionPath(), /failed its SHA-256 integrity check/);

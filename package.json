@@ -19,7 +19,7 @@
     "@modelcontextprotocol/sdk": "1.32.3",
     "re2-wasm": "1.0.2",
     "sqlite-vec": "0.1.9",
-    "undici": "6.23.0",
+    "undici": "8.14.1",
     "zod": "4.6.7"
   },
   "overrides": {
@@ -29,9 +29,9 @@
     "@eslint/js": "^10.0.1",
     "esbuild": "0.28.2",
     "esbuild-svelte": "^0.9.5",
-    "eslint": "^9.39.5",
+    "eslint": "^10.17.0",
     "globals": "^17.15.0",
-    "playwright-core": "1.58.0",
+    "playwright-core": "1.66.1",
     "svelte": "^5.61.1"
   }
 }

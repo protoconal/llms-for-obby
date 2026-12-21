@@ -3,47 +3,20 @@ const { ChatArchives, ArchivePicker } = require("./archive");
 const { searchNotes } = require("../vault/search");
 const { ChatQueueStore } = require("./chat-queue-store");
 const { MESSAGE_LIMIT, createAttachment } = require("./chat-attachments");
-const { QUESTION_ANSWER_LIMIT, EXTERNAL_ARGS_BYTE_LIMIT } = require("../constants");
+const { QUESTION_ANSWER_LIMIT } = require("../constants");
 const { compactConversation } = require("./compaction");
 const { processQueue } = require("./queue-runner");
 const { modelChoiceValue, selectModel } = require("../settings/model-providers");
 const { saveSetting } = require("../settings/save-setting");
-const { DEFAULT_PII_RULES, getToolPolicy } = require("../policy/tool-policy");
-const { TOOL_POLICY_VALUES, NOTE_PII_ACTIONS, toolPolicyOrAsk } = require("../policy/policy-values");
+const { DEFAULT_PII_RULES } = require("../policy/tool-policy");
+const { TOOL_POLICY_VALUES, NOTE_PII_ACTIONS } = require("../policy/policy-values");
 const { getToolDefinitions } = require("../tools/tools");
 const { parseSlashSkill } = require("../vault/skills");
 const { usesActiveNote, usesVault, toContextMode } = require("./context-mode");
 const { NotePrivacyDefaults } = require("./note-privacy-defaults");
-
-function displayExternalArgs(args) {
-  try {
-    const json = JSON.stringify(args);
-    return typeof json === "string" && new TextEncoder().encode(json).length <= EXTERNAL_ARGS_BYTE_LIMIT ? json : null;
-  } catch (_) {
-    return null;
-  }
-}
-
-function displayToolArgs(args) {
-  if (args === undefined || args === null) return "";
-  if (typeof args === "string") return `Query: ${args.length > 500 ? args.slice(0, 500) + "…" : args}`;
-  if (typeof args === "object" && !Array.isArray(args) && typeof args.path === "string") {
-    if (typeof args.recursive === "boolean") {
-      const folder = args.path || "/";
-      return args.recursive ? `Folder: ${folder} (recursive)` : `Folder: ${folder}`;
-    }
-    return args.offset > 0 ? `File: ${args.path} (offset ${args.offset})` : `File: ${args.path}`;
-  }
-  return displayExternalArgs(args) || "";
-}
-
-function toolTrace(args) {
-  const display = displayToolArgs(args);
-  if (!display) return "";
-  const singleLine = display.replace(/\s+/g, " ").trim();
-  const bounded = singleLine.length > 120 ? singleLine.slice(0, 119) + "…" : singleLine;
-  return ` (${bounded})`;
-}
+const { displayExternalArgs, displayToolArgs, toolTrace } = require("./tool-display");
+const { toolActionsSummary: summarizeToolActions, noteDefaultsSummary: summarizeNoteDefaults,
+  chatModelOptions } = require("./session-summaries");
 
 function emptyUsage() {
   return { promptTokens: 0, completionTokens: 0, totalTokens: 0, reportedCost: null, requests: 0,
@@ -393,65 +366,7 @@ class ChatSession {
     this.persistDefaultsQuietly();
   }
   noteDefaultsSummary() {
-    const settings = this.plugin?.settings || {};
-    const configuredRules = Array.isArray(settings.piiRules) ? settings.piiRules : DEFAULT_PII_RULES;
-    const ruleNames = new Map(configuredRules.map(rule => [rule.id, rule.name]));
-    const byPath = new Map();
-    const addEntry = (path, ruleId, action) => {
-      let group = byPath.get(path);
-      if (!group) {
-        group = {
-          path,
-          unredactedOrigins: [...(this.unredactedDisclosures.get(path) || [])],
-          rules: []
-        };
-        byPath.set(path, group);
-      }
-      if (!group.rules.some(item => item.ruleId === ruleId)) {
-        group.rules.push({
-          ruleId,
-          ruleName: ruleNames.get(ruleId) || ruleId,
-          action
-        });
-      }
-    };
-    for (const [path, actions] of this.notePiiActions || []) {
-      for (const [ruleId, action] of actions) addEntry(path, ruleId, action);
-    }
-    for (const [path, rules] of this.silencedPiiRules || []) {
-      for (const ruleId of rules) addEntry(path, ruleId, "allow");
-    }
-    const notes = [...byPath.values()];
-    const counts = { allow: 0, redact: 0, block: 0 };
-    let ruleCount = 0;
-    for (const note of notes) {
-      for (const rule of note.rules) {
-        ruleCount++;
-        if (rule.action in counts) counts[rule.action]++;
-      }
-    }
-    const activeNotePath = this.plugin?.app?.workspace?.getActiveFile?.()?.path || "";
-    const vaultFiles = typeof this.plugin?.app?.vault?.getMarkdownFiles === "function"
-      ? this.plugin.app.vault.getMarkdownFiles().map(file => file.path).sort((a, b) => a.localeCompare(b))
-      : [];
-    const availableNotes = [...new Set([
-      ...(activeNotePath ? [activeNotePath] : []),
-      ...notes.map(note => note.path),
-      ...vaultFiles
-    ])];
-    const availableRules = configuredRules
-      .filter(rule => typeof rule?.id === "string" && rule.id)
-      .map(rule => ({ id: rule.id, name: rule.name || rule.id }));
-    return {
-      piiScanEnabled: settings.piiScanEnabled === true,
-      noteCount: notes.length,
-      ruleCount,
-      counts,
-      notes,
-      activeNotePath,
-      availableNotes,
-      availableRules
-    };
+    return summarizeNoteDefaults(this);
   }
   async resetToolPolicy(toolName, scope) {
     if (scope === "session") {
@@ -488,67 +403,7 @@ class ChatSession {
     this.persistDefaultsQuietly();
   }
   toolActionsSummary() {
-    const settings = this.plugin?.settings || {};
-    const defaultToolPolicy = toolPolicyOrAsk(settings.defaultToolPolicy);
-    const builtinTools = getToolDefinitions().map(tool => {
-      const name = tool.function.name;
-      const globalPolicy = getToolPolicy(settings, name);
-      const rawSession = this.sessionToolPolicies.get(name);
-      const sessionPolicy = TOOL_POLICY_VALUES.includes(rawSession) ? rawSession : null;
-      const effectivePolicy = sessionPolicy || globalPolicy;
-      const bypassed = this.ignoreSearchGuards && effectivePolicy === "ask";
-      return {
-        name,
-        description: tool.function.description || "",
-        globalPolicy,
-        sessionPolicy,
-        effectivePolicy,
-        bypassed,
-        effectiveAction: bypassed ? "allow" : effectivePolicy
-      };
-    });
-    const externalTools = [];
-    const servers = Array.isArray(settings.mcpServers) ? settings.mcpServers : [];
-    for (const server of servers) {
-      if (!server || typeof server.id !== "string" || !Array.isArray(server.toolSettings)) continue;
-      const status = this.plugin?.mcpConnections?.state?.(server.id)?.status || "disconnected";
-      for (const tool of server.toolSettings) {
-        if (!tool || tool.enabled !== true || typeof tool.name !== "string") continue;
-        externalTools.push({
-          id: `mcp:${server.id}:${tool.name}`,
-          source: "mcp",
-          provider: server.name || server.id,
-          name: tool.name,
-          description: "",
-          policy: toolPolicyOrAsk(tool.policy),
-          status
-        });
-      }
-    }
-    const subpluginEntries = typeof this.plugin?.subpluginToolEntries === "function"
-      ? this.plugin.subpluginToolEntries() : [];
-    for (const tool of subpluginEntries) {
-      const fullName = tool?.definition?.function?.name;
-      const configured = fullName ? settings.subpluginTools?.[fullName] : null;
-      if (configured?.enabled !== true) continue;
-      externalTools.push({
-        id: `subplugin:${fullName}`,
-        source: "subplugin",
-        provider: tool.subplugin?.providerName || "Subplugin",
-        name: tool.subplugin?.toolName || fullName,
-        description: tool.definition?.function?.description || "",
-        policy: toolPolicyOrAsk(configured.policy),
-        status: "connected"
-      });
-    }
-    return {
-      defaultToolPolicy,
-      ignoreSearchGuards: this.ignoreSearchGuards,
-      piiScanEnabled: settings.piiScanEnabled === true,
-      overrideCount: builtinTools.filter(tool => tool.sessionPolicy !== null).length,
-      builtinTools,
-      externalTools
-    };
+    return summarizeToolActions(this);
   }
   activeNoticeActions(message) {
     const actions = this.noticeActions.get(message);
@@ -651,24 +506,7 @@ class ChatSession {
   }
   setSkill(id) { this.skillId = id; this.emit(); }
   chatModels() {
-    const settings = this.plugin?.settings;
-    const providers = Array.isArray(settings?.modelProviders) ? settings.modelProviders : [];
-    const withChat = providers.filter(provider => Array.isArray(provider.chatModels) && provider.chatModels.length);
-    const multipleProviders = withChat.length > 1;
-    const options = [];
-    for (const provider of withChat) {
-      for (const model of provider.chatModels) {
-        options.push({
-          value: modelChoiceValue(provider.id, model),
-          label: multipleProviders ? `${provider.name}: ${model}` : model,
-          title: `${provider.name}: ${model}`
-        });
-      }
-    }
-    if (!options.length && settings?.chatModel) {
-      options.push({ value: "", label: settings.chatModel, title: settings.chatModel });
-    }
-    return options;
+    return chatModelOptions(this.plugin?.settings);
   }
   selectedChatModel() {
     const selection = this.plugin?.settings?.chatSelection;

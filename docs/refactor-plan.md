@@ -39,7 +39,7 @@ Phase B, shared helpers
 
 Phase C, structural changes
 - [x] C1 `NotePrivacyDefaults` class
-- [ ] C2 Move display and summary code out of `chat-session.js`
+- [x] C2 Move display and summary code out of `chat-session.js`
 - [ ] C3 Tool definitions in one dependency-free module
 - [ ] C4 Split `tool-policy.js`
 - [ ] C5 Break up `runChat`

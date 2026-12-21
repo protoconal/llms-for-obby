@@ -8,13 +8,13 @@ function serverPanel(el, plugin, redraw) {
   new Setting(el).setName("Local MCP server").setHeading();
   el.createDiv({ cls: "llms-notice", text: "Off by default. Local clients need a session-only credential. Every call requires approval, and sensitive results require separate approval before disclosure." });
   if (!controller) {
-    el.createDiv({ cls: "llms-storage-error", text: "Local MCP server is unavailable on this platform." });
+    el.createDiv({ cls: "llms-error", text: "Local MCP server is unavailable on this platform." });
     return;
   }
   const selected = plugin.settings.localMcpTools;
   if (!Array.isArray(selected) || selected.some(name => !READ_ONLY_TOOL_NAMES.includes(name)) ||
       new Set(selected).size !== selected.length) {
-    el.createDiv({ cls: "llms-storage-error", text: "Local MCP server tool settings are invalid. Repair plugin data before starting the server." });
+    el.createDiv({ cls: "llms-error", text: "Local MCP server tool settings are invalid. Repair plugin data before starting the server." });
     return;
   }
   const state = controller.state();

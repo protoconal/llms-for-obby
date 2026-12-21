@@ -56,7 +56,7 @@
       loadFailed: session.loadFailed, toolActivity: session.toolActivity,
       streamingReasoning: session.streamingReasoning, streamingContent: session.streamingContent,
       pendingQuestion: session.pendingQuestion,
-      pendingPermission: session.pendingPermission, ignoreSearchGuards: session.ignoreSearchGuards,
+      pendingPermission: session.pendingPermission, bypassAskPolicies: session.bypassAskPolicies,
       pendingSensitiveContent: session.pendingSensitiveContent,
       noteDefaults,
       unredactedDisclosures: Object.fromEntries([...(session.unredactedDisclosures || [])].map(([path, origins]) => [path, [...origins]])),
@@ -269,7 +269,7 @@
       onToggle={() => { noteDefaultsOpen = false; state = snapshot(); }}
       onSetSessionPolicy={(toolName, policy) => session.setSessionToolPolicy(toolName, policy)}
       onResetAllSessionPolicies={() => session.resetAllSessionToolPolicies()}
-      onToggleSearchGuards={() => session.toggleSearchGuards()}
+      onToggleAskBypass={() => session.toggleAskBypass()}
     />
     <NoteDefaultsPanel
       summary={state.noteDefaultsSummary}
@@ -407,10 +407,10 @@
           <label><input type="radio" name="tool-scope-{tooltipId}" value="session" bind:group={permissionScope} /> Session default</label>
         </div>
       {/if}
-      <button onclick={() => session.decideSearchPermission(true, state.pendingPermission.external ? "once" : permissionScope)}>
+      <button onclick={() => session.decideToolPermission(true, state.pendingPermission.external ? "once" : permissionScope)}>
         {state.pendingPermission.external || permissionScope === "once" ? "Allow once" : "Allow for session"}
       </button>
-      <button onclick={() => session.decideSearchPermission(false, state.pendingPermission.external ? "once" : permissionScope)}>
+      <button onclick={() => session.decideToolPermission(false, state.pendingPermission.external ? "once" : permissionScope)}>
         {state.pendingPermission.external || permissionScope === "once" ? "Deny" : "Deny for session"}
       </button>
     </section>

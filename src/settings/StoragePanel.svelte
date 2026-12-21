@@ -27,7 +27,7 @@
   <h3>Database size</h3>
   <button onclick={refresh} disabled={loading}>{loading ? "Loading…" : "Refresh"}</button>
   {#if error}
-    <p class="llms-storage-error">{error}</p>
+    <p class="llms-error">{error}</p>
   {:else if stats}
     <table>
       <tbody>
@@ -47,7 +47,7 @@
     {#if stats.embedding}
       <p>Embedding recorded in database: {stats.embedding.provider} · {stats.embedding.model} · {stats.embedding.dimensions} dimensions<br />{stats.embedding.url}</p>
       {#if !stats.embedding.matches}
-        <p class="llms-storage-error">These differ from your current embedding settings. Reset the collection and reindex, or use a new collection name.</p>
+        <p class="llms-error">These differ from your current embedding settings. Reset the collection and reindex, or use a new collection name.</p>
       {/if}
     {/if}
     {#if stats.canReset}

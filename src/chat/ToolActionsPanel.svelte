@@ -1,14 +1,13 @@
 <script>
+  import Drawer from "./Drawer.svelte";
   let {
     summary,
     open = $bindable(false),
     onToggle = null,
     onSetSessionPolicy,
     onResetAllSessionPolicies,
-    onToggleSearchGuards
+    onToggleAskBypass
   } = $props();
-
-  const panelId = $props.id();
 
   function policyLabel(policy) {
     if (policy === "allow") return "Allow";
@@ -28,74 +27,23 @@
     }
     return result;
   });
-
-  function toggle() {
-    if (onToggle) onToggle();
-    open = !open;
-  }
-
-  function close() {
-    open = false;
-  }
-
-  function onKeydown(event) {
-    if (event.key === "Escape" && open) {
-      event.stopPropagation();
-      close();
-    }
-  }
 </script>
 
-<svelte:window onkeydown={onKeydown} />
-
-{#if !open}
-  <div class="tool-actions-collapsed">
-    <button
-      type="button"
-      class="tool-actions-toggle"
-      aria-expanded="false"
-      aria-controls={panelId}
-      onclick={toggle}
-    >
-      <span class="chevron" aria-hidden="true">▸</span>
-      <span class="toggle-title">Default tool actions</span>
-      <span class="summary-pills">
-        {#if counts.allow}<span class="pill allow">Allow {counts.allow}</span>{/if}
-        {#if counts.ask}<span class="pill ask">Ask {counts.ask}</span>{/if}
-        {#if counts.deny}<span class="pill deny">Deny {counts.deny}</span>{/if}
-        {#if summary?.ignoreSearchGuards}<span class="pill warn">Ask bypassed</span>{/if}
-        {#if summary?.overrideCount}<span class="pill override">{summary.overrideCount} override{summary.overrideCount === 1 ? "" : "s"}</span>{/if}
-      </span>
-    </button>
-  </div>
-{:else}
-  <div class="tool-actions-scrim" aria-hidden="true" onclick={close}></div>
-  <section
-    id={panelId}
-    class="tool-actions-drawer"
-    aria-label="Default tool actions"
-  >
-    <div class="drawer-header">
-      <button
-        type="button"
-        class="tool-actions-toggle expanded"
-        aria-expanded="true"
-        aria-controls={panelId}
-        onclick={close}
-      >
-        <span class="chevron" aria-hidden="true">▾</span>
-        <span class="toggle-title">Default tool actions</span>
-        <span class="summary-pills">
-          {#if counts.allow}<span class="pill allow">Allow {counts.allow}</span>{/if}
-          {#if counts.ask}<span class="pill ask">Ask {counts.ask}</span>{/if}
-          {#if counts.deny}<span class="pill deny">Deny {counts.deny}</span>{/if}
-        </span>
-      </button>
-      <button type="button" class="collapse-btn" onclick={close}>Collapse</button>
-    </div>
-
-    <div class="drawer-body">
-      <div class="overview-card">
+<Drawer title="Default tool actions" bind:open {onToggle} bodyGap="10px">
+  {#snippet pills()}
+    {#if counts.allow}<span class="pill allow">Allow {counts.allow}</span>{/if}
+    {#if counts.ask}<span class="pill ask">Ask {counts.ask}</span>{/if}
+    {#if counts.deny}<span class="pill deny">Deny {counts.deny}</span>{/if}
+    {#if summary?.bypassAskPolicies}<span class="pill warn">Ask bypassed</span>{/if}
+    {#if summary?.overrideCount}<span class="pill override">{summary.overrideCount} override{summary.overrideCount === 1 ? "" : "s"}</span>{/if}
+  {/snippet}
+  {#snippet openPills()}
+    {#if counts.allow}<span class="pill allow">Allow {counts.allow}</span>{/if}
+    {#if counts.ask}<span class="pill ask">Ask {counts.ask}</span>{/if}
+    {#if counts.deny}<span class="pill deny">Deny {counts.deny}</span>{/if}
+  {/snippet}
+  {#snippet children()}
+<div class="overview-card">
         <div class="overview-row">
           <div class="overview-item">
             <span class="overview-label">Fallback default</span>
@@ -110,11 +58,11 @@
           <button
             type="button"
             class="guard-toggle"
-            class:bypassed={summary.ignoreSearchGuards}
-            aria-pressed={summary.ignoreSearchGuards}
-            onclick={onToggleSearchGuards}
+            class:bypassed={summary.bypassAskPolicies}
+            aria-pressed={summary.bypassAskPolicies}
+            onclick={onToggleAskBypass}
           >
-            {summary.ignoreSearchGuards ? "Ask policies bypassed" : "Ignore Ask policies"}
+            {summary.bypassAskPolicies ? "Ask policies bypassed" : "Ignore Ask policies"}
           </button>
           {#if summary.overrideCount > 0}
             <button type="button" class="reset-all-btn" onclick={onResetAllSessionPolicies}>
@@ -193,9 +141,8 @@
       {:else}
         <p class="muted empty-external">No enabled MCP or Obsidian subplugin tools.</p>
       {/if}
-    </div>
-  </section>
-{/if}
+  {/snippet}
+</Drawer>
 
 <style>
   .tool-actions-collapsed {

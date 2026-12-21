@@ -13,7 +13,7 @@ function toolActionsSummary(session) {
     const rawSession = session.sessionToolPolicies.get(name);
     const sessionPolicy = TOOL_POLICY_VALUES.includes(rawSession) ? rawSession : null;
     const effectivePolicy = sessionPolicy || globalPolicy;
-    const bypassed = session.ignoreSearchGuards && effectivePolicy === "ask";
+    const bypassed = session.bypassAskPolicies && effectivePolicy === "ask";
     return {
       name,
       description: tool.function.description || "",
@@ -60,7 +60,7 @@ function toolActionsSummary(session) {
   }
   return {
     defaultToolPolicy,
-    ignoreSearchGuards: session.ignoreSearchGuards,
+    bypassAskPolicies: session.bypassAskPolicies,
     piiScanEnabled: settings.piiScanEnabled === true,
     overrideCount: builtinTools.filter(tool => tool.sessionPolicy !== null).length,
     builtinTools,

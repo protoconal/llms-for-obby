@@ -51,7 +51,7 @@ class ChatSession {
     this.requestTraces = new WeakMap();
     this.reasoningTraces = new WeakMap();
     this.noticeActions = new WeakMap();
-    this.ignoreSearchGuards = false;
+    this.bypassAskPolicies = false;
     this.usage = emptyUsage();
     this.skillId = "";
     this.skills = [];
@@ -229,10 +229,10 @@ class ChatSession {
     this.emit();
     pending.reject(new Error("Question cancelled; the chat job is paused."));
   }
-  async requestSearchPermission({ toolName, args } = {}) {
+  async requestToolPermission({ toolName, args } = {}) {
     this.toolActivity = "";
     const argsDisplay = displayToolArgs(args);
-    const bypassed = this.ignoreSearchGuards;
+    const bypassed = this.bypassAskPolicies;
     const rawDecision = bypassed ? { approved: true, scope: "once" } : await new Promise(resolve => {
       this.pendingPermission = { toolName, ...(argsDisplay && { argsDisplay }), resolve };
       this.emit();
@@ -280,7 +280,7 @@ class ChatSession {
       this.emit();
     });
   }
-  decideSearchPermission(approved, scope = "once") {
+  decideToolPermission(approved, scope = "once") {
     if (!this.pendingPermission || typeof approved !== "boolean") return;
     const pending = this.pendingPermission;
     this.pendingPermission = null;
@@ -499,9 +499,9 @@ class ChatSession {
     });
     this.emit();
   }
-  toggleSearchGuards() {
-    this.ignoreSearchGuards = !this.ignoreSearchGuards;
-    if (this.ignoreSearchGuards && this.pendingPermission && !this.pendingPermission.external) this.decideSearchPermission(true);
+  toggleAskBypass() {
+    this.bypassAskPolicies = !this.bypassAskPolicies;
+    if (this.bypassAskPolicies && this.pendingPermission && !this.pendingPermission.external) this.decideToolPermission(true);
     this.emit();
   }
   setSkill(id) { this.skillId = id; this.emit(); }

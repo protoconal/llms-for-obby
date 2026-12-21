@@ -44,8 +44,8 @@ Phase C, structural changes
 - [ ] C4 Split `tool-policy.js`
 - [x] C5 Break up `runChat`
 - [x] C6 Move the MCP and Privacy settings tabs into their own modules
-- [ ] C7 Shared `Drawer.svelte`
-- [ ] C8 Rename the "search permission" names
+- [x] C7 Shared `Drawer.svelte`
+- [x] C8 Rename the "search permission" names
 
 Phase D lists changes that need the owner's decision. Do not start them.
 

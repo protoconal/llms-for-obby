@@ -51,7 +51,7 @@ function mcpClientPanel(el, plugin, { app, redraw }) {
     };
     if (!Array.isArray(servers) || servers.some(invalid) ||
         new Set(servers.map(server => server.id)).size !== servers.length) {
-      el.createDiv({ cls: "llms-storage-error", text: "Stored MCP server settings are invalid. No connections were started; repair the plugin data before editing them." });
+      el.createDiv({ cls: "llms-error", text: "Stored MCP server settings are invalid. No connections were started; repair the plugin data before editing them." });
       return;
     }
     const save = async (server, changes) => {
@@ -154,7 +154,7 @@ function mcpClientPanel(el, plugin, { app, redraw }) {
           const configured = validateToolSettings(current);
           const discovered = new Set(state.tools.map(tool => tool.name));
           for (const entry of configured.filter(item => item.enabled && !discovered.has(item.name))) {
-            list.createDiv({ cls: "llms-storage-error", text: `Enabled tool "${entry.name}" is no longer advertised by this server.` });
+            list.createDiv({ cls: "llms-error", text: `Enabled tool "${entry.name}" is no longer advertised by this server.` });
           }
           for (const tool of state.tools) {
             const item = list.createDiv({ cls: "llms-mcp-tool" });

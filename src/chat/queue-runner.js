@@ -54,7 +54,7 @@ async function processQueue(session) {
             attachmentPaths: job.attachments || [],
             onSearch: tools ? activity => { session.toolActivity = activity; session.emit(); } : null,
             askUser: tools ? question => session.askQuestion(question, interactions) : null,
-            requestToolPermission: tools ? query => session.requestSearchPermission(query) : null,
+            requestToolPermission: tools ? query => session.requestToolPermission(query) : null,
             requestExternalToolPermission: tools ? request => session.requestExternalToolPermission(request) : null,
             onLimitWarning: message => session.reportLimitWarning(message),
             onUsage: usage => session.reportUsage(usage),

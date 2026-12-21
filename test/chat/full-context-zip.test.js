@@ -25,3 +25,12 @@ test("full-context import rejects oversized or malformed context without exposin
     /not valid UTF-8 JSON/.test(error.message) && !error.message.includes("secret"));
   assert.throws(() => readArchive(zipSync({ "context.json": new Uint8Array([0xff, 0xfe]) })), /not valid UTF-8 JSON/);
 });
+
+test("full-context import detects corrupted archive data", () => {
+  const archive = createArchive({ messages: [{ role: "user", content: "stored text" }] });
+  const stored = zipSync({ "context.json": encode(JSON.stringify({ messages: [] })) }, { level: 0 });
+  const offset = Buffer.from(stored).indexOf("messages");
+  stored[offset] ^= 1;
+  assert.throws(() => readArchive(stored), /integrity check/);
+  assert.deepEqual(readArchive(archive), { messages: [{ role: "user", content: "stored text" }] });
+});

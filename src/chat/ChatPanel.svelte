@@ -215,7 +215,7 @@
   function contextLabel(usage) {
     if (!usage.requests) return "No completed chat request";
     if (usage.lastPromptTokens !== null) {
-      return `${usage.lastPromptTokens} prompt tokens reported${usage.contextLimit ? ` <br> ${usage.contextLimit} published token limit` : ""}`;
+      return `${usage.lastPromptTokens} prompt tokens reported${usage.contextLimit ? ` · ${usage.contextLimit} published token limit` : ""}`;
     }
     return `${usage.contextEstimate} prompt bytes (estimate)${usage.contextLimit ? ` · ${usage.contextLimit} published token limit` : ""}`;
   }

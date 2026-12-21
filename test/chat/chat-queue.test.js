@@ -146,8 +146,8 @@ test("successful compaction preserves full transcript and reports summarized con
   let received;
   const { session, files } = setup(async (...args) => {
     received = args[1].history.slice(-4);
-    await args[1].onCompactionUsage({ promptTokens: 10, completionTokens: 3, totalTokens: 13, cost: 0.001 });
-    args[1].onCompaction({ history: received, summary: "summary" });
+    await args[2].observers.onCompactionUsage({ promptTokens: 10, completionTokens: 3, totalTokens: 13, cost: 0.001 });
+    args[2].capabilities.onCompaction({ history: received, summary: "summary" });
     return "ok";
   });
   await session.ready;
@@ -272,7 +272,7 @@ test("context toggles combine independently and are captured in queued jobs", as
 test("structured questions wait for an answer and preserve the exchange", async () => {
   let answer;
   const { session, files } = setup(async (...args) => {
-    answer = await args[1].askUser({ question: "Choose?", type: "multiple", options: ["one", "two"] });
+    answer = await args[2].capabilities.askUser({ question: "Choose?", type: "multiple", options: ["one", "two"] });
     return "done";
   });
   await session.send("question");
@@ -287,7 +287,7 @@ test("structured questions wait for an answer and preserve the exchange", async 
 });
 
 test("cancelling a structured question pauses the job", async () => {
-  const { session } = setup(async (...args) => args[1].askUser({ question: "Proceed?", type: "boolean", options: [] }));
+  const { session } = setup(async (...args) => args[2].capabilities.askUser({ question: "Proceed?", type: "boolean", options: [] }));
   await session.send("question");
   await until(() => !!session.pendingQuestion);
   session.cancelQuestion();
@@ -306,10 +306,10 @@ test("previously queued jobs retain their original no-tools behavior", async () 
   const restored = setup(async (...args) => { argumentsReceived = args; return "done"; }, first.files);
   await restored.session.ready;
   await until(() => argumentsReceived && !restored.session.busy);
-  assert.equal(argumentsReceived[1].onSearch, null);
-  assert.equal(argumentsReceived[1].askUser, null);
-  assert.equal(argumentsReceived[1].requestExternalToolPermission, null);
-  assert.equal(typeof argumentsReceived[1].onExternalSensitiveContent, "function");
+  assert.equal(argumentsReceived[2].observers.onSearch, null);
+  assert.equal(argumentsReceived[2].capabilities.askUser, null);
+  assert.equal(argumentsReceived[2].capabilities.requestExternalToolPermission, null);
+  assert.equal(typeof argumentsReceived[2].capabilities.onExternalSensitiveContent, "function");
 });
 
 test("searches require a decision unless the session-only guard is bypassed", async () => {
@@ -383,9 +383,9 @@ test("chat session lists configured chat models and persists model changes with 
 test("privacy redaction and sent-request traces work without persisting sensitive payload data", async () => {
   const rules = [{ ruleId: "email", name: "Email address", count: 1, paths: ["note.md"], matches: ["secret@example.com"] }];
   const decisions = [];
-  const { session, files } = setup(async (_, options) => {
-    decisions.push(await options.onSensitiveContent(rules));
-    await options.onRequestSent({
+  const { session, files } = setup(async (_question, _request, hooks) => {
+    decisions.push(await hooks.capabilities.onSensitiveContent(rules));
+    await hooks.observers.onRequestSent({
       url: "https://example.test/v1/chat/completions",
       model: "model-a",
       messages: [{ role: "user", content: "Email [REDACTED: Email address]" }],
@@ -498,11 +498,11 @@ test("queue forwards distinct external tool and recipient-specific privacy appro
   const rules = [{ ruleId: "secret", name: "Secret", count: 1, paths: ["one.md"], matches: ["private-match"] }];
   const request = { toolName: "lookup", provider: "server", destination: "server A", args: { q: "private-argument" } };
   const decisions = [];
-  const { session, files } = setup(async (_, options) => {
-    decisions.push(await options.requestExternalToolPermission(request));
-    decisions.push(await options.onSensitiveContent(rules));
-    decisions.push(await options.onExternalSensitiveContent(rules, "server A"));
-    decisions.push(await options.onExternalSensitiveContent(rules, "server B"));
+  const { session, files } = setup(async (_question, _request, hooks) => {
+    decisions.push(await hooks.capabilities.requestExternalToolPermission(request));
+    decisions.push(await hooks.capabilities.onSensitiveContent(rules));
+    decisions.push(await hooks.capabilities.onExternalSensitiveContent(rules, "server A"));
+    decisions.push(await hooks.capabilities.onExternalSensitiveContent(rules, "server B"));
     return "done";
   });
   await session.send("question");
@@ -524,7 +524,7 @@ test("queue forwards distinct external tool and recipient-specific privacy appro
 
 test("chat usage tracker accumulates and survives restart", async () => {
   const { session, files } = setup(async (...args) => {
-    await args[1].onUsage({
+    await args[2].observers.onUsage({
       promptTokens: 12,
       completionTokens: 4,
       totalTokens: 16,

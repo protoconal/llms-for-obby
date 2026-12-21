@@ -79,9 +79,9 @@ test("attachment reads require approval and are restricted to attached note path
       function: { name: "read_attachment", arguments: JSON.stringify({ path: requested, offset: 0 }) } }]
   } }] }) : response({ choices: [{ message: { role: "assistant", content: "done" } }] });
   const answer = approve => plugin.answer("Use the note", {
-    contextMode: "retrieval", activeNotePath: null, requestToolPermission: approve,
+    contextMode: "retrieval", activeNotePath: null,
     attachmentPaths: ["LLM Chat Attachments/note.md"]
-  });
+  }, { capabilities: { requestToolPermission: approve } });
   assert.equal(await answer(async () => true), "done");
   const result = JSON.parse(JSON.parse(h.requests[1].body).messages.at(-1).content);
   assert.equal(result.text.length, 4000);
@@ -115,7 +115,7 @@ test("privacy scanning applies to active notes, retrieved excerpts and file read
     return true;
   };
   assert.equal(await plugin.answer("SECRET", { contextMode: "both", activeNotePath: "one.md",
-    silencedPiiRules, onSensitiveContent }), "done");
+    silencedPiiRules }, { capabilities: { onSensitiveContent } }), "done");
   assert.deepEqual(prompts[0][0].paths.sort(), ["one.md", "two.md"]);
   assert.equal(prompts.length, 1);
   assert.equal(h.requests.length, 1);
@@ -128,8 +128,12 @@ test("privacy scanning applies to active notes, retrieved excerpts and file read
       function: { name: "vault_read_file", arguments: JSON.stringify({ path: "one.md", offset: 0 }) } }]
   } }] }) : response({ choices: [{ message: { role: "assistant", content: "done" } }] });
   assert.equal(await plugin.answer("read it", { contextMode: "none", silencedPiiRules,
-    requestToolPermission: async () => true,
-    onSensitiveContent: rules => { toolPrompts.push(rules); return true; } }), "done");
+  }, {
+    capabilities: {
+      requestToolPermission: async () => true,
+      onSensitiveContent: rules => { toolPrompts.push(rules); return true; }
+    }
+  }), "done");
   assert.equal(toolPrompts.length, 1);
   assert.deepEqual(toolPrompts[0][0].paths, ["one.md"]);
   assert.equal(JSON.parse(JSON.parse(h.requests[1].body).messages.at(-1).content).text, "SECRET");
@@ -153,8 +157,12 @@ test("extracted image text is checked for PII before it is sent to chat", async 
       arguments: JSON.stringify({ path: "documents/synthetic-contact.png", offset: 0 }) }
   }] } }] });
   let detected;
-  await assert.rejects(plugin.answer("read it", { contextMode: "none", requestToolPermission: async () => true,
-    onSensitiveContent: rules => { detected = rules; return false; } }), /privacy rules matched/);
+  await assert.rejects(plugin.answer("read it", { contextMode: "none" }, {
+    capabilities: {
+      requestToolPermission: async () => true,
+      onSensitiveContent: rules => { detected = rules; return false; }
+    }
+  }), /privacy rules matched/);
   assert.equal(h.requests.length, 1);
   assert.deepEqual(detected[0].paths, ["documents/synthetic-contact.png"]);
 });
@@ -265,8 +273,10 @@ test("approved local vault tools return filename, text search and bounded file-r
     ? { role: "assistant", tool_calls: calls }
     : { role: "assistant", content: "done" } } });
   assert.equal(await plugin.answer("find and read a note", {
-    contextMode: "none", onSearch: query => activity.push(query),
-    requestToolPermission: async request => { permissions.push(request); return true; } }), "done");
+    contextMode: "none" }, {
+    capabilities: { requestToolPermission: async request => { permissions.push(request); return true; } },
+    observers: { onSearch: query => activity.push(query) }
+  }), "done");
   assert.deepEqual(permissions, [
     { toolName: "vault_filenames_search", args: "meeting" },
     { toolName: "vault_obsidian_search", args: "agenda" },
@@ -303,7 +313,8 @@ test("vault file reads require approval and reject archived notes", async () => 
   h.respond = () => ({ status: 200, json: { message: h.requests.length === 1
     ? { role: "assistant", tool_calls: [call(archive.path, "a")] }
     : { role: "assistant", content: "done" } } });
-  assert.equal(await plugin.answer("read it", { contextMode: "none", requestToolPermission: async () => false }), "done");
+  assert.equal(await plugin.answer("read it", { contextMode: "none" },
+    { capabilities: { requestToolPermission: async () => false } }), "done");
   assert.match(JSON.parse(h.requests[1].body).messages.at(-1).content, /not approved/i);
   assert.equal(reads, 0);
 
@@ -311,7 +322,8 @@ test("vault file reads require approval and reject archived notes", async () => 
   h.respond = () => ({ status: 200, json: { message: h.requests.length === 1
     ? { role: "assistant", tool_calls: [call(archive.path, "a")] }
     : { role: "assistant", content: "done" } } });
-  await assert.rejects(plugin.answer("read it", { contextMode: "none", requestToolPermission: async () => true }), /unavailable/i);
+  await assert.rejects(plugin.answer("read it", { contextMode: "none" },
+    { capabilities: { requestToolPermission: async () => true } }), /unavailable/i);
   assert.equal(reads, 0);
 });
 
@@ -358,7 +370,10 @@ test("combined context sends the active note first and allows follow-up vault se
     : { role: "assistant", content: "answer" } });
   const activity = [];
   assert.equal(await plugin.answer("initial", {
-    contextMode: "both", onSearch: query => activity.push(query), requestToolPermission: async () => true }), "answer");
+    contextMode: "both" }, {
+    capabilities: { requestToolPermission: async () => true },
+    observers: { onSearch: query => activity.push(query) }
+  }), "answer");
   assert.deepEqual(queries, ["initial", "follow-up"]);
   assert.deepEqual(activity, ["Searching vault: follow-up"]);
   const first = JSON.parse(h.requests[0].body);
@@ -378,7 +393,8 @@ test("denied follow-up searches do not query the vault and report denial to the 
   h.respond = () => response({ message: h.requests.length === 1
     ? { role: "assistant", tool_calls: [{ function: { name: "vault_embeddings_search", arguments: { query: "private" } } }] }
     : { role: "assistant", content: "continued" } });
-  assert.equal(await plugin.answer("initial", { contextMode: "retrieval", requestToolPermission: async () => false }), "continued");
+  assert.equal(await plugin.answer("initial", { contextMode: "retrieval" },
+    { capabilities: { requestToolPermission: async () => false } }), "continued");
   assert.deepEqual(queries, ["initial"]);
   assert.match(JSON.parse(h.requests[1].body).messages.at(-1).content, /not approved/i);
 });
@@ -392,7 +408,10 @@ test("embeddings search is unavailable when vault context is disabled but local 
     { function: { name: "vault_embeddings_search", arguments: { query: "private" } } }
   ] } });
   await assert.rejects(plugin.answer("question", {
-    contextMode: "none", onSearch: () => {}, askUser: async () => "answer", requestToolPermission: async () => true }), /unknown or invalid tool/);
+    contextMode: "none" }, {
+    capabilities: { askUser: async () => "answer", requestToolPermission: async () => true },
+    observers: { onSearch: () => {} }
+  }), /unknown or invalid tool/);
   assert.deepEqual(JSON.parse(h.requests[0].body).tools.map(tool => tool.function.name), [
     "vault_filenames_search", "vault_list_files", "vault_obsidian_search", "vault_read_file", "ask_user"
   ]);
@@ -409,11 +428,12 @@ test("in-flight chat turn snapshots settings so concurrent model changes do not 
     ? { role: "assistant", tool_calls: [{ function: { name: "vault_filenames_search", arguments: { query: "note" } } }] }
     : { role: "assistant", content: "done" } });
   const answer = await plugin.answer("question", {
-    contextMode: "none",
-    requestToolPermission: async () => {
+    contextMode: "none"
+  }, {
+    capabilities: { requestToolPermission: async () => {
       plugin.settings.chatModel = "model-changed";
       return true;
-    }
+    } }
   });
   assert.equal(answer, "done");
   assert.equal(h.requests.length, 2);
@@ -449,4 +469,16 @@ test("selected chat skill instructions reach the provider as a system message", 
   assert.equal(messages[0].role, "system");
   assert.match(messages[0].content, /Review with a checklist\./);
   assert.equal(messages.at(-1).content, "Review this");
+});
+
+test("answer rejects misplaced or unknown request fields and hooks", async () => {
+  const plugin = new LLMPlugin();
+  plugin.settings = { ...DEFAULTS };
+  await assert.rejects(plugin.answer("q", { contextMode: "none", onSearch: () => {} }), /Unknown chat request field: onSearch\./);
+  await assert.rejects(plugin.answer("q", { contextMode: "none" }, { observers: { onSerach: () => {} } }),
+    /Unknown chat hook: observers\.onSerach\./);
+  await assert.rejects(plugin.answer("q", { contextMode: "none" }, { observers: { requestToolPermission: async () => true } }),
+    /Unknown chat hook: observers\.requestToolPermission\./);
+  await assert.rejects(plugin.answer("q", { contextMode: "none" }, { capabilities: { askUser: "yes" } }),
+    /Chat hook capabilities\.askUser must be a function\./);
 });

@@ -2,6 +2,7 @@ const { Plugin, Notice, Modal, Platform } = require("obsidian");
 const { KnowledgeBase } = require("./retrieval/knowledge");
 const { ChatView, ChatSessionsView, SkillsView, CHAT_VIEW_TYPE, CHAT_SESSIONS_VIEW_TYPE, SKILLS_VIEW_TYPE } = require("./chat/chat-views");
 const { compactConversation } = require("./chat/compaction");
+const { checkChatRequest, normalizeChatHooks } = require("./chat/chat-hooks");
 const { isArchivePath } = require("./vault/archive-path");
 const { loadSkills, skillSystemPrompt, SkillPicker } = require("./vault/skills");
 const { ModelClient } = require("./models/client");
@@ -272,16 +273,24 @@ module.exports = class LLMPlugin extends Plugin {
       this.indexing = false;
     }
   }
-  /** @param {import("./types").AnswerOptions} options */
-  async answer(question, {
-    history = [], summary = "", contextMode = this.settings.useRetrieval ? "retrieval" : "none", skill = null,
-    activeNotePath = undefined, attachmentPaths = [], onSearch = null, askUser = null, requestToolPermission = null,
-    onLimitWarning = null, onUsage = null, onRequestSent = null, onBeforePrivacyScan = null,
-    onReasoning = null, onStreamContent = null, onCompaction = null, onCompactionUsage = null,
-    onSensitiveContent = null, onSensitiveContentAutoAction = null, onToolPolicyDecision = null,
-    silencedPiiRules = null, notePiiActions = null, sessionToolPolicies = null,
-    requestExternalToolPermission = null, onExternalSensitiveContent = null
-  } = {}) {
+  /**
+   * Answers one question. `request` says what to send; `hooks` is how the turn reaches whoever runs it.
+   * @param {string} question
+   * @param {import("./types").ChatRequest} [request]
+   * @param {import("./types").ChatHooks} [hooks]
+   * @returns {Promise<string>}
+   */
+  async answer(question, request = {}, hooks = {}) {
+    checkChatRequest(request);
+    const { history = [], summary = "", contextMode = this.settings.useRetrieval ? "retrieval" : "none", skill = null,
+      activeNotePath = undefined, attachmentPaths = [],
+      silencedPiiRules = null, notePiiActions = null, sessionToolPolicies = null } = request;
+    const { capabilities, observers } = normalizeChatHooks(hooks);
+    // answer() itself uses the hooks named here; everything in the two rest objects goes to the chat loop as given.
+    const { onCompaction = null, ...loopCapabilities } = capabilities;
+    const { onSearch = null, onCompactionUsage = null, ...loopObservers } = observers;
+    const { requestToolPermission = null, requestExternalToolPermission = null, onSensitiveContent = null } = loopCapabilities;
+    const { onLimitWarning = null } = loopObservers;
     const settings = {
       ...this.settings,
       ...(this.settings.toolPolicies && { toolPolicies: { ...this.settings.toolPolicies } }),
@@ -314,17 +323,13 @@ module.exports = class LLMPlugin extends Plugin {
     const options = {
       ...vaultTools({ vault: this.app?.vault, knowledge, attachmentPaths, onSearch, requestToolPermission, contextMessage,
         includeSourceMetadata: true, includeBinaryFiles: settings.includeBinaryFiles === true }),
-      ...(askUser && { askUser }),
-      ...(requestToolPermission && { requestToolPermission }),
-      ...(onToolPolicyDecision && { onToolPolicyDecision }),
-      ...(onSensitiveContent && { onSensitiveContent }),
-      ...(onSensitiveContentAutoAction && { onSensitiveContentAutoAction }),
-      ...(requestExternalToolPermission && { requestExternalToolPermission,
+      ...(requestExternalToolPermission && {
         externalTools: [
           ...mcpChatTools(this.settings, this.mcpConnections, this.localMcpServer?.state().url),
           ...this.subpluginToolEntries()
         ] }),
-      ...(onExternalSensitiveContent && { onExternalSensitiveContent }),
+      ...loopCapabilities,
+      ...loopObservers,
       ...(silencedPiiRules && { silencedPiiRules }),
       ...(notePiiActions && { notePiiActions }),
       ...(sessionToolPolicies && { sessionToolPolicies })
@@ -343,16 +348,7 @@ module.exports = class LLMPlugin extends Plugin {
     }) : { history, summary };
     const didCompact = compacted.summary !== summary || compacted.history.length !== history.length;
     if (didCompact && typeof onCompaction === "function") await onCompaction(compacted);
-    return models.chat(buildMessages(compacted.history, compacted.summary), {
-      ...options,
-      onLimitWarning,
-      onUsage,
-      onRequestSent,
-      onBeforePrivacyScan,
-      onReasoning,
-      onStreamContent,
-      enforceBudget: !!onCompaction
-    });
+    return models.chat(buildMessages(compacted.history, compacted.summary), { ...options, enforceBudget: !!onCompaction });
   }
   async confirmSensitiveContent(rules) {
     if (typeof Modal !== "function") return false;

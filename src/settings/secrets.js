@@ -1,9 +1,6 @@
 const CURRENT_PREFIX = "llms-for-obby-";
 const PROVIDER_PREFIX = `${CURRENT_PREFIX}provider-`;
 const SETTING_PREFIX = `${CURRENT_PREFIX}setting-`;
-// Releases before the rename stored secrets under the old name. They are still read, and move to the new IDs (and the
-// old entries are blanked) the next time settings are saved.
-const LEGACY_PREFIX = "llms-for-obsidian-";
 // Top-level settings that hold credentials.
 const SECRET_SETTINGS = Object.freeze(["chromaToken"]);
 
@@ -30,24 +27,17 @@ function settingSecretId(name) {
   return `${SETTING_PREFIX}${slug(name)}`;
 }
 
-function legacySecretId(id) {
-  return LEGACY_PREFIX + id.slice(CURRENT_PREFIX.length);
-}
-
-// Stores a value, or blanks the entry when it is empty (secret storage cannot delete entries). An entry under the
-// pre-rename ID is always blanked so a stale copy of the key does not linger.
+// Stores a value, or blanks the entry when it is empty (secret storage cannot delete entries).
 function writeSecret(store, id, value) {
   if (value) {
     if (store.getSecret(id) !== value) store.setSecret(id, value);
   } else if (store.getSecret(id)) {
     store.setSecret(id, "");
   }
-  const old = legacySecretId(id);
-  if (store.getSecret(old)) store.setSecret(old, "");
 }
 
 // Loads credentials from secret storage into memory. Returns true when plaintext credentials from an older
-// data.json, or secrets under the pre-rename IDs, are present and must be saved again.
+// data.json are present and must be saved again so they move into secret storage.
 function resolveSecrets(settings, app) {
   const store = secretStorage(app);
   let legacy = false;
@@ -55,9 +45,7 @@ function resolveSecrets(settings, app) {
     if (typeof holder[field] !== "string") holder[field] = "";
     if (!store) return;
     const stored = store.getSecret(id);
-    const old = stored ? null : store.getSecret(legacySecretId(id));
     if (stored) holder[field] = stored;
-    else if (old) { holder[field] = old; legacy = true; }
     else if (holder[field]) legacy = true;
   };
   for (const provider of settings.modelProviders || []) load(provider, "key", providerSecretId(provider));

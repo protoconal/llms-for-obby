@@ -2,8 +2,6 @@ const { invalidState } = require("./chat-queue-store");
 const { CONTEXT_MODES } = require("./context-mode");
 
 const FULL_CONTEXT_FORMAT = "llms-for-obby-full-context";
-// Archives exported before the rename carry the old format name and must keep importing.
-const LEGACY_FULL_CONTEXT_FORMATS = ["llms-for-obsidian-full-context"];
 
 function fullContextData(session, name) {
   const { queue, history, messages, transcript, summary, usage, notePiiActions, noteAllowStamps,
@@ -29,7 +27,7 @@ function fullContextData(session, name) {
 }
 
 function parseFullContext(data) {
-  if (!data || ![FULL_CONTEXT_FORMAT, ...LEGACY_FULL_CONTEXT_FORMATS].includes(data.format) || data.version !== 1 ||
+  if (!data || data.format !== FULL_CONTEXT_FORMAT || data.version !== 1 ||
       typeof data.name !== "string" || data.name.length > 100 ||
       typeof data.earlierContextUnavailable !== "boolean" ||
       (data.selection !== undefined && (!data.selection || !CONTEXT_MODES.includes(data.selection.contextMode))) ||

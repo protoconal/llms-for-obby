@@ -70,10 +70,6 @@ With the default local endpoints, note content stays on local services. Configur
 - **Files outside the vault:** the optional SQLite backend runs a `sqlite3` executable and loads a `sqlite-vec` extension. Both come from your `PATH` or from files you unzip into the plugin folder, and the ones from a release zip are verified against a signed checksum manifest before they run. Optional local OCR and PDF tools run from your `PATH`.
 - **Accounts and payment:** none required by the plugin; hosted providers you choose may require their own.
 
-## Upgrading from `llms-for-obsidian`
-
-Earlier releases used the plugin id `llms-for-obsidian`. To keep your settings and indexes, close Obsidian, rename `<vault>/.obsidian/plugins/llms-for-obsidian` to `llms-for-obby`, and enable **LLMs for Obby**.
-
 ## License
 
 The plugin code is licensed under [Apache 2.0](LICENSE). Project Gutenberg books in the test vault are separate third-party materials, not Apache-licensed; see their [source and licensing information](test/fixtures/README.md).

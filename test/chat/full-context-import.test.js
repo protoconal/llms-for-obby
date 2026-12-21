@@ -112,15 +112,3 @@ test("imports version-1 archives created before selection and decision history w
   assert.equal(manager.current.contextMode, "active");
   assert.deepEqual(manager.current.fullContextPriorDecisions, [data.decisions]);
 });
-
-test("archives exported before the rename still import, and new exports use the new format name", async () => {
-  const { manager, plugin } = setup();
-  await manager.ready;
-  await manager.current.ready;
-  const data = fullContextData(manager.current, "Pre-rename archive");
-  assert.equal(data.format, "llms-for-obby-full-context");
-
-  await importFullContext(manager, plugin, createArchive({ ...data, format: "llms-for-obsidian-full-context" }));
-  assert.equal(manager.current.contextMode, "active");
-  await assert.rejects(importFullContext(manager, plugin, createArchive({ ...data, format: "something-else" })), /full-context|archive|unsupported|invalid/i);
-});

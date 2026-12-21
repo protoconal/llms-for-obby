@@ -1,6 +1,6 @@
 const { Notice, Setting } = require("obsidian");
 const { getToolDefinitions } = require("../tools/tools");
-const { SERVER_TOOL_NAMES } = require("./server-vault");
+const { READ_ONLY_TOOL_NAMES } = require("../tools/definitions");
 const { saveSetting } = require("../settings/save-setting");
 
 function serverPanel(el, plugin, redraw) {
@@ -12,13 +12,13 @@ function serverPanel(el, plugin, redraw) {
     return;
   }
   const selected = plugin.settings.localMcpTools;
-  if (!Array.isArray(selected) || selected.some(name => !SERVER_TOOL_NAMES.includes(name)) ||
+  if (!Array.isArray(selected) || selected.some(name => !READ_ONLY_TOOL_NAMES.includes(name)) ||
       new Set(selected).size !== selected.length) {
     el.createDiv({ cls: "llms-storage-error", text: "Local MCP server tool settings are invalid. Repair plugin data before starting the server." });
     return;
   }
   const state = controller.state();
-  for (const definition of getToolDefinitions().filter(item => SERVER_TOOL_NAMES.includes(item.function.name))) {
+  for (const definition of getToolDefinitions().filter(item => READ_ONLY_TOOL_NAMES.includes(item.function.name))) {
     const { name, description } = definition.function;
     new Setting(el).setName(name).setDesc(description).addToggle(toggle => toggle
       .setValue(selected.includes(name)).setDisabled(state.running).onChange(async enabled => {

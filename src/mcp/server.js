@@ -7,6 +7,7 @@ const { ListToolsRequestSchema } = require("@modelcontextprotocol/sdk/types.js")
 const { READ_RANGE_CHARS } = require("../constants");
 const { isArchivePath } = require("../vault/archive-path");
 const { freezeJson } = require("../json");
+const { READ_ONLY_TOOL_NAMES, toolDescription } = require("../tools/definitions");
 
 const ENDPOINT = "/mcp";
 const MAX_REQUEST_BYTES = 1024 * 1024;
@@ -14,34 +15,24 @@ const MAX_RESULT_BYTES = 1024 * 1024;
 const MAX_SESSIONS = 32;
 const MAX_SOURCES = 500;
 
-const READ_ONLY_TOOLS = Object.freeze({
-  vault_embeddings_search: {
-    description: "Semantic search of indexed notes.",
-    schema: { query: z.string().trim().min(1).max(2000) }
-  },
-  vault_filenames_search: {
-    description: "Find supported vault files by filename.",
-    schema: { query: z.string().trim().min(1).max(2000) }
-  },
+const INPUT_SCHEMAS = {
+  vault_embeddings_search: { query: z.string().trim().min(1).max(2000) },
+  vault_filenames_search: { query: z.string().trim().min(1).max(2000) },
   vault_list_files: {
-    description: "List files and folders in a vault directory; optionally recursive.",
-    schema: {
-      path: z.string().max(1000).default(""),
-      recursive: z.boolean().default(false)
-    }
+    path: z.string().max(1000).default(""),
+    recursive: z.boolean().default(false)
   },
-  vault_obsidian_search: {
-    description: "Literal Obsidian text search; returns paths and snippets.",
-    schema: { query: z.string().trim().min(1).max(2000) }
-  },
+  vault_obsidian_search: { query: z.string().trim().min(1).max(2000) },
   vault_read_file: {
-    description: "Read a bounded portion of a supported vault file's text.",
-    schema: {
     path: z.string().min(1).max(1000).refine(path => path.trim().length > 0),
-      offset: z.number().int().min(0).safe().default(0)
-    }
+    offset: z.number().int().min(0).safe().default(0)
   }
-});
+};
+
+const READ_ONLY_TOOLS = Object.freeze(Object.fromEntries(READ_ONLY_TOOL_NAMES.map(name => {
+  if (!INPUT_SCHEMAS[name]) throw new Error(`Missing local MCP input schema for ${name}.`);
+  return [name, { description: toolDescription(name), schema: INPUT_SCHEMAS[name] }];
+})));
 
 function failureResponse(text = "Tool call failed.") {
   return { isError: true, content: [{ type: "text", text }] };

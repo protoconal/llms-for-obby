@@ -1,6 +1,7 @@
 const { LoopbackMcpServer } = require("./server");
 const { ServerApprovals } = require("./server-approvals");
-const { SERVER_TOOL_NAMES, localServerTools, localResultFindings } = require("./server-vault");
+const { localServerTools, localResultFindings } = require("./server-vault");
+const { READ_ONLY_TOOL_NAMES } = require("../tools/definitions");
 
 class LocalMcpController {
   constructor(plugin) {
@@ -19,7 +20,7 @@ class LocalMcpController {
   async start() {
     if (this.closed || this.server || this.starting || this.stopping) throw new Error("Local MCP server cannot start right now.");
     const selected = this.plugin.settings.localMcpTools;
-    if (!Array.isArray(selected) || selected.some(name => !SERVER_TOOL_NAMES.includes(name)) ||
+    if (!Array.isArray(selected) || selected.some(name => !READ_ONLY_TOOL_NAMES.includes(name)) ||
         new Set(selected).size !== selected.length) throw new Error("Local MCP tool settings are invalid.");
     if (!selected.length) throw new Error("Select at least one read-only vault tool first.");
     const tools = new Map(localServerTools(this.plugin).map(tool => [tool.definition.function.name, tool]));

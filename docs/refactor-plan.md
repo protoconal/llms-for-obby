@@ -1296,9 +1296,8 @@ answer.
    `src/mcp/http-client.js` use `LOOPBACK_HOSTS` from `src/constants.js`. Plain
    HTTP is allowed only for `localhost`, `127.0.0.1` and `[::1]`; other
    `127.x.x.x` addresses are rejected.
-3. **`plugin.answer` takes 25 options** that are threaded through
-   `queue-runner.js`, `main.js` and `chat-loop.js`. Grouping them into one
-   hooks object changes a signature that about twenty tests call.
+3. **`plugin.answer` takes 25 options (resolved).** The signature now separates
+   a chat request from grouped capability and observer hooks.
 4. **Guards for partial test mocks (resolved).** `ChatSession` and its
    summaries now require initialized plugin settings and a plugin manifest.
    The shared Obsidian mock supplies the manifest and `registerInterval`, and

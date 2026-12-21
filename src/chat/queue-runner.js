@@ -52,43 +52,48 @@ async function processQueue(session) {
             skill: job.skill,
             activeNotePath: job.activeNotePath,
             attachmentPaths: job.attachments || [],
-            onSearch: tools ? activity => { session.toolActivity = activity; session.emit(); } : null,
-            askUser: tools ? question => session.askQuestion(question, interactions) : null,
-            requestToolPermission: tools ? query => session.requestToolPermission(query) : null,
-            requestExternalToolPermission: tools ? request => session.requestExternalToolPermission(request) : null,
-            onLimitWarning: message => session.reportLimitWarning(message),
-            onUsage: usage => session.reportUsage(usage),
-            onRequestSent: request => {
-              sentRequests.push(request);
-              session.recordUnredactedDisclosure(request.unredactedPaths, request.providerOrigin);
-              session.streamingContent = "";
-              if (turnReasoning && lastReasoningStreamed) {
-                turnReasoning += "\n\n";
-                session.streamingReasoning = turnReasoning;
-              }
-            },
-            onBeforePrivacyScan: () => session.pruneStaleNoteDefaults(),
-            onReasoning: (chunk, { streaming } = {}) => {
-              if (!streaming && turnReasoning) turnReasoning += "\n\n";
-              turnReasoning += chunk;
-              lastReasoningStreamed = !!streaming;
-              session.streamingReasoning = turnReasoning;
-              session.emit();
-            },
-            onStreamContent: chunk => {
-              session.streamingContent += chunk;
-              session.emit();
-            },
-            onCompaction: context => { compacted = context; wasCompacted = true; },
-            onCompactionUsage: usage => session.reportUsage(usage, false),
-            onSensitiveContent: rules => session.requestSensitiveContentPermission(rules),
-            onSensitiveContentAutoAction: event => session.reportSensitiveContentAutoAction(event),
-            onExternalSensitiveContent: (rules, destination) =>
-              session.requestSensitiveContentPermission(rules, destination ?? "the external tool destination"),
             silencedPiiRules: session.silencedPiiRules,
             notePiiActions: session.notePiiActions,
-            sessionToolPolicies: session.sessionToolPolicies,
-            onToolPolicyDecision: decision => session.reportToolPolicyDecision(decision)
+            sessionToolPolicies: session.sessionToolPolicies
+          }, {
+            capabilities: {
+              askUser: tools ? question => session.askQuestion(question, interactions) : null,
+              requestToolPermission: tools ? query => session.requestToolPermission(query) : null,
+              requestExternalToolPermission: tools ? request => session.requestExternalToolPermission(request) : null,
+              onSensitiveContent: rules => session.requestSensitiveContentPermission(rules),
+              onExternalSensitiveContent: (rules, destination) =>
+                session.requestSensitiveContentPermission(rules, destination ?? "the external tool destination"),
+              onCompaction: context => { compacted = context; wasCompacted = true; }
+            },
+            observers: {
+              onSearch: tools ? activity => { session.toolActivity = activity; session.emit(); } : null,
+              onLimitWarning: message => session.reportLimitWarning(message),
+              onUsage: usage => session.reportUsage(usage),
+              onRequestSent: request => {
+                sentRequests.push(request);
+                session.recordUnredactedDisclosure(request.unredactedPaths, request.providerOrigin);
+                session.streamingContent = "";
+                if (turnReasoning && lastReasoningStreamed) {
+                  turnReasoning += "\n\n";
+                  session.streamingReasoning = turnReasoning;
+                }
+              },
+              onBeforePrivacyScan: () => session.pruneStaleNoteDefaults(),
+              onReasoning: (chunk, { streaming } = {}) => {
+                if (!streaming && turnReasoning) turnReasoning += "\n\n";
+                turnReasoning += chunk;
+                lastReasoningStreamed = !!streaming;
+                session.streamingReasoning = turnReasoning;
+                session.emit();
+              },
+              onStreamContent: chunk => {
+                session.streamingContent += chunk;
+                session.emit();
+              },
+              onCompactionUsage: usage => session.reportUsage(usage, false),
+              onSensitiveContentAutoAction: event => session.reportSensitiveContentAutoAction(event),
+              onToolPolicyDecision: decision => session.reportToolPolicyDecision(decision)
+            }
           });
           result = { answer, history: compacted.history, summary: compacted.summary, interactions, wasCompacted, sentRequests, reasoning: turnReasoning.trim() };
           if (answer.length > MESSAGE_LIMIT) {

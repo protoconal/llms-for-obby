@@ -42,7 +42,7 @@ Phase C, structural changes
 - [x] C2 Move display and summary code out of `chat-session.js`
 - [x] C3 Tool definitions in one dependency-free module
 - [ ] C4 Split `tool-policy.js`
-- [ ] C5 Break up `runChat`
+- [x] C5 Break up `runChat`
 - [ ] C6 Move the MCP and Privacy settings tabs into their own modules
 - [ ] C7 Shared `Drawer.svelte`
 - [ ] C8 Rename the "search permission" names

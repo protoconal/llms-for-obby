@@ -1,7 +1,7 @@
 {
   "id": "llms-for-obby",
   "name": "LLMs for Obby",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "minAppVersion": "1.11.4",
   "description": "Chat with local or hosted language models, search your vault with embeddings and generate wiki pages, keeping data local by default.",
   "author": "protoconal",

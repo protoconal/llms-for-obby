@@ -62,7 +62,14 @@ async function readEncryptedArchive(bytes, password, loadSevenZip) {
     // eslint-disable-next-line preserve-caught-error -- do not expose archive command arguments
     throw new Error("Could not decrypt the archive. Check the password and archive integrity.");
   }
-  const file = zip.FS.readFile(FILE_NAME);
+  let file;
+  try {
+    file = zip.FS.readFile(FILE_NAME);
+  } catch (_) {
+    // 7z can report a failed extraction without throwing, leaving no output file.
+    // eslint-disable-next-line preserve-caught-error -- do not expose archive internals
+    throw new Error("Could not decrypt the archive. Check the password and archive integrity.");
+  }
   if (file.byteLength !== size) throw new Error("The extracted context size does not match the archive.");
   try {
     return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file));

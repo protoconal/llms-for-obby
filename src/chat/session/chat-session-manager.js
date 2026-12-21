@@ -111,6 +111,7 @@ class ChatSessionManager {
       session.fullContextEvents = data.events;
       session.fullContextGap = data.earlierContextUnavailable;
       session.fullContextPriorDecisions = data.priorDecisions;
+      session.contextMode = data.contextMode;
       for (const trace of data.displayTraces) {
         const message = session.transcript[trace.index];
         if (trace.requests.length) session.requestTraces.set(message, trace.requests);

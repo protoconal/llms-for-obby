@@ -10,6 +10,8 @@ const { exportFullContext, importFullContext } = requireWithMocks("src/chat/sess
 });
 const { ChatSession } = requireWithMocks("src/chat/session/chat-session", { obsidian });
 const { ChatSessionManager } = requireWithMocks("src/chat/session/chat-session-manager", { obsidian });
+const { fullContextData } = require("../../src/chat/session/full-context-data");
+const { createEncryptedArchive } = require("../../src/chat/session/full-context-7z");
 
 function setup() {
   const snapshots = new Map();
@@ -55,6 +57,7 @@ test("encrypted full-context export imports as a new chat without granting permi
   original.transcript = [user, assistant];
   original.history = [{ role: "user", content: "question" }, { role: "assistant", content: "answer" }];
   original.summary = "summary";
+  original.setContext("none");
   original.sessionToolPolicies.set("vault_read_file", "allow");
   original.requestTraces.set(assistant, [{ model: "test-model", messages: [{ role: "system", content: "private trace" }] }]);
   original.reasoningTraces.set(assistant, "private reasoning");
@@ -71,6 +74,7 @@ test("encrypted full-context export imports as a new chat without granting permi
   assert.notEqual(imported, original);
   assert.deepEqual(imported.messages, original.messages);
   assert.equal(imported.summary, "summary");
+  assert.equal(imported.contextMode, "none");
   assert.equal(imported.sessionToolPolicies.size, 0);
   assert.equal(imported.reasoningTraces.get(imported.transcript[1]), "private reasoning");
   assert.equal(imported.requestTraces.get(imported.transcript[1])[0].messages[0].content, "private trace");
@@ -95,4 +99,18 @@ test("import rejects conflicting attachments without changing chats or files", a
   await assert.rejects(importFullContext(manager, plugin, archive.content, "correct-password"), /conflicts/i);
   assert.equal(manager.items.length, 1);
   assert.equal(files.get("LLM Chat Attachments/test.md").content, "changed");
+});
+
+test("imports version-1 archives created before selection and decision history were added", async () => {
+  const { manager, plugin } = setup();
+  await manager.ready;
+  await manager.current.ready;
+  const data = fullContextData(manager.current, "Older archive");
+  delete data.selection;
+  delete data.priorDecisions;
+  const archive = await createEncryptedArchive(data, "correct-password", () => load());
+
+  await importFullContext(manager, plugin, archive, "correct-password");
+  assert.equal(manager.current.contextMode, "active");
+  assert.deepEqual(manager.current.fullContextPriorDecisions, [data.decisions]);
 });

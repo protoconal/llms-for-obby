@@ -1,4 +1,5 @@
 const { invalidState } = require("./chat-queue-store");
+const { CONTEXT_MODES } = require("./context-mode");
 
 function fullContextData(session, name) {
   const { queue, history, messages, transcript, summary, usage, notePiiActions, noteAllowStamps,
@@ -27,6 +28,7 @@ function parseFullContext(data) {
   if (!data || data.format !== "llms-for-obsidian-full-context" || data.version !== 1 ||
       typeof data.name !== "string" || data.name.length > 100 ||
       typeof data.earlierContextUnavailable !== "boolean" ||
+      (data.selection !== undefined && (!data.selection || !CONTEXT_MODES.includes(data.selection.contextMode))) ||
       (data.priorDecisions !== undefined && !Array.isArray(data.priorDecisions)) ||
       !Array.isArray(data.events) || !data.events.every(event =>
         event && typeof event === "object" && !Array.isArray(event) && typeof event.type === "string") ||
@@ -56,6 +58,7 @@ function parseFullContext(data) {
   }
   return { state, events: data.events, displayTraces: data.displayTraces,
     priorDecisions: [...(data.priorDecisions || []), data.decisions],
+    contextMode: data.selection?.contextMode || "active",
     name: data.name, earlierContextUnavailable: data.earlierContextUnavailable };
 }
 

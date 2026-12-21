@@ -64,6 +64,16 @@ npm test
 
 With the default local endpoints, note content stays on local services. Configuring a remote embedding or chat provider sends the corresponding note text, queries or chat context to that service. Review [Privacy and limitations](docs/privacy.md) before connecting remote providers or tools.
 
+## Disclosures
+
+- **Network use:** only to the chat, embedding, ChromaDB and MCP endpoints you configure (Ollama on this device by default). The plugin has no telemetry and never downloads or updates code or binaries itself.
+- **Files outside the vault:** the optional SQLite backend runs a `sqlite3` executable and loads a `sqlite-vec` extension. Both come from your `PATH` or from files you unzip into the plugin folder, and are verified against the release checksums when they come from it. Optional local OCR and PDF tools run from your `PATH`.
+- **Accounts and payment:** none required by the plugin; hosted providers you choose may require their own.
+
+## Upgrading from `llms-for-obsidian`
+
+Earlier releases used the plugin id `llms-for-obsidian`. To keep your settings and indexes, close Obsidian, rename `<vault>/.obsidian/plugins/llms-for-obsidian` to `llms-for-obby`, and enable **LLMs for Vaults**.
+
 ## License
 
 The plugin code is licensed under [Apache 2.0](LICENSE). Project Gutenberg books in the test vault are separate third-party materials, not Apache-licensed; see their [source and licensing information](test/fixtures/README.md).

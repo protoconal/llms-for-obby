@@ -20,14 +20,14 @@ Reindexing removes stale chunks logically but is not a database vacuum. Back up 
 
 ## SQLite + sqlite-vec desktop setup
 
-SQLite needs the SQLite command-line executable and the pinned sqlite-vec 0.1.9 npm distribution.
+SQLite needs the SQLite command-line executable and the pinned sqlite-vec 0.1.9 extension. The plugin never downloads them (Community plugins may not install their own dependencies); if the extension is missing, the SQLite error names the zip in this version's [release](https://github.com/protoconal/llms-for-obsidian/releases) to unzip.
 
 1. Install a trusted `sqlite3` CLI with JSON output and loadable extension support (SQLite 3.33 or later), available on the PATH inherited by Obsidian.
 2. On macOS, use an extension-enabled SQLite build if the system build disables extension loading.
 3. On Windows, install a matching-architecture SQLite CLI and ensure it is on Obsidian's PATH. Restart Obsidian after changing PATH.
-4. Copy `package.json` and `package-lock.json` into `<vault>/.obsidian/plugins/llms-for-obsidian/` alongside `main.js`, `re2.wasm` and `manifest.json`, then run `npm ci --omit=dev` from that directory.
+4. Copy `package.json` and `package-lock.json` into `<vault>/.obsidian/plugins/llms-for-obby/` alongside `main.js` and `manifest.json`, then run `npm ci --omit=dev` from that directory.
 
-Alternatively, download a platform release zip that includes the pinned sqlite-vec 0.1.9 packages and unzip it into `<vault>/.obsidian/plugins/`.
+Alternatively, download the platform zip (`llms-for-obby-<platform>.zip`) from the release matching your installed version and unzip it into `<vault>/.obsidian/plugins/`. It contains the pinned `sqlite3` CLI and sqlite-vec 0.1.9 under `bin/`, with `bin-checksums.json`. Update it whenever the plugin updates, because the checksums are tied to that version's `main.js`.
 
 SQLite stores note text and embeddings unencrypted in `vectors.sqlite3`. New embeddings are stored as float32 BLOBs; rows written by earlier versions as JSON text remain searchable and are converted when their note is re-indexed. Back it up while Obsidian is closed; deleting the plugin folder removes the index. SQLite rejects reuse of a collection with a different embedding provider, URL, model or vector dimension. Create a new collection and reindex instead.
 
@@ -37,7 +37,7 @@ Official sqlite-vec npm packages support Linux and macOS x64/arm64 and Windows x
 
 ### Binary verification
 
-Release zips contain `bin-checksums.json`, which lists the SHA-256 of `bin/sqlite3` (or `.exe`), `bin/vec0.dll` and the platform's `node_modules/sqlite-vec-*/vec0.*`. The hash of that manifest is compiled into the release's `main.js`, so a planted binary cannot be paired with a replaced manifest. Before the plugin runs or loads one of these files it checks the hash and refuses to continue on a mismatch, an unlisted file or a missing manifest. A `bin/` binary with no manifest at all (a build from source or a manual install) is not trusted: the `sqlite3` on `PATH` and the npm-installed sqlite-vec are used instead. Searching is an exact scan over all chunks (`vec_distance_cosine`, no `vec0` index), which is fast for typical vaults; moving to an indexed `vec0` table would need a schema migration and is not done yet.
+Release zips contain `bin-checksums.json`, which lists the SHA-256 of `bin/sqlite3` (or `.exe`) and `bin/vec0.*`. The release's `main.js` embeds the hash of each platform's manifest, so a planted binary cannot be paired with a replaced manifest. Before the plugin runs or loads one of these files it checks the hash and refuses to continue on a mismatch, an unlisted file or a missing manifest. A `bin/` binary with no manifest at all (a build from source or a manual install) is not trusted: the `sqlite3` on `PATH` and the npm-installed sqlite-vec are used instead. Searching is an exact scan over all chunks (`vec_distance_cosine`, no `vec0` index), which is fast for typical vaults; moving to an indexed `vec0` table would need a schema migration and is not done yet.
 
 To verify a download yourself, run `sha256sum -c SHA256SUMS` next to the zips and `gh attestation verify <zip> --repo protoconal/llms-for-obsidian`. See [Development](development.md#releasing) for how releases are built and published.
 

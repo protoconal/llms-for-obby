@@ -3,7 +3,7 @@
 ## Reporting a vulnerability
 
 Please report vulnerabilities privately through GitHub's
-[private vulnerability reporting](https://github.com/protoconal/llms-for-obsidian/security/advisories/new)
+[private vulnerability reporting](https://github.com/protoconal/llms-for-obby/security/advisories/new)
 instead of opening a public issue. Include the plugin version, steps to reproduce and the impact you expect.
 
 The plugin runs inside Obsidian with access to your vault, so issues involving path traversal, unintended

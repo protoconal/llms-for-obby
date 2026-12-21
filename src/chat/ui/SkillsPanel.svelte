@@ -345,7 +345,7 @@ Write your reusable instructions here.</pre>
     flex: none;
   }
   .primary {
-    background: var(--interactive-accent);
+    background: var(--llms-accent-fill);
     color: var(--text-on-accent);
   }
   .ghost {
@@ -354,13 +354,13 @@ Write your reusable instructions here.</pre>
     color: var(--text-muted);
   }
   .danger {
-    color: var(--text-error);
+    color: var(--llms-text-error);
   }
   .error {
     padding: 8px 10px;
     border-radius: 8px;
     border: 1px solid var(--text-error);
-    color: var(--text-error);
+    color: var(--llms-text-error);
     font-size: var(--font-ui-small);
   }
 
@@ -459,12 +459,9 @@ Write your reusable instructions here.</pre>
     cursor: pointer;
   }
   .filter-tab.active {
-    background: var(--interactive-accent);
+    background: var(--llms-accent-fill);
     color: var(--text-on-accent);
     border-color: var(--interactive-accent);
-  }
-  .count {
-    opacity: 0.85;
   }
 
   .skill-list {
@@ -560,11 +557,11 @@ Write your reusable instructions here.</pre>
     color: var(--text-muted);
   }
   .pill.source-vault {
-    color: var(--color-green, #4caf50);
+    color: var(--llms-text-success);
     border-color: currentColor;
   }
   .pill.source-plugin {
-    color: var(--text-accent);
+    color: var(--llms-text-accent);
     border-color: currentColor;
   }
 </style>

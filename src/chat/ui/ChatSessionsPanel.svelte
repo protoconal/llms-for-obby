@@ -125,7 +125,7 @@
   .eyebrow, .list-heading { color: var(--text-muted); font-size: var(--font-ui-smaller); font-weight: var(--font-semibold); letter-spacing: .08em; }
   h2 { margin: 4px 0; font-size: var(--font-ui-large); }
   .pane-header p, .footnote { margin: 0; color: var(--text-muted); font-size: var(--font-ui-small); }
-  .new-chat { height: auto; padding: 7px 10px; background: var(--interactive-accent); color: var(--text-on-accent); }
+  .new-chat { height: auto; padding: 7px 10px; background: var(--llms-accent-fill); color: var(--text-on-accent); }
   .list-heading { display: flex; justify-content: space-between; padding: 0 3px 8px; }
   .session-list { display: flex; flex-direction: column; gap: 8px; }
   .session-card { min-width: 0; border: 1px solid var(--background-modifier-border); border-radius: 10px; background: var(--background-secondary); }
@@ -134,22 +134,22 @@
     text-align: left; color: var(--text-normal); background: transparent; box-shadow: none; border: 0; }
   .session-select:hover { background: var(--background-modifier-hover); }
   .session-icon { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 10px;
-    color: var(--text-accent); background: var(--background-primary); font-size: 18px; }
+    color: var(--llms-text-accent); background: var(--background-primary); font-size: 18px; }
   .session-details { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
   .session-details strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .session-status { display: flex; align-items: center; gap: 5px; color: var(--text-muted); font-size: var(--font-ui-smaller); }
-  .session-status.problem { color: var(--text-error); }
+  .session-status.problem { color: var(--llms-text-error); }
   .status-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--text-muted); }
   .status-dot.busy { background: var(--color-orange, #ff9800); }
-  .current-label { color: var(--text-accent); }
+  .current-label { color: var(--llms-text-accent); }
   .open-label { flex: none; color: var(--text-muted); font-size: var(--font-ui-smaller); }
   .card-actions, .form-actions { display: flex; gap: 6px; }
   .card-actions { padding: 0 12px 10px 56px; }
   .card-actions button, .form-actions button { height: auto; padding: 3px 8px; font-size: var(--font-ui-smaller); }
-  .danger { color: var(--text-error); }
+  .danger { color: var(--llms-text-error); }
   .session-form { display: flex; flex-direction: column; gap: 7px; padding: 0 12px 12px; font-size: var(--font-ui-small); }
   .session-form input { width: 100%; }
-  .error { margin-bottom: 10px; color: var(--text-error); }
+  .error { margin-bottom: 10px; color: var(--llms-text-error); }
   .muted, .footnote { color: var(--text-muted); }
   .footnote { margin: 16px 3px 0; line-height: 1.5; }
 </style>

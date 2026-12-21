@@ -41,6 +41,6 @@
   .actions button.yes { --tone: var(--color-green); }
   .actions button.no { --tone: var(--color-red); }
   .actions button.cancel { --tone: var(--color-orange); }
-  .actions button { color: var(--tone); background: color-mix(in srgb, var(--tone) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 45%, transparent); }
+  .actions button { color: color-mix(in srgb, var(--tone) var(--llms-tone-strength), var(--text-normal)); background: color-mix(in srgb, var(--tone) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 45%, transparent); }
   .actions button:hover:not(:disabled) { background: color-mix(in srgb, var(--tone) 24%, transparent); }
 </style>

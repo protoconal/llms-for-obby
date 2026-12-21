@@ -389,7 +389,7 @@
     padding: 0;
     height: auto;
     text-align: left;
-    color: var(--text-accent);
+    color: var(--llms-text-accent);
     cursor: pointer;
   }
   .note-path {
@@ -403,7 +403,7 @@
     gap: 4px;
   }
   .disclosure-warning {
-    color: var(--text-warning, var(--text-error));
+    color: var(--llms-text-warning);
     font-size: var(--font-ui-smaller);
   }
   .rule-list {
@@ -458,15 +458,15 @@
     font-size: var(--font-ui-smaller);
   }
   .action-select.allow {
-    color: var(--color-green, #4caf50);
+    color: var(--llms-text-success);
     border-color: currentColor;
   }
   .action-select.override {
-    color: var(--text-accent);
+    color: var(--llms-text-accent);
     border-color: currentColor;
   }
   .action-select.deny {
-    color: var(--text-error);
+    color: var(--llms-text-error);
     border-color: currentColor;
   }
   .reset-all-btn, .reset-btn {
@@ -498,18 +498,18 @@
     white-space: nowrap;
   }
   .pill.allow, .configure-card :global(.pill.allow) {
-    color: var(--color-green, #4caf50);
+    color: var(--llms-text-success);
     border-color: currentColor;
   }
   .pill.ask, .configure-card :global(.pill.ask) {
     color: var(--text-muted);
   }
   .pill.deny, .configure-card :global(.pill.deny) {
-    color: var(--text-error);
+    color: var(--llms-text-error);
     border-color: currentColor;
   }
   .pill.override, .configure-card :global(.pill.override) {
-    color: var(--text-accent);
+    color: var(--llms-text-accent);
     border-color: currentColor;
   }
   .pill-btn {

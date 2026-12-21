@@ -31,6 +31,6 @@
   .sent-message { padding: 3px 6px; border: 1px solid var(--background-modifier-border); border-radius: 6px; background: var(--background-secondary); }
   .sent-message > summary { cursor: pointer; color: var(--text-normal); }
   .disclosure-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 10px; font-size: var(--font-ui-smaller); }
-  .disclosure-badge.unredacted { color: var(--text-warning, var(--text-error)); border: 1px solid currentColor; }
-  .disclosure-badge.redacted { color: var(--color-green, #4caf50); border: 1px solid currentColor; }
+  .disclosure-badge.unredacted { color: var(--llms-text-warning); border: 1px solid currentColor; }
+  .disclosure-badge.redacted { color: var(--llms-text-success); border: 1px solid currentColor; }
 </style>

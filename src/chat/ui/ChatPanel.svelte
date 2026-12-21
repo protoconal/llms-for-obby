@@ -602,7 +602,7 @@
   .chat-content { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .subpanels-footer { flex: none; display: flex; align-items: center; gap: 8px; padding: 5px 8px 3px;
     border-bottom: 1px solid var(--background-modifier-border); background: var(--background-primary);
-    color: var(--text-faint); font-size: var(--font-ui-smaller); letter-spacing: 0.06em; text-transform: uppercase; }
+    color: var(--text-muted); font-size: var(--font-ui-smaller); letter-spacing: 0.06em; text-transform: uppercase; }
   .subpanels-footer::after { content: ""; flex: 1; height: 1px; background: var(--background-modifier-border); opacity: 0.6; }
   header { container-type: inline-size; display: flex; align-items: center; justify-content: space-between; padding: 6px 4px 8px; border-bottom: 1px solid var(--background-modifier-border); }
   .title { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; }
@@ -616,7 +616,7 @@
   .badge { flex: none; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--color-green, #4caf50); }
   .dot.busy { background: var(--color-orange, #ff9800); animation: pulse 1s ease-in-out infinite; }
-  .badge { font-size: var(--font-ui-smaller); color: var(--text-warning, var(--text-muted)); border: 1px solid currentColor; border-radius: 10px; padding: 0 7px; }
+  .badge { font-size: var(--font-ui-smaller); color: var(--llms-text-warning); border: 1px solid currentColor; border-radius: 10px; padding: 0 7px; }
   .menu-wrap { position: relative; }
   .icon { background: transparent; box-shadow: none; border: none; font-size: 18px; line-height: 1; padding: 4px 8px; color: var(--text-muted); cursor: pointer; }
   .icon:hover { color: var(--text-normal); background: var(--background-modifier-hover); }
@@ -626,7 +626,7 @@
   .menu button { text-align: left; background: transparent; box-shadow: none; border: none; padding: 6px 10px; height: auto; border-radius: 5px; cursor: pointer; }
   .menu button:hover:not(:disabled) { background: var(--background-modifier-hover); }
   .menu button:disabled { opacity: 0.45; cursor: default; }
-  .menu .danger { color: var(--text-error); }
+  .menu .danger { color: var(--llms-text-error); }
   .menu hr { margin: 4px 0; border: none; border-top: 1px solid var(--background-modifier-border); }
 
   .mode-buttons { display: flex; flex: none; flex-direction: column; align-items: flex-end; margin: 0 4px; }
@@ -636,9 +636,9 @@
     border: 1px solid var(--background-modifier-border); border-radius: 8px; padding: 5px 8px; }
   .tool-activity summary { cursor: pointer; overflow-wrap: anywhere; }
   .tool-status { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--background-modifier-border); border-radius: 999px; }
-  .tool-status.success { color: var(--text-success); }
-  .tool-status.failed, .tool-status.denied { color: var(--text-error); }
-  .tool-argument { float: right; margin-left: 8px; color: var(--text-faint); white-space: nowrap; }
+  .tool-status.success { color: var(--llms-text-success); }
+  .tool-status.failed, .tool-status.denied { color: var(--llms-text-error); }
+  .tool-argument { float: right; margin-left: 8px; color: var(--text-muted); white-space: nowrap; }
   .tool-input { white-space: pre-wrap; }
   .tool-decision { padding: 4px 0 0 16px; overflow-wrap: anywhere; }
 
@@ -652,19 +652,19 @@
   .row.assistant, .row.error { align-items: flex-start; }
   .row.chat-notice { align-items: center; }
   .bubble { max-width: 94%; padding: 8px 12px; border-radius: 14px; line-height: 1.5; user-select: text; overflow-wrap: anywhere; }
-  .bubble.user { background: var(--interactive-accent); color: var(--text-on-accent); border-bottom-right-radius: 4px; }
+  .bubble.user { background: var(--llms-accent-fill); color: var(--text-on-accent); border-bottom-right-radius: 4px; }
   .bubble.assistant { background: var(--background-secondary); border-bottom-left-radius: 4px; }
-  .bubble.error { background: var(--background-modifier-error); color: var(--text-on-accent); border-bottom-left-radius: 4px; }
+  .bubble.error { background: var(--llms-error-fill); color: var(--text-on-accent); border-bottom-left-radius: 4px; }
   .bubble.chat-notice { color: var(--text-muted); font-size: var(--font-ui-small); }
   .row.privacy-notice { background: transparent; padding: 0; }
   .transcript.hide-privacy .row.privacy-notice { display: none; }
-  .bubble.chat-notice { background: color-mix(in srgb, var(--background-secondary) 55%, black); border-radius: 8px; padding: 4px 10px; }
+  .bubble.chat-notice { background: var(--llms-surface-sunken); border-radius: 8px; padding: 4px 10px; }
   .chat :global(.plain) { white-space: pre-wrap; }
   .md > :global(:first-child) { margin-top: 0; }
   .md > :global(:last-child) { margin-bottom: 0; }
   .md :global(pre) { overflow-x: auto; }
   .row-actions { display: flex; align-items: center; gap: 6px; }
-  .copy { background: transparent; box-shadow: none; border: none; height: auto; padding: 0 6px; font-size: var(--font-ui-smaller); color: var(--text-faint); cursor: pointer; opacity: 0; transition: opacity 0.15s; }
+  .copy { background: transparent; box-shadow: none; border: none; height: auto; padding: 0 6px; font-size: var(--font-ui-smaller); color: var(--text-muted); cursor: pointer; opacity: 0; transition: opacity 0.15s; }
   .row:hover .copy, .copy:focus-visible { opacity: 1; }
   .chat :global(.sent-payload) { max-width: 94%; margin-top: 2px; padding: 4px 8px; border: 1px solid var(--background-modifier-border);
     border-radius: 8px; background: var(--background-primary); color: var(--text-muted); font-size: var(--font-ui-smaller); }
@@ -675,9 +675,9 @@
   .chat :global(.decision-buttons) { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
   /* Shared with the prompt and inspector components, so these reach into them but stay scoped to this panel. */
   /* Green allows and red denies, taken from the theme so they follow light and dark modes. */
-  .chat :global(.decision-buttons button.allow) { color: var(--color-green); background: color-mix(in srgb, var(--color-green) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-green) 45%, transparent); }
-  .chat :global(.decision-buttons button.deny) { color: var(--color-red); background: color-mix(in srgb, var(--color-red) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-red) 45%, transparent); }
-  .chat :global(.decision-buttons button.warn) { color: var(--color-orange); background: color-mix(in srgb, var(--color-orange) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-orange) 45%, transparent); }
+  .chat :global(.decision-buttons button.allow) { color: var(--llms-text-success); background: color-mix(in srgb, var(--color-green) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-green) 45%, transparent); }
+  .chat :global(.decision-buttons button.deny) { color: var(--llms-text-error); background: color-mix(in srgb, var(--color-red) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-red) 45%, transparent); }
+  .chat :global(.decision-buttons button.warn) { color: var(--llms-text-warning); background: color-mix(in srgb, var(--color-orange) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-orange) 45%, transparent); }
   .chat :global(.decision-buttons button.warn:hover) { background: color-mix(in srgb, var(--color-orange) 24%, transparent); }
   .chat :global(.decision-buttons button.allow:hover) { background: color-mix(in srgb, var(--color-green) 24%, transparent); }
   .chat :global(.decision-buttons button.deny:hover) { background: color-mix(in srgb, var(--color-red) 24%, transparent); }
@@ -686,26 +686,26 @@
   .typing span:nth-child(2) { animation-delay: 0.15s; }
   .typing span:nth-child(3) { animation-delay: 0.3s; }
 
-  .chat :global(.queue) { max-height: 30%; overflow-y: auto; padding: 8px; border: 1px solid var(--background-modifier-border); border-radius: 8px; background: color-mix(in srgb, var(--background-secondary) 55%, black); font-size: var(--font-ui-small); }
+  .chat :global(.queue) { max-height: 30%; overflow-y: auto; padding: 8px; border: 1px solid var(--background-modifier-border); border-radius: 8px; background: var(--llms-surface-sunken); font-size: var(--font-ui-small); }
   .queue-item { display: flex; align-items: flex-start; gap: 6px; margin-top: 6px; padding: 6px 8px; border-radius: 8px; background: var(--background-secondary); }
   .queue-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .queue-actions { display: flex; flex-direction: column; gap: 4px; margin-left: auto; flex: none; }
   .queue-icon { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; }
-  .queue-icon.retry { --tone: var(--interactive-accent); }
+  .queue-icon.retry { --tone: var(--text-accent); }
   .queue-icon.remove { --tone: var(--color-red); }
-  .queue-icon.retry, .queue-icon.remove { color: var(--tone); background: color-mix(in srgb, var(--tone) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 45%, transparent); }
+  .queue-icon.retry, .queue-icon.remove { color: color-mix(in srgb, var(--tone) var(--llms-tone-strength), var(--text-normal)); background: color-mix(in srgb, var(--tone) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 45%, transparent); }
   .queue-icon.retry:hover:not(:disabled), .queue-icon.remove:hover:not(:disabled) { background: color-mix(in srgb, var(--tone) 24%, transparent); }
   .queue-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
   .queue-note { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
   .queue-embeddings { flex: none; white-space: nowrap; color: var(--text-muted); }
-  .queue-error, .storage-error { color: var(--text-error); }
+  .queue-error, .storage-error { color: var(--llms-text-error); }
 
   footer { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--background-modifier-border); }
   .usage-tracker { position: relative; display: flex; align-items: center; gap: 6px; }
   .stat-button { height: 28px; padding: 0 10px; border: 1px solid var(--background-modifier-border); border-radius: 999px;
     background: var(--background-secondary); box-shadow: none; color: var(--text-muted); font-size: var(--font-ui-smaller); }
   .stat-button:hover, .stat-button:focus-visible { color: var(--text-normal); border-color: var(--interactive-accent); }
-  .stat-button.cost { min-width: 28px; color: var(--text-accent); font-variant-numeric: tabular-nums; }
+  .stat-button.cost { min-width: 28px; color: var(--llms-text-accent); font-variant-numeric: tabular-nums; }
   .model-select { margin-left: auto; height: 28px; padding: 0 24px 0 10px; min-width: 0; max-width: 220px;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     border: 1px solid var(--background-modifier-border); border-radius: 999px;
@@ -721,9 +721,9 @@
   .chips { display: flex; flex: 1 1 auto; flex-wrap: wrap; gap: 6px; align-items: center; }
   .segmented { display: inline-flex; background: var(--background-secondary); border-radius: 8px; padding: 2px; }
   .segmented button { display: inline-flex; align-items: center; gap: 4px; background: transparent; box-shadow: none; border: none; height: auto; padding: 3px 9px; font-size: var(--font-ui-smaller); color: var(--text-muted); border-radius: 6px; cursor: pointer; white-space: nowrap; }
-  .segmented button.active { background: var(--color-green, #4caf50); color: var(--text-on-accent); box-shadow: var(--shadow-s); }
+  .segmented button.active { background: var(--llms-success-fill); color: var(--text-on-accent); box-shadow: var(--shadow-s); }
   .active-skill { height: auto; padding: 3px 9px; font-size: var(--font-ui-smaller); }
-  .active-skill { color: var(--text-accent); border: 1px solid currentColor; }
+  .active-skill { color: var(--llms-text-accent); border: 1px solid currentColor; }
   .composer { container: composer / inline-size; position: relative; display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--background-modifier-border); border-radius: 12px; background: var(--background-primary); }
   @container composer (max-width: 400px) {
     .context-label { display: none; }
@@ -734,7 +734,7 @@
   .slash-option { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; width: 100%; height: auto; padding: 5px 8px;
     text-align: left; background: transparent; border: none; border-radius: 6px; box-shadow: none; color: var(--text-normal); cursor: pointer; }
   .slash-option:hover, .slash-option.selected { background: var(--background-modifier-hover); }
-  .slash-cmd { color: var(--text-accent); font-size: var(--font-ui-small); }
+  .slash-cmd { color: var(--llms-text-accent); font-size: var(--font-ui-small); }
   .slash-name { font-size: var(--font-ui-small); font-weight: var(--font-semibold); }
   .slash-desc { flex: 1 1 100%; font-size: var(--font-ui-smaller); }
   .composer:focus-within { border-color: var(--interactive-accent); box-shadow: 0 0 0 2px var(--background-modifier-active-hover, transparent); }
@@ -747,7 +747,7 @@
   .attachment span { flex: 1; overflow-wrap: anywhere; }
   .attachment button { height: auto; padding: 3px 6px; }
   .attachment-notice { color: var(--text-muted); font-size: var(--font-ui-smaller); }
-  .send { background: var(--interactive-accent); color: var(--text-on-accent); }
+  .send { background: var(--llms-accent-fill); color: var(--text-on-accent); }
   .send:disabled { opacity: 0.5; }
 
   @keyframes pulse { 50% { opacity: 0.35; } }

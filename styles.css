@@ -1,3 +1,30 @@
+/* Accessible colour tokens, shared by styles.css and the Svelte panels.
+   Theme status colours (--color-green, --text-accent…) are often below 4.5:1 as text, especially in the light theme,
+   so status text mixes them towards --text-normal, which is light in dark themes and dark in light themes. The
+   hue stays recognisable while the text reaches WCAG AA on the plugin's surfaces in both default themes.
+   Filled surfaces under --text-on-accent are shaded towards --text-on-accent-inverted for the same reason. */
+body {
+  --llms-tone-strength: 65%;
+  --llms-text-success: color-mix(in srgb, var(--color-green) var(--llms-tone-strength), var(--text-normal));
+  --llms-text-warning: color-mix(in srgb, var(--color-orange) var(--llms-tone-strength), var(--text-normal));
+  --llms-text-error: color-mix(in srgb, var(--color-red) var(--llms-tone-strength), var(--text-normal));
+  --llms-text-accent: color-mix(in srgb, var(--text-accent) var(--llms-tone-strength), var(--text-normal));
+  --llms-accent-fill: color-mix(in srgb, var(--interactive-accent) 75%, var(--text-on-accent-inverted, black));
+  --llms-error-fill: color-mix(in srgb, var(--background-modifier-error) 75%, var(--text-on-accent-inverted, black));
+  --llms-success-fill: color-mix(in srgb, var(--color-green) 60%, var(--text-on-accent-inverted, black));
+  --llms-surface-sunken: color-mix(in srgb, var(--background-secondary) 55%, black);
+}
+.theme-light {
+  --llms-tone-strength: 45%;
+  --llms-surface-sunken: color-mix(in srgb, var(--background-secondary) 94%, black);
+}
+/* Obsidian draws placeholders in --text-faint (about 2.3:1 in the default themes); placeholders here carry hints. */
+.llms-settings ::placeholder,
+.llms-chat-root ::placeholder,
+.llms-mcp-modal ::placeholder {
+  color: var(--text-muted);
+}
+
 /* Settings */
 .llms-settings .llms-notice {
   padding: 8px 12px;
@@ -35,7 +62,7 @@
 }
 .llms-tab:hover { color: var(--text-normal); }
 .llms-tab.is-active {
-  color: var(--text-accent);
+  color: var(--llms-text-accent);
   border-bottom-color: var(--interactive-accent);
   font-weight: var(--font-semibold);
 }
@@ -50,7 +77,7 @@
 .llms-storage th { text-align: left; color: var(--text-muted); font-weight: normal; padding: 4px 0; }
 .llms-storage td { text-align: right; padding: 4px 0; }
 .llms-storage tr + tr { border-top: 1px solid var(--background-modifier-border); }
-.llms-error { color: var(--text-error); }
+.llms-error { color: var(--llms-text-error); }
 .llms-mcp-server {
   margin: 12px 0;
   padding: 8px 12px;
@@ -70,7 +97,7 @@
   border-left: 3px solid var(--text-error);
   border-radius: 4px;
   background: var(--background-secondary);
-  color: var(--text-error);
+  color: var(--llms-text-error);
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
@@ -116,7 +143,7 @@
 .llms-rules-table input.llms-rule-color::-webkit-color-swatch { border: 0; border-radius: 50%; }
 .llms-rules-table .llms-rule-pattern { font-family: var(--font-monospace); }
 .llms-rules-table .is-invalid { border-color: var(--text-error); }
-.llms-rules-table .llms-rule-status { color: var(--text-error); font-size: var(--font-ui-smaller); }
+.llms-rules-table .llms-rule-status { color: var(--llms-text-error); font-size: var(--font-ui-smaller); }
 .llms-rules-table .llms-rule-status:empty { display: none; }
 .llms-model-picker-list { max-height: 360px; overflow-y: auto; margin: 8px 0; padding-right: 4px; border-top: 1px solid var(--background-modifier-border); border-bottom: 1px solid var(--background-modifier-border); }
 .llms-rules-table .llms-rule-actions { text-align: right; }
@@ -133,7 +160,7 @@
 
 /* Embedding jobs panel */
 .llms-jobs { display: flex; flex-direction: column; gap: 12px; padding: 4px 2px 12px; }
-.llms-jobs-head { padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--background-secondary) 55%, black); }
+.llms-jobs-head { padding: 12px 14px; border-radius: 12px; background: var(--llms-surface-sunken); }
 .llms-jobs-head h3 { margin: 0 0 6px; font-size: var(--font-ui-large); }
 .llms-jobs-destination { display: inline-block; max-width: 100%; padding: 1px 10px; border-radius: 999px; background: var(--background-secondary); color: var(--text-muted); font-size: var(--font-ui-smaller); overflow-wrap: anywhere; }
 .llms-jobs-progress-line { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 12px; color: var(--text-muted); font-size: var(--font-ui-smaller); }
@@ -143,18 +170,18 @@
 .llms-jobs-track[data-state="complete"] .llms-jobs-bar { background: var(--color-green); }
 .llms-jobs-track[data-state="failed"] .llms-jobs-bar { background: linear-gradient(90deg, var(--color-green), var(--color-orange)); }
 .llms-jobs-summary { display: flex; flex-wrap: wrap; gap: 6px; }
-.llms-jobs-help, .llms-jobs-empty { margin: 0; color: var(--text-faint); font-size: var(--font-ui-smaller); }
-.llms-jobs-empty { padding: 24px 12px; text-align: center; border-radius: 12px; background: color-mix(in srgb, var(--background-secondary) 55%, black); color: var(--text-muted); }
+.llms-jobs-help, .llms-jobs-empty { margin: 0; color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.llms-jobs-empty { padding: 24px 12px; text-align: center; border-radius: 12px; background: var(--llms-surface-sunken); color: var(--text-muted); }
 
 /* --tone comes from the row or chip status class (.is-*); it is deliberately not declared here so the row value is inherited. */
-.llms-jobs-chip, .llms-job-badge { display: inline-flex; align-items: center; gap: 4px; padding: 1px 9px; border-radius: 999px; font-size: var(--font-ui-smaller); font-weight: var(--font-semibold); line-height: 1.4; color: var(--tone, var(--text-muted)); background: color-mix(in srgb, var(--tone, var(--text-muted)) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone, var(--text-muted)) 40%, transparent); white-space: nowrap; }
+.llms-jobs-chip, .llms-job-badge { display: inline-flex; align-items: center; gap: 4px; padding: 1px 9px; border-radius: 999px; font-size: var(--font-ui-smaller); font-weight: var(--font-semibold); line-height: 1.4; color: color-mix(in srgb, var(--tone, var(--text-muted)) var(--llms-tone-strength), var(--text-normal)); background: color-mix(in srgb, var(--tone, var(--text-muted)) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone, var(--text-muted)) 40%, transparent); white-space: nowrap; }
 .llms-jobs-chip::before, .llms-job-badge::before { content: "○"; font-size: 0.9em; }
-.llms-jobs .is-running { --tone: var(--interactive-accent); }
+.llms-jobs .is-running { --tone: var(--text-accent); }
 .llms-jobs .is-saving { --tone: var(--color-cyan, var(--interactive-accent)); }
 .llms-jobs .is-completed { --tone: var(--color-green); }
 .llms-jobs .is-failed { --tone: var(--color-red); }
 .llms-jobs .is-skipped { --tone: var(--color-orange); }
-.llms-jobs .is-not-started { --tone: var(--text-faint); }
+.llms-jobs .is-not-started { --tone: var(--text-muted); }
 .llms-jobs-chip.is-running::before { content: "●"; }
 .llms-jobs-chip.is-saving::before, .llms-job.is-saving .llms-job-badge::before { content: "◐"; }
 .llms-jobs-chip.is-completed::before, .llms-job.is-completed .llms-job-badge::before { content: "✓"; }
@@ -167,22 +194,22 @@
 }
 @keyframes llms-job-pulse { 50% { opacity: 0.3; } }
 
-.llms-jobs-list { list-style: none; margin: 0; padding: 8px; display: flex; flex-direction: column; gap: 6px; border-radius: 12px; background: color-mix(in srgb, var(--background-secondary) 55%, black); }
+.llms-jobs-list { list-style: none; margin: 0; padding: 8px; display: flex; flex-direction: column; gap: 6px; border-radius: 12px; background: var(--llms-surface-sunken); }
 .llms-job { margin: 0; padding: 7px 10px 7px 12px; border-radius: 8px; background: var(--background-secondary); box-shadow: inset 3px 0 0 color-mix(in srgb, var(--tone, var(--text-faint)) 70%, transparent); transition: background 0.12s ease; }
 .llms-job:hover { background: var(--background-modifier-hover); }
 .llms-job-line { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .llms-job-badge { flex: none; min-width: 5.5em; justify-content: center; }
 .llms-job-path { flex: 1 1 auto; min-width: 0; display: flex; overflow: hidden; white-space: nowrap; }
-.llms-job-folder { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-faint); }
+.llms-job-folder { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); }
 .llms-job-name { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-weight: var(--font-medium); }
-.llms-job-error { margin: 6px 0 0 calc(5.5em + 10px + 18px); color: var(--text-error); font-size: var(--font-ui-smaller); overflow-wrap: anywhere; }
+.llms-job-error { margin: 6px 0 0 calc(5.5em + 10px + 18px); color: var(--llms-text-error); font-size: var(--font-ui-smaller); overflow-wrap: anywhere; }
 .llms-job-error:empty { display: none; }
 
-.llms-jobs-approval { padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--background-secondary) 55%, black); box-shadow: inset 3px 0 0 var(--color-orange); }
+.llms-jobs-approval { padding: 12px 14px; border-radius: 12px; background: var(--llms-surface-sunken); box-shadow: inset 3px 0 0 var(--color-orange); }
 .llms-jobs-approval p { margin: 4px 0; color: var(--text-muted); font-size: var(--font-ui-small); overflow-wrap: anywhere; }
 .llms-jobs-approval ul { padding-left: 18px; }
 .llms-jobs-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: 10px; }
-.llms-jobs-warn, .llms-jobs-deny { --tone: var(--color-orange); color: var(--tone); background: color-mix(in srgb, var(--tone) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 45%, transparent); }
+.llms-jobs-warn, .llms-jobs-deny { --tone: var(--color-orange); color: color-mix(in srgb, var(--tone) var(--llms-tone-strength), var(--text-normal)); background: color-mix(in srgb, var(--tone) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 45%, transparent); }
 .llms-jobs-deny { --tone: var(--color-red); }
 .llms-jobs-warn:hover, .llms-jobs-deny:hover { background: color-mix(in srgb, var(--tone) 24%, transparent); }
 
@@ -204,15 +231,15 @@
   border-left: 4px solid currentColor;
   background: var(--background-secondary);
 }
-.llms-media-review .llms-media-risk.is-low { color: var(--color-green); }
-.llms-media-review .llms-media-risk.is-medium { color: var(--color-orange); }
-.llms-media-review .llms-media-risk.is-high { color: var(--color-red); font-weight: var(--font-semibold); }
-.llms-media-review .llms-media-warning { color: var(--text-warning, var(--text-error)); font-size: var(--font-ui-small); }
+.llms-media-review .llms-media-risk.is-low { color: var(--llms-text-success); }
+.llms-media-review .llms-media-risk.is-medium { color: var(--llms-text-warning); }
+.llms-media-review .llms-media-risk.is-high { color: var(--llms-text-error); font-weight: var(--font-semibold); }
+.llms-media-review .llms-media-warning { color: var(--llms-text-warning); font-size: var(--font-ui-small); }
 .llms-media-review .llms-media-url { margin: 8px 0; padding: 8px; border: 1px solid var(--background-modifier-border); border-radius: 6px; }
 .llms-media-review .llms-media-href { margin: 0 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; font-size: var(--font-ui-small); }
 .llms-media-review .llms-media-parts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; margin: 0; font-size: var(--font-ui-small); }
 .llms-media-review .llms-media-parts dt { color: var(--text-muted); }
 .llms-media-review .llms-media-parts dd { margin: 0; font-family: var(--font-monospace); overflow-wrap: anywhere; user-select: text; }
 .llms-media-review .llms-media-signals { margin: 6px 0 0; padding-left: 18px; font-size: var(--font-ui-small); }
-.llms-media-review .llms-media-signals .is-high { color: var(--color-red); }
-.llms-media-review .llms-media-signals .is-medium { color: var(--color-orange); }
+.llms-media-review .llms-media-signals .is-high { color: var(--llms-text-error); }
+.llms-media-review .llms-media-signals .is-medium { color: var(--llms-text-warning); }

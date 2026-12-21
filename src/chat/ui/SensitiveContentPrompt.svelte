@@ -65,5 +65,5 @@
   .default-check { display: flex; align-items: flex-start; gap: 5px; margin: 6px 0; cursor: pointer; font-size: var(--font-ui-smaller); }
   .default-check input { margin-top: 2px; }
   .default-file { display: block; font-family: var(--font-monospace); overflow-wrap: anywhere; }
-  .disclosure-warning { margin: 4px 0; color: var(--text-warning, var(--text-error)); font-size: var(--font-ui-smaller); }
+  .disclosure-warning { margin: 4px 0; color: var(--llms-text-warning); font-size: var(--font-ui-smaller); }
 </style>

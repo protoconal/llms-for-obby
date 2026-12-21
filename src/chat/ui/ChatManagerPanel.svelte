@@ -81,6 +81,6 @@
 
 <style>
   .session-manager { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: 8px; }
-  .session-error { color: var(--text-error); }
+  .session-error { color: var(--llms-text-error); }
   .session-chat { flex: 1; min-height: 0; }
 </style>

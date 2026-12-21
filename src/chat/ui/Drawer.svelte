@@ -198,15 +198,15 @@
     }
   }
   .drawer-root :global(.pill.allow) {
-    color: var(--text-success);
+    color: var(--llms-text-success);
   }
   .drawer-root :global(.pill.ask),
   .drawer-root :global(.pill.override) {
-    color: var(--text-warning);
+    color: var(--llms-text-warning);
   }
   .drawer-root :global(.pill.deny),
   .drawer-root :global(.pill.warn) {
-    color: var(--text-error);
+    color: var(--llms-text-error);
   }
   .drawer-root :global(.muted) {
     color: var(--text-muted);

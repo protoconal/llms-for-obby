@@ -188,7 +188,7 @@
   }
   .guard-toggle { margin-left: auto; }
   .guard-toggle.bypassed {
-    color: var(--text-error);
+    color: var(--llms-text-error);
     background: color-mix(in srgb, var(--text-error) 14%, transparent);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-error) 45%, transparent);
   }
@@ -273,18 +273,18 @@
     white-space: nowrap;
   }
   .pill.allow {
-    color: var(--color-green, #4caf50);
+    color: var(--llms-text-success);
     border-color: currentColor;
   }
   .pill.ask {
     color: var(--text-muted);
   }
   .pill.deny, .pill.warn {
-    color: var(--text-error);
+    color: var(--llms-text-error);
     border-color: currentColor;
   }
   .pill.override {
-    color: var(--text-accent);
+    color: var(--llms-text-accent);
     border-color: currentColor;
   }
   .pill.source {

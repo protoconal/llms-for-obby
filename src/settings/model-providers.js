@@ -1,10 +1,32 @@
 const { randomUUID } = require("node:crypto");
 const { endpoint, jsonRequest, isOpenRouter } = require("../models/http");
 
+const MODEL_KINDS = ["chat", "embedding"];
+
+// Dropdown value for one provider/model pair.
+function modelChoiceValue(providerId, model) {
+  return JSON.stringify([providerId, model]);
+}
+
+// Selects the pair encoded by modelChoiceValue and saves. All settings are restored if anything fails.
+async function selectModel(plugin, kind, value) {
+  const settings = plugin.settings;
+  const previous = { ...settings };
+  try {
+    const [providerId, model] = JSON.parse(value);
+    settings[`${kind}Selection`] = { providerId, model };
+    applyModelSelection(settings, kind);
+    await plugin.saveSettings();
+  } catch (error) {
+    Object.assign(settings, previous);
+    throw error;
+  }
+}
+
 function migrateModelProviders(settings) {
   if (settings.modelProviders !== undefined) return;
   const providers = [];
-  for (const kind of ["chat", "embedding"]) {
+  for (const kind of MODEL_KINDS) {
     const type = settings[`${kind}Provider`];
     const url = settings[`${kind}Url`];
     const key = settings[`${kind}Key`];
@@ -37,7 +59,7 @@ function validateProvider(provider, settings) {
   if (!provider.name.trim()) throw new Error("Enter a provider name.");
   if (!["ollama", "openai"].includes(provider.type)) throw new Error("Select a supported API type.");
   endpoint(provider.url, "/");
-  for (const kind of ["chat", "embedding"]) {
+  for (const kind of MODEL_KINDS) {
     const models = provider[`${kind}Models`];
     if (new Set(models).size !== models.length) throw new Error(`Duplicate ${kind} model names are not allowed.`);
     const selection = settings[`${kind}Selection`];
@@ -83,4 +105,5 @@ async function fetchProviderModels(provider) {
   return { chat, embedding };
 }
 
-module.exports = { migrateModelProviders, applyModelSelection, validateProvider, fetchProviderModels };
+module.exports = { MODEL_KINDS, migrateModelProviders, applyModelSelection, validateProvider, fetchProviderModels,
+  modelChoiceValue, selectModel };

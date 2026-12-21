@@ -13,6 +13,8 @@ const { compileMcpInputSchema } = require("../mcp/schema");
 const { providersTab, modelSelector } = require("./providers-panel");
 const { serverPanel } = require("../mcp/server-panel");
 const { privacyToolTargets } = require("../policy/privacy-targets");
+const { saveSetting } = require("./save-setting");
+const { addPolicyOptions } = require("./controls");
 
 class RuleTargetsModal extends Modal {
   constructor(app, ruleName, options, selected, onSubmit) {
@@ -135,6 +137,15 @@ class LLMSettings extends PluginSettingTab {
       await plugin.saveSettings();
     }));
   }
+  toggle(el, name, description, key) {
+    const { plugin } = this;
+    const stored = plugin.settings[key];
+    new Setting(el).setName(name).setDesc(description)
+      .addToggle(t => t.setValue(typeof stored === "boolean" ? stored : DEFAULTS[key]).onChange(async value => {
+        plugin.settings[key] = value;
+        await plugin.saveSettings();
+      }));
+  }
   testConnection(el, kind) {
     const label = kind === "chat" ? "Chat" : "Embedding";
     const setting = new Setting(el).setName(`Test ${label.toLowerCase()} API`)
@@ -183,36 +194,22 @@ class LLMSettings extends PluginSettingTab {
     new Setting(el).setName("Chat").setHeading();
     this.number(el, "Max reply tokens", "Caps chat reply length; 0 leaves it to the provider.", "chatMaxTokens", true);
     this.number(el, "Chat context tokens", "Context window for compaction; 0 uses published metadata when available. Set this to the actual configured window for Ollama or other providers without metadata.", "chatContextTokens", true);
-    new Setting(el).setName("Silence request limit warnings")
-      .setDesc("Hide Request limit notices in chat transcripts. Warnings are still logged to the developer console.")
-      .addToggle(t => t.setValue(plugin.settings.suppressRequestLimitWarnings === true).onChange(async value => {
-        plugin.settings.suppressRequestLimitWarnings = value;
-        await plugin.saveSettings();
-      }));
-    new Setting(el).setName("Include tool calls in chat exports")
-      .setDesc("Include tool call notices when exporting a chat to Markdown.")
-      .addToggle(t => t.setValue(plugin.settings.includeToolCallsInExport !== false).onChange(async value => {
-        plugin.settings.includeToolCallsInExport = value;
-        await plugin.saveSettings();
-      }));
-    new Setting(el).setName("Stream chat responses")
-      .setDesc("Stream assistant replies and reasoning traces live while generating (uses fetch instead of Obsidian requestUrl).")
-      .addToggle(t => t.setValue(plugin.settings.streamChatResponses === true).onChange(async value => {
-        plugin.settings.streamChatResponses = value;
-        await plugin.saveSettings();
-      }));
-    new Setting(el).setName("Enable scheduled indexing").setDesc("Allow scheduled indexing after a manual index. Chat context is controlled by its toggles.")
-      .addToggle(t => t.setValue(plugin.settings.useRetrieval).onChange(async value => {
-        plugin.settings.useRetrieval = value; await plugin.saveSettings();
-      }));
+    this.toggle(el, "Silence request limit warnings",
+      "Hide Request limit notices in chat transcripts. Warnings are still logged to the developer console.",
+      "suppressRequestLimitWarnings");
+    this.toggle(el, "Include tool calls in chat exports",
+      "Include tool call notices when exporting a chat to Markdown.", "includeToolCallsInExport");
+    this.toggle(el, "Stream chat responses",
+      "Stream assistant replies and reasoning traces live while generating (uses fetch instead of Obsidian requestUrl).",
+      "streamChatResponses");
+    this.toggle(el, "Enable scheduled indexing",
+      "Allow scheduled indexing after a manual index. Chat context is controlled by its toggles.",
+      "useRetrieval");
     new Setting(el).setName("Tools").setHeading();
     this.number(el, "Max tool calls", "Maximum tool calls allowed per chat message; 0 uses the default of 5.", "maxToolCalls", true);
-    new Setting(el).setName("Bypass tool call limit")
-      .setDesc("When enabled, the Max tool calls limit is ignored. This can allow unbounded provider tool loops.")
-      .addToggle(t => t.setValue(plugin.settings.bypassToolCallLimit).onChange(async value => {
-        plugin.settings.bypassToolCallLimit = value;
-        await plugin.saveSettings();
-      }));
+    this.toggle(el, "Bypass tool call limit",
+      "When enabled, the Max tool calls limit is ignored. This can allow unbounded provider tool loops.",
+      "bypassToolCallLimit");
   }
   embeddingsTab(el) {
     const { plugin } = this;
@@ -266,12 +263,9 @@ class LLMSettings extends PluginSettingTab {
       .addButton(b => b.setButtonText("Full re-index").onClick(() => this.plugin.runIndex({ full: true })));
   }
   ocrTab(el) {
-    new Setting(el).setName("Include PDFs and images")
-      .setDesc("Opt in to locally extracting text from PDFs and PNG/JPEG images for indexing and vault tools. Extracted text is sent to the configured embedding provider during indexing. Requires Poppler and Tesseract.")
-      .addToggle(t => t.setValue(this.plugin.settings.includeBinaryFiles === true).onChange(async value => {
-        this.plugin.settings.includeBinaryFiles = value;
-        await this.plugin.saveSettings();
-      }));
+    this.toggle(el, "Include PDFs and images",
+      "Opt in to locally extracting text from PDFs and PNG/JPEG images for indexing and vault tools. Extracted text is sent to the configured embedding provider during indexing. Requires Poppler and Tesseract.",
+      "includeBinaryFiles");
     const { ocrCommand, testOcrTools } = require("../vault/file-text");
     for (const [tool, key] of [["tesseract", "tesseractPath"], ["pdftotext", "pdftotextPath"], ["pdftoppm", "pdftoppmPath"]]) {
       const description = "Absolute executable path; leave blank to use PATH. Enter the path only, without quotes or arguments.";
@@ -324,11 +318,10 @@ class LLMSettings extends PluginSettingTab {
       if (server && !current) throw new Error("MCP server no longer exists.");
       const entry = { ...(current || {}), id: server?.id || `mcp-${randomUUID()}`, ...changes,
         ...(current && current.url !== changes.url && { toolSettings: [] }) };
-      plugin.settings.mcpServers = server
+      const next = server
         ? previous.map(item => item.id === server.id ? entry : item)
         : [...previous, entry];
-      try { await plugin.saveSettings(); }
-      catch (error) { plugin.settings.mcpServers = previous; throw error; }
+      await saveSetting(plugin, "mcpServers", next);
       this.display();
     };
     new Setting(el).setName("Servers").setDesc("Connections are manual and do not start when Obsidian opens.")
@@ -345,9 +338,7 @@ class LLMSettings extends PluginSettingTab {
       const entry = { name, enabled: false, policy: "ask", ...existing, ...changes };
       const toolSettings = existing ? entries.map(item => item.name === name ? entry : item) : [...entries, entry];
       validateToolSettings({ toolSettings });
-      plugin.settings.mcpServers = previous.map(item => item.id === id ? { ...item, toolSettings } : item);
-      try { await plugin.saveSettings(); }
-      catch (error) { plugin.settings.mcpServers = previous; throw error; }
+      await saveSetting(plugin, "mcpServers", previous.map(item => item.id === id ? { ...item, toolSettings } : item));
       renderers.get(id)?.();
     };
     for (const server of servers) {
@@ -385,10 +376,7 @@ class LLMSettings extends PluginSettingTab {
       heading.addButton(button => button.setButtonText("Remove").setWarning().onClick(async () => {
         try {
           await plugin.mcpConnections.disconnect(server.id);
-          const previous = plugin.settings.mcpServers;
-          plugin.settings.mcpServers = previous.filter(item => item.id !== server.id);
-          try { await plugin.saveSettings(); }
-          catch (error) { plugin.settings.mcpServers = previous; throw error; }
+          await saveSetting(plugin, "mcpServers", plugin.settings.mcpServers.filter(item => item.id !== server.id));
           this.display();
         } catch (error) { new Notice(`MCP server not removed: ${error.message}`, 10000); }
       }));
@@ -443,7 +431,7 @@ class LLMSettings extends PluginSettingTab {
                 catch (error) { toggle.setValue(!enabled); new Notice(`MCP tool setting not saved: ${error.message}`); }
               }));
             row.controlEl.createSpan({ cls: "llms-mcp-control-label", text: "Policy" });
-            row.addDropdown(dropdown => dropdown.addOption("ask", "Ask").addOption("allow", "Allow").addOption("deny", "Deny")
+            row.addDropdown(dropdown => addPolicyOptions(dropdown)
               .setValue(selection?.policy || "ask").setDisabled(!selection?.enabled)
               .onChange(async policy => {
                 try { await updateTool(server.id, tool.name, { policy }); }
@@ -462,26 +450,22 @@ class LLMSettings extends PluginSettingTab {
   policyTab(el) {
     const { plugin } = this;
     new Setting(el).setName("Tool call policies").setHeading();
-    const policyOptions = d => d.addOption("ask", "Ask").addOption("allow", "Allow").addOption("deny", "Deny");
     const fallback = new Setting(el).setName("Default policy")
       .setDesc("Used for new and unconfigured built-in tools. MCP and Obsidian subplugin tools have separate per-tool policies. Deny policies cannot be bypassed by the chat-session approval bypass.")
-      .addDropdown(d => policyOptions(d)
+      .addDropdown(d => addPolicyOptions(d)
         .setValue(toolPolicyOrAsk(plugin.settings.defaultToolPolicy))
         .onChange(async value => {
           plugin.settings.defaultToolPolicy = value;
           await plugin.saveSettings();
         }));
     fallback.settingEl.addClass("llms-policy-default");
-    new Setting(el).setName("Scan chat requests for personal information")
-      .setDesc("Checks outbound chat messages and MCP or Obsidian subplugin tool arguments. Matches require separate approval for each destination; file-specific chat exceptions do not apply to tool calls.")
-      .addToggle(t => t.setValue(plugin.settings.piiScanEnabled === true).onChange(async value => {
-        plugin.settings.piiScanEnabled = value;
-        await plugin.saveSettings();
-      }));
+    this.toggle(el, "Scan chat requests for personal information",
+      "Checks outbound chat messages and MCP or Obsidian subplugin tool arguments. Matches require separate approval for each destination; file-specific chat exceptions do not apply to tool calls.",
+      "piiScanEnabled");
     for (const tool of getToolDefinitions()) {
       const name = tool.function.name;
       new Setting(el).setName(name).setDesc(tool.function.description)
-        .addDropdown(d => policyOptions(d)
+        .addDropdown(d => addPolicyOptions(d)
           .setValue(getToolPolicy(plugin.settings, name)).onChange(async value => {
             plugin.settings.toolPolicies = { ...(plugin.settings.toolPolicies || {}), [name]: value };
             await plugin.saveSettings();
@@ -499,13 +483,12 @@ class LLMSettings extends PluginSettingTab {
       const saveToolSetting = async changes => {
         const previous = plugin.settings.subpluginTools;
         const current = previous?.[name] || { enabled: false, policy: "ask" };
-        plugin.settings.subpluginTools = {
+        const next = {
           ...(previous || {}),
           [name]: { ...current, ...changes }
         };
-        try { await plugin.saveSettings(); return true; }
+        try { await saveSetting(plugin, "subpluginTools", next); return true; }
         catch (error) {
-          plugin.settings.subpluginTools = previous;
           new Notice(`Subplugin tool setting not saved: ${error.message}`);
           return false;
         }
@@ -518,7 +501,7 @@ class LLMSettings extends PluginSettingTab {
           policyDropdown.setDisabled(plugin.settings.subpluginTools?.[name]?.enabled !== true);
         }));
       setting.addDropdown(dropdown => {
-        policyDropdown = policyOptions(dropdown)
+        policyDropdown = addPolicyOptions(dropdown)
           .setValue(toolPolicyOrAsk(configured.policy))
           .setDisabled(configured.enabled !== true)
           .onChange(async policy => {

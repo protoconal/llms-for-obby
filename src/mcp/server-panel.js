@@ -1,6 +1,7 @@
 const { Notice, Setting } = require("obsidian");
 const { getToolDefinitions } = require("../tools/tools");
 const { SERVER_TOOL_NAMES } = require("./server-vault");
+const { saveSetting } = require("../settings/save-setting");
 
 function serverPanel(el, plugin, redraw) {
   const controller = plugin.localMcpServer;
@@ -22,10 +23,9 @@ function serverPanel(el, plugin, redraw) {
     new Setting(el).setName(name).setDesc(description).addToggle(toggle => toggle
       .setValue(selected.includes(name)).setDisabled(state.running).onChange(async enabled => {
         const previous = plugin.settings.localMcpTools;
-        plugin.settings.localMcpTools = enabled ? [...previous, name] : previous.filter(item => item !== name);
-        try { await plugin.saveSettings(); }
+        const next = enabled ? [...previous, name] : previous.filter(item => item !== name);
+        try { await saveSetting(plugin, "localMcpTools", next); }
         catch (error) {
-          plugin.settings.localMcpTools = previous;
           toggle.setValue(!enabled);
           new Notice(`Local MCP tool selection not saved: ${error.message}`, 10000);
         }

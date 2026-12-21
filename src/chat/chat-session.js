@@ -6,7 +6,8 @@ const { MESSAGE_LIMIT, createAttachment } = require("./chat-attachments");
 const { QUESTION_ANSWER_LIMIT, EXTERNAL_ARGS_BYTE_LIMIT } = require("../constants");
 const { compactConversation } = require("./compaction");
 const { processQueue } = require("./queue-runner");
-const { applyModelSelection } = require("../settings/model-providers");
+const { modelChoiceValue, selectModel } = require("../settings/model-providers");
+const { saveSetting } = require("../settings/save-setting");
 const { DEFAULT_PII_RULES, getToolPolicy } = require("../policy/tool-policy");
 const { TOOL_POLICY_VALUES, NOTE_PII_ACTIONS, toolPolicyOrAsk } = require("../policy/policy-values");
 const { getToolDefinitions } = require("../tools/tools");
@@ -270,13 +271,11 @@ class ChatSession {
       this.sessionToolPolicies.set(toolName, policy);
       savedScope = "session";
     } else if (scope === "global" && this.plugin?.settings) {
-      const previous = this.plugin.settings.toolPolicies;
-      this.plugin.settings.toolPolicies = { ...(previous || {}), [toolName]: policy };
+      const next = { ...(this.plugin.settings.toolPolicies || {}), [toolName]: policy };
       try {
-        await this.plugin.saveSettings();
+        await saveSetting(this.plugin, "toolPolicies", next);
         savedScope = "global";
       } catch (error) {
-        this.plugin.settings.toolPolicies = previous;
         new Notice(`Tool policy not saved: ${error.message}`, 10000);
       }
     }
@@ -545,11 +544,9 @@ class ChatSession {
       return;
     }
     if (scope === "global" && this.plugin?.settings) {
-      const previous = this.plugin.settings.toolPolicies;
-      this.plugin.settings.toolPolicies = { ...(previous || {}), [toolName]: "ask" };
-      try { await this.plugin.saveSettings(); }
+      const next = { ...(this.plugin.settings.toolPolicies || {}), [toolName]: "ask" };
+      try { await saveSetting(this.plugin, "toolPolicies", next); }
       catch (error) {
-        this.plugin.settings.toolPolicies = previous;
         new Notice(`Tool policy not reset: ${error.message}`, 10000);
       }
       this.emit();
@@ -788,7 +785,7 @@ class ChatSession {
     for (const provider of withChat) {
       for (const model of provider.chatModels) {
         options.push({
-          value: JSON.stringify([provider.id, model]),
+          value: modelChoiceValue(provider.id, model),
           label: multipleProviders ? `${provider.name}: ${model}` : model,
           title: `${provider.name}: ${model}`
         });
@@ -802,20 +799,15 @@ class ChatSession {
   selectedChatModel() {
     const selection = this.plugin?.settings?.chatSelection;
     return selection?.providerId && selection?.model !== undefined
-      ? JSON.stringify([selection.providerId, selection.model])
+      ? modelChoiceValue(selection.providerId, selection.model)
       : "";
   }
   async selectChatModel(value) {
     const settings = this.plugin?.settings;
     if (!settings || !value) return;
-    const previous = { ...settings };
     try {
-      const [providerId, model] = JSON.parse(value);
-      settings.chatSelection = { providerId, model };
-      applyModelSelection(settings, "chat");
-      await this.plugin.saveSettings();
+      await selectModel(this.plugin, "chat", value);
     } catch (error) {
-      Object.assign(settings, previous);
       new Notice(`Model not selected: ${error.message}`, 10000);
     }
     this.emit();

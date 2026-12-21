@@ -1,6 +1,7 @@
 const { Modal, Notice, Setting } = require("obsidian");
 const { randomUUID } = require("node:crypto");
-const { applyModelSelection, fetchProviderModels, validateProvider } = require("./model-providers");
+const { MODEL_KINDS, applyModelSelection, fetchProviderModels, validateProvider, modelChoiceValue, selectModel } = require("./model-providers");
+const { saveSetting } = require("./save-setting");
 
 class DiscoverModelsModal extends Modal {
   constructor(app, plugin, provider, discovered, onSaved) {
@@ -77,13 +78,13 @@ class DiscoverModelsModal extends Modal {
     try {
       const target = settings.modelProviders.find(item => item.id === this.provider.id);
       if (!target) throw new Error("Provider no longer exists.");
-      for (const kind of ["chat", "embedding"]) {
+      for (const kind of MODEL_KINDS) {
         const property = `${kind}Models`;
         const additions = [...this.selected[kind]].filter(id => !target[property].includes(id));
         target[property] = [...target[property], ...additions];
       }
       validateProvider(target, settings);
-      for (const kind of ["chat", "embedding"]) applyModelSelection(settings, kind);
+      for (const kind of MODEL_KINDS) applyModelSelection(settings, kind);
       await this.plugin.saveSettings();
     } catch (error) {
       Object.assign(settings, previous);
@@ -140,7 +141,7 @@ class ProviderModal extends Modal {
         const providers = settings.modelProviders;
         const index = providers.findIndex(item => item.id === provider.id);
         if (index < 0) providers.push(provider); else providers[index] = provider;
-        for (const kind of ["chat", "embedding"]) {
+        for (const kind of MODEL_KINDS) {
           const selection = settings[`${kind}Selection`];
           if (selection?.providerId === provider.id && selection.model === "" && provider[`${kind}Models`].length) {
             settings[`${kind}Selection`] = { providerId: provider.id, model: provider[`${kind}Models`][0] };
@@ -169,7 +170,7 @@ function providersTab(el, plugin, refresh) {
   new Setting(el).setName("Add provider")
     .addButton(button => button.setButtonText("Add").onClick(() => new ProviderModal(plugin.app, plugin, null, refresh).open()));
   for (const provider of plugin.settings.modelProviders) {
-    const active = ["chat", "embedding"].filter(kind => plugin.settings[`${kind}Selection`]?.providerId === provider.id);
+    const active = MODEL_KINDS.filter(kind => plugin.settings[`${kind}Selection`]?.providerId === provider.id);
     const setting = new Setting(el).setName(provider.name)
       .setDesc(`${provider.type === "ollama" ? "Ollama" : "OpenAI-compatible"} · ${provider.url}${active.length ? ` · Active: ${active.join(", ")}` : ""}`);
     setting.addButton(button => button.setButtonText("Add models").onClick(async () => {
@@ -185,15 +186,12 @@ function providersTab(el, plugin, refresh) {
     }));
     setting.addButton(button => button.setButtonText("Edit").onClick(() => new ProviderModal(plugin.app, plugin, provider, refresh).open()));
     setting.addButton(button => button.setButtonText("Remove").setDisabled(active.length > 0).onClick(async () => {
-      if (["chat", "embedding"].some(kind => plugin.settings[`${kind}Selection`]?.providerId === provider.id)) {
+      if (MODEL_KINDS.some(kind => plugin.settings[`${kind}Selection`]?.providerId === provider.id)) {
         new Notice("Select another model before removing this provider.");
         return;
       }
-      const previous = plugin.settings.modelProviders;
-      plugin.settings.modelProviders = previous.filter(item => item.id !== provider.id);
-      try { await plugin.saveSettings(); }
+      try { await saveSetting(plugin, "modelProviders", plugin.settings.modelProviders.filter(item => item.id !== provider.id)); }
       catch (error) {
-        plugin.settings.modelProviders = previous;
         new Notice(`Provider not removed: ${error.message}`, 10000);
         return;
       }
@@ -211,20 +209,15 @@ function modelSelector(el, plugin, kind) {
   setting.addDropdown(dropdown => {
     for (const provider of plugin.settings.modelProviders) {
       for (const model of provider[`${kind}Models`]) {
-        dropdown.addOption(JSON.stringify([provider.id, model]), `${provider.name}: ${model}`);
+        dropdown.addOption(modelChoiceValue(provider.id, model), `${provider.name}: ${model}`);
       }
     }
-    dropdown.setValue(JSON.stringify([selection.providerId, selection.model])).onChange(async value => {
-      const previous = { ...plugin.settings };
+    dropdown.setValue(modelChoiceValue(selection.providerId, selection.model)).onChange(async value => {
       try {
-        const [providerId, model] = JSON.parse(value);
-        plugin.settings[`${kind}Selection`] = { providerId, model };
-        applyModelSelection(plugin.settings, kind);
-        await plugin.saveSettings();
+        await selectModel(plugin, kind, value);
       } catch (error) {
-        Object.assign(plugin.settings, previous);
-        const restored = previous[`${kind}Selection`];
-        dropdown.setValue(JSON.stringify([restored.providerId, restored.model]));
+        const restored = plugin.settings[`${kind}Selection`];
+        dropdown.setValue(modelChoiceValue(restored.providerId, restored.model));
         new Notice(`Model not selected: ${error.message}`, 10000);
       }
     });

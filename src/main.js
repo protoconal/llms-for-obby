@@ -1,8 +1,8 @@
 const { Plugin, Notice, Modal, Platform } = require("obsidian");
 const { KnowledgeBase } = require("./retrieval/knowledge");
-const { ChatView, ChatSessionsView, SkillsView, CHAT_VIEW_TYPE, CHAT_SESSIONS_VIEW_TYPE, SKILLS_VIEW_TYPE } = require("./chat/chat-views");
-const { compactConversation } = require("./chat/compaction");
-const { checkChatRequest, normalizeChatHooks } = require("./chat/chat-hooks");
+const { ChatView, ChatSessionsView, SkillsView, CHAT_VIEW_TYPE, CHAT_SESSIONS_VIEW_TYPE, SKILLS_VIEW_TYPE } = require("./chat/ui/chat-views");
+const { compactConversation } = require("./chat/loop/compaction");
+const { checkChatRequest, normalizeChatHooks } = require("./chat/loop/chat-hooks");
 const { isArchivePath } = require("./vault/archive-path");
 const { loadSkills, skillSystemPrompt, SkillPicker } = require("./vault/skills");
 const { ModelClient } = require("./models/client");
@@ -24,7 +24,7 @@ const { mcpChatTools } = require("./mcp/chat-tools");
 const { migrateModelProviders, applyModelSelection } = require("./settings/model-providers");
 const { SubpluginToolRegistry } = require("./tools/subplugin-registry");
 const { LocalMcpController } = require("./mcp/server-controller");
-const { CONTEXT_MODES, usesActiveNote, usesVault } = require("./chat/context-mode");
+const { CONTEXT_MODES, usesActiveNote, usesVault } = require("./chat/session/context-mode");
 const { pluginDataPath } = require("./plugin-paths");
 const { uniquePath } = require("./vault/unique-path");
 

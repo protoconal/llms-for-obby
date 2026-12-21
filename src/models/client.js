@@ -1,6 +1,6 @@
 const { ModelLimits } = require("./limits");
 const { EmbeddingClient } = require("./embeddings");
-const { runChat } = require("../chat/chat-loop");
+const { runChat } = require("../chat/loop/chat-loop");
 
 class ModelClient {
   // Pass a shared CatalogCache so the OpenRouter model catalog is fetched once per TTL, not once per client.

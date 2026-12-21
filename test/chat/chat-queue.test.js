@@ -7,11 +7,11 @@ const mocks = {
   obsidian: createObsidianMock({ requestUrl: (...args) => mockRequestUrl(...args) }),
   svelte: {}, "ChatManagerPanel.svelte": { default: {} }, "ChatSessionsPanel.svelte": { default: {} }, "SkillsPanel.svelte": { default: {} }
 };
-const { ChatSession } = requireWithMocks("src/chat/chat-session", mocks);
-const { compactConversation } = requireWithMocks("src/chat/compaction", mocks);
+const { ChatSession } = requireWithMocks("src/chat/session/chat-session", mocks);
+const { compactConversation } = requireWithMocks("src/chat/loop/compaction", mocks);
 const { chatInputEstimate } = requireWithMocks("src/tools/tool-catalog", mocks);
-const { ChatSessionManager } = requireWithMocks("src/chat/chat-session-manager", mocks);
-const { MESSAGE_LIMIT } = requireWithMocks("src/chat/chat-attachments", mocks);
+const { ChatSessionManager } = requireWithMocks("src/chat/session/chat-session-manager", mocks);
+const { MESSAGE_LIMIT } = requireWithMocks("src/chat/session/chat-attachments", mocks);
 
 function setup(answer, files = new Map()) {
   const adapter = {
@@ -773,7 +773,7 @@ test("toolActionsSummary reflects global defaults, session overrides, Ask bypass
 });
 
 test("session ask override prompts even when global policy is allow", async () => {
-  const { runChat } = requireWithMocks("src/chat/chat-loop", mocks);
+  const { runChat } = requireWithMocks("src/chat/loop/chat-loop", mocks);
   const previousRequestUrl = mockRequestUrl;
   let calls = 0;
   mockRequestUrl = async () => {

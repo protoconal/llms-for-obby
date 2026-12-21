@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { waitForQueue, response, mockVault, Notice, FuzzySuggestModal, LLMPlugin, h } = require("../../test-support/plugin-harness");
 const { createObsidianMock, requireWithMocks } = require("../../test-support/obsidian-mock");
-const { parseArchive } = requireWithMocks("src/chat/archive", { obsidian: createObsidianMock() });
+const { parseArchive } = requireWithMocks("src/chat/session/archive", { obsidian: createObsidianMock() });
 
 test("archive persists the full transcript and compacted context and restores it", async () => {
   const plugin = new LLMPlugin();

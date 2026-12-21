@@ -1,4 +1,4 @@
-const { EXTERNAL_ARGS_BYTE_LIMIT } = require("../constants");
+const { EXTERNAL_ARGS_BYTE_LIMIT } = require("../../constants");
 
 function displayExternalArgs(args) {
   try {

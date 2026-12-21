@@ -4,7 +4,7 @@ const { waitForQueue, response, mockVault, Notice, LLMPlugin, h, obsidian } = re
 const { requireWithMocks } = require("../../test-support/obsidian-mock");
 const { DEFAULTS } = requireWithMocks("src/settings/settings-schema", { obsidian, svelte: {} });
 const { recommendModel } = requireWithMocks("src/models/model-recommendation", { obsidian });
-const { compactConversation } = requireWithMocks("src/chat/compaction", { obsidian });
+const { compactConversation } = requireWithMocks("src/chat/loop/compaction", { obsidian });
 
 test("chat sends retrieved context and wiki never overwrites an existing page", async () => {
   h.requests = [];

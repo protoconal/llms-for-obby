@@ -1,12 +1,12 @@
 const { ItemView } = require("obsidian");
 const { mount, unmount } = require("svelte");
-const { ChatSessionManager } = require("./chat-session-manager");
-const { ChatSession } = require("./chat-session");
-const { recommendModel } = require("../models/model-recommendation");
+const { ChatSessionManager } = require("../session/chat-session-manager");
+const { ChatSession } = require("../session/chat-session");
+const { recommendModel } = require("../../models/model-recommendation");
 const ChatManagerPanel = require("./ChatManagerPanel.svelte").default;
 const ChatSessionsPanel = require("./ChatSessionsPanel.svelte").default;
 const SkillsPanel = require("./SkillsPanel.svelte").default;
-const { saveSkill, deleteSkill } = require("../vault/skills");
+const { saveSkill, deleteSkill } = require("../../vault/skills");
 
 const CHAT_VIEW_TYPE = "llms-chat";
 const CHAT_SESSIONS_VIEW_TYPE = "llms-chat-sessions";

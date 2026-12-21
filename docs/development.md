@@ -18,7 +18,7 @@ The source modules are in `src/`. `npm run build` runs esbuild with Svelte for t
 ## Source layout
 
 - `src/main.js` wires the Obsidian plugin.
-- `src/chat/` contains the chat loop, session state, queue, compaction, archives and views.
+- `src/chat/` is split by layer, and each layer may import only from the ones below it: `ui/` holds the chat views and Svelte panels, `session/` holds session state, the queue, archives, attachments and summaries, and `loop/` holds the chat loop, compaction, the privacy gate and the `answer()` hook contract (`chat-hooks.js`).
 - `src/tools/` contains the tool catalog (`tool-catalog.js`), registry, definitions and vault tool handlers; `src/policy/pii-rules.js` owns rule schemas and imports/exports, `src/policy/pii-scan.js` owns privacy matching and redaction, and `src/policy/tool-policy.js` owns tool permissions.
 - `src/retrieval/` contains indexing, jobs and vector-store adapters. `src/models/` contains provider requests, limits and embeddings; the plugin shares one `CatalogCache` so the OpenRouter model catalog is fetched at most once an hour.
 - `src/settings/` owns the settings UI (including the MCP, privacy, provider and local-server panels) and defaults; `src/vault/` contains shared note search, archive-path filtering and skills.

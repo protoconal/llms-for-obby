@@ -1,6 +1,6 @@
 const { FuzzySuggestModal } = require("obsidian");
-const { ARCHIVE_FOLDER, isArchivePath } = require("../vault/archive-path");
-const { uniquePath } = require("../vault/unique-path");
+const { ARCHIVE_FOLDER, isArchivePath } = require("../../vault/archive-path");
+const { uniquePath } = require("../../vault/unique-path");
 
 function parseArchive(content) {
   const data = JSON.parse(content);

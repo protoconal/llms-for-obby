@@ -4,12 +4,12 @@
   import QuestionPrompt from "./QuestionPrompt.svelte";
   import ToolActionsPanel from "./ToolActionsPanel.svelte";
   import NoteDefaultsPanel from "./NoteDefaultsPanel.svelte";
-  import { MESSAGE_LIMIT } from "./chat-attachments";
-  import { groupMatchesByText } from "../policy/pii-scan";
-  import { skillCommand } from "../vault/skills";
-  import { SUBPLUGIN_SOURCE } from "../constants";
-  import { usesActiveNote, usesVault } from "./context-mode";
-  import { MORE_MATCHES_TEXT } from "../policy/sensitive-matches-view";
+  import { MESSAGE_LIMIT } from "../session/chat-attachments";
+  import { groupMatchesByText } from "../../policy/pii-scan";
+  import { skillCommand } from "../../vault/skills";
+  import { SUBPLUGIN_SOURCE } from "../../constants";
+  import { usesActiveNote, usesVault } from "../session/context-mode";
+  import { MORE_MATCHES_TEXT } from "../../policy/sensitive-matches-view";
 
   let { session, app, owner, recommendModel, draft = $bindable(""), attachments = $bindable([]) } = $props();
   const tooltipId = $props.id();

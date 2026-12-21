@@ -1,5 +1,5 @@
-const { findSensitiveContent, redactSensitiveContent, summarizeSensitiveContent } = require("../policy/pii-scan");
-const { SUBPLUGIN_SOURCE } = require("../constants");
+const { findSensitiveContent, redactSensitiveContent, summarizeSensitiveContent } = require("../../policy/pii-scan");
+const { SUBPLUGIN_SOURCE } = require("../../constants");
 
 function createPrivacyGate({ rules, conversation, silencedPiiRules, notePiiActions, onBeforePrivacyScan,
   onSensitiveContent, onSensitiveContentAutoAction, onExternalSensitiveContent }) {

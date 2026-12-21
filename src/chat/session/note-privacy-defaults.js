@@ -1,4 +1,4 @@
-const { NOTE_PII_ACTIONS } = require("../policy/policy-values");
+const { NOTE_PII_ACTIONS } = require("../../policy/policy-values");
 
 // actions: path -> rule id -> action; silenced: path -> rule ids; stamps: path -> mtime:size.
 class NotePrivacyDefaults {

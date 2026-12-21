@@ -1,5 +1,5 @@
 <script>
-  import { SKILLS_FOLDER, skillCommand } from "../vault/skills";
+  import { SKILLS_FOLDER, skillCommand } from "../../vault/skills";
 
   let {
     pluginDir = "",

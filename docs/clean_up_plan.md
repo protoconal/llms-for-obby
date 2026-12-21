@@ -14,7 +14,7 @@ obvious where code lives. Every step moves or renames files and updates
 - [x] 6 Move `SECURITY-REVIEW.md` into `docs/`
 - [x] 7 Ignore `.worktrees/`
 - [x] 8 Update the docs that describe the layout
-- [ ] 9 Split `src/chat/` (deferred)
+- [x] 9 Split `src/chat/`
 - [ ] 10 Group the root utilities under `src/shared/` (deferred)
 - [ ] 11 Smaller moves and test layout (deferred)
 
@@ -80,20 +80,24 @@ only where they name a moved file as a live path.
 
 ## Deferred
 
-These are worth doing but conflict with, or should follow,
-[change_answer_signature.md](change_answer_signature.md), which edits
-`src/chat/queue-runner.js`, `chat-loop.js` and adds `src/chat/chat-hooks.js`.
+These are still to do.
 
 ### 9 Split `src/chat/`
 
-25 files, `chat-session.js` at 633 lines, Svelte panels mixed with logic.
-Proposed layout:
+Done. 25 files, `chat-session.js` at 633 lines, Svelte panels mixed with logic.
+The layers import downwards only (`ui` → `session` → `loop`):
 
-- `chat/ui/`: the `.svelte` panels and `chat-views.js`, `tool-display.js`
+- `chat/ui/`: the `.svelte` panels and `chat-views.js`
 - `chat/session/`: `chat-session.js`, `chat-session-manager.js`,
-  `chat-queue-store.js`, `session-summaries.js`, `archive.js`
+  `chat-queue-store.js`, `queue-runner.js`, `session-summaries.js`,
+  `archive.js`, `chat-attachments.js`, `context-mode.js`,
+  `note-privacy-defaults.js`, `tool-display.js`
 - `chat/loop/`: `chat-loop.js`, `compaction.js`, `privacy-gate.js`,
-  `queue-runner.js`, `chat-hooks.js`
+  `chat-hooks.js`
+
+`tool-display.js` is in `session/` rather than `ui/`: `chat-session.js` is its
+only caller. `queue-runner.js` is in `session/` because it drives the session's
+queue. The tests stay flat in `test/chat/`.
 
 ### 10 Group the root utilities
 
@@ -108,4 +112,3 @@ this is a large mechanical edit; do it in its own commit.
 - `test/policy/` has one test for six modules.
 - `test/vault/ocr-paths.test.js` and `ocr-settings.test.js` match no file in
   `src/vault/`; rename them for the module they test.
-- `privacy-gate.js` could move to `policy/`.

@@ -2,6 +2,8 @@ name: release
 # One button: releases the latest commit on main. It bumps the version (manifest.json, package.json,
 # package-lock.json, versions.json), commits and tags it, then calls `bundle` to verify, build and draft the release
 # and `publish-release` to re-verify the draft and publish it. Run it from the Actions tab on the `main` branch.
+# Between the two, `verify-release` installs the draft on every platform and runs the SQLite add-on, so a release that does
+# not install cannot be published.
 #
 # Pushes made with GITHUB_TOKEN do not start other workflows, so `bundle` and `publish-release` are called directly
 # instead of being triggered by the tag. If `main` is protected, allow GitHub Actions to push to it.
@@ -95,9 +97,17 @@ jobs:
       contents: write
       id-token: write
       attestations: write
+  verify-install:
+    needs: [prepare, bundle]
+    uses: ./.github/workflows/verify-release.yml
+    with:
+      tag: ${{ needs.prepare.outputs.tag }}
+    permissions:
+      contents: write
+      attestations: read
   publish:
     if: inputs.publish
-    needs: [prepare, bundle]
+    needs: [prepare, bundle, verify-install]
     uses: ./.github/workflows/publish-release.yml
     with:
       tag: ${{ needs.prepare.outputs.tag }}
@@ -105,8 +115,8 @@ jobs:
       contents: write
       attestations: read
   cleanup:
-    if: ${{ !cancelled() && (needs.bundle.result == 'failure' || needs.publish.result == 'failure') }}
-    needs: [prepare, bundle, publish]
+    if: ${{ !cancelled() && (needs.bundle.result == 'failure' || needs.verify-install.result == 'failure' || needs.publish.result == 'failure') }}
+    needs: [prepare, bundle, verify-install, publish]
     runs-on: ubuntu-latest
     permissions:
       contents: write

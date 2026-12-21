@@ -5,10 +5,7 @@
 - [Storage](storage.md)
 - [Development](development.md)
 - [Privacy and limitations](privacy.md)
-- [MCP and tool extension implementation plan](mcp-implementation-plan.md)
 - [Remaining refactor decisions](refactor-plan.md)
-- [Remaining file-layout cleanup](clean_up_plan.md)
-- [Security review summary](SECURITY-REVIEW.md)
 
 ## Documentation conventions
 

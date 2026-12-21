@@ -20,7 +20,7 @@ Reindexing removes stale chunks logically but is not a database vacuum. Back up 
 
 ## SQLite + sqlite-vec desktop setup
 
-SQLite needs the SQLite command-line executable and the pinned sqlite-vec 0.1.9 extension. The plugin never downloads them (Community plugins may not install their own dependencies); if the extension is missing, the SQLite error names the zip in this version's [release](https://github.com/protoconal/llms-for-obsidian/releases) to unzip.
+SQLite needs the SQLite command-line executable and the pinned sqlite-vec 0.1.9 extension. The plugin never downloads them (Community plugins may not install their own dependencies); if the extension is missing, the SQLite error names the zip in this version's [release](https://github.com/protoconal/llms-for-obby/releases) to unzip.
 
 1. Install a trusted `sqlite3` CLI with JSON output and loadable extension support (SQLite 3.33 or later), available on the PATH inherited by Obsidian.
 2. On macOS, use an extension-enabled SQLite build if the system build disables extension loading.

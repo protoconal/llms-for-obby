@@ -98,7 +98,14 @@ test("the one-button release workflow bumps, tags and calls the bundle and publi
   assert.match(release, /uses: \.\/\.github\/workflows\/bundle\.yml/);
   assert.match(release, /uses: \.\/\.github\/workflows\/publish-release\.yml/);
   // Pushes made with GITHUB_TOKEN do not trigger workflows, so both halves must be callable.
-  for (const name of ["bundle.yml", "publish-release.yml"]) assert.match(read(name), /^ {2}workflow_call:/m, name);
+  for (const name of ["bundle.yml", "publish-release.yml", "verify-release.yml"]) assert.match(read(name), /^ {2}workflow_call:/m, name);
+  // A release is verified on every platform's runner between bundling and publishing.
+  assert.match(release, /verify-install:\n {4}needs: \[prepare, bundle\]\n {4}uses: \.\/\.github\/workflows\/verify-release\.yml/);
+  assert.match(release, /publish:\n {4}if: inputs\.publish\n {4}needs: \[prepare, bundle, verify-install\]/);
+  assert.match(release, /needs\.verify-install\.result == 'failure'/);
+  const verifyNames = [...read("verify-release.yml").matchAll(/- \{ name: ([a-z0-9-]+),/g)].map(match => match[1]).sort();
+  const bundleNames = [...read("bundle.yml").matchAll(/- \{ name: ([a-z0-9-]+),/g)].map(match => match[1]).sort();
+  assert.deepEqual(verifyNames, bundleNames, "verify-release covers every platform bundle builds");
   assert.ok(!fs.existsSync(path.join(__dirname, "../../.github/workflows/codeql.yml")),
     "CodeQL runs through the repository's default setup; an advanced workflow conflicts with it");
 });

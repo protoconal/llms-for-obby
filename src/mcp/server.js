@@ -297,7 +297,7 @@ class LoopbackMcpServer {
   }
 
   #makeSession() {
-    const server = new McpServer({ name: "llms-for-obsidian-local", version: "0.1.0" });
+    const server = new McpServer({ name: "llms-for-obby-local", version: "0.1.0" });
     const selected = this.#selectedTools();
     const callbacksAvailable = [this.#requestApproval, this.#checkResultPrivacy, this.#executeTool]
       .every(callback => typeof callback === "function");

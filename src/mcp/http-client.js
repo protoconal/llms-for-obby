@@ -188,7 +188,7 @@ class McpHttpClient {
     this.#onError = onError;
     this.#onClose = onClose;
     const { Client, StreamableHTTPClientTransport, fetch: nodeFetch, ToolListChangedNotificationSchema } = dependencies();
-    this.#client = new Client({ name: "llms-for-obsidian", version: "0.1.0" }, { capabilities: {} });
+    this.#client = new Client({ name: "llms-for-obby", version: "0.1.0" }, { capabilities: {} });
     this.#transport = new StreamableHTTPClientTransport(endpoint, {
       requestInit: { headers: bearerToken ? { Authorization: `Bearer ${bearerToken}` } : {} },
       // Force redirect rejection for GET, POST and DELETE, including SDK reconnections.

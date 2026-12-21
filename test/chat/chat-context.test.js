@@ -438,7 +438,7 @@ test("in-flight chat turn snapshots settings so concurrent model changes do not 
 
 test("selected chat skill instructions reach the provider as a system message", async () => {
   const plugin = new LLMPlugin();
-  plugin.manifest = { id: "llms-for-obsidian" };
+  plugin.manifest = { id: "llms-for-obby" };
   let factory;
   plugin.loadData = async () => ({ useRetrieval: false });
   plugin.registerView = (type, create) => { if (type === "llms-chat") factory = create; };

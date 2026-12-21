@@ -14,6 +14,10 @@ const plugin = path.join(vault, ".obsidian", "plugins", "llms-for-obby");
 const config = path.join(state, "config");
 const visible = process.argv.includes("--visible");
 const smoke = process.argv.includes("--smoke");
+// --install-from DIR installs main.js, manifest.json and styles.css from DIR (for example downloaded release assets)
+// instead of the local build, so the same checks can run against exactly what a release ships.
+const installFromIndex = process.argv.indexOf("--install-from");
+const installFrom = installFromIndex >= 0 ? path.resolve(process.argv[installFromIndex + 1] ?? "") : root;
 const children = [];
 let stopping = false;
 
@@ -155,7 +159,7 @@ async function fullContextSmoke(page) {
 async function main() {
   await mkdir(plugin, { recursive: true });
   await mkdir(path.join(config, "obsidian"), { recursive: true });
-  for (const file of ["main.js", "manifest.json", "styles.css"]) await copyFile(path.join(root, file), path.join(plugin, file));
+  for (const file of ["main.js", "manifest.json", "styles.css"]) await copyFile(path.join(installFrom, file), path.join(plugin, file));
   await writeFile(path.join(vault, ".obsidian", "community-plugins.json"), JSON.stringify(["llms-for-obby"]));
   await writeFile(path.join(config, "obsidian", "obsidian.json"), JSON.stringify({
     vaults: { e2e: { path: vault, ts: Date.now(), open: true } }

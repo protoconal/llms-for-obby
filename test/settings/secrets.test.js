@@ -106,3 +106,28 @@ test("selected providers get their stored key, falling back to the environment, 
     Object.assign(process.env, original);
   }
 });
+
+test("secrets stored under the pre-rename IDs are still read and move to the new IDs when saved", () => {
+  const legacyProvider = "llms-for-obsidian-provider-p1";
+  const legacySetting = "llms-for-obsidian-setting-chromatoken";
+  const app = appWithSecrets({ [legacyProvider]: "old-key", [legacySetting]: "old-token" });
+  const settings = { chromaToken: "", modelProviders: [provider({ id: "p1" })] };
+
+  assert.equal(resolveSecrets(settings, app), true, "flagged so the settings are saved again");
+  assert.equal(settings.modelProviders[0].key, "old-key");
+  assert.equal(settings.chromaToken, "old-token");
+
+  persistableSettings(settings, app);
+  assert.equal(app.values.get(providerSecretId({ id: "p1" })), "old-key");
+  assert.equal(app.values.get(settingSecretId("chromaToken")), "old-token");
+  assert.match(providerSecretId({ id: "p1" }), /^llms-for-obby-provider-/);
+  assert.equal(app.values.get(legacyProvider), "", "the old entries are blanked");
+  assert.equal(app.values.get(legacySetting), "");
+  assert.equal(resolveSecrets({ chromaToken: "", modelProviders: [provider({ id: "p1" })] }, app), false, "nothing left to migrate");
+
+  // Clearing a key blanks any stale pre-rename copy as well.
+  const stale = appWithSecrets({ [legacyProvider]: "forgotten" });
+  settings.modelProviders[0].key = "";
+  persistableSettings(settings, stale);
+  assert.equal(stale.values.get(legacyProvider), "");
+});

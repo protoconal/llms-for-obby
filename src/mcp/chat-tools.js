@@ -33,23 +33,25 @@ function formatMcpResult(result) {
     JSON.stringify(result);
 }
 
+const ANNOTATION_KEYS = ["title", "description", "examples", "default"];
+
+// Server-written annotations are untrusted text, so they are removed from every schema object.
+// `properties` maps parameter names to schemas: its keys are names and must be kept.
+function stripAnnotations(schema) {
+  if (!schema || typeof schema !== "object" || Array.isArray(schema)) return;
+  for (const key of ANNOTATION_KEYS) delete schema[key];
+  if (schema.properties && typeof schema.properties === "object" && !Array.isArray(schema.properties)) {
+    for (const child of Object.values(schema.properties)) stripAnnotations(child);
+  }
+  stripAnnotations(schema.items);
+  stripAnnotations(schema.additionalProperties);
+}
+
 function sanitizeMcpInputSchema(schema) {
   if (!schema || typeof schema !== "object" || Array.isArray(schema)) return schema;
-  if (typeof structuredClone === "function") {
-    const copy = structuredClone(schema);
-    const stripAnnotations = value => {
-      if (!value || typeof value !== "object" || Array.isArray(value)) return;
-      delete value.title;
-      delete value.description;
-      delete value.examples;
-      delete value.default;
-      for (const child of Object.values(value)) stripAnnotations(child);
-    };
-    stripAnnotations(copy);
-    return copy;
-  }
-  return JSON.parse(JSON.stringify(schema, (key, value) =>
-    ["title", "description", "examples", "default"].includes(key) ? undefined : value));
+  const copy = JSON.parse(JSON.stringify(schema));
+  stripAnnotations(copy);
+  return copy;
 }
 
 function mcpChatTools(settings, connections, localServerUrl = null) {

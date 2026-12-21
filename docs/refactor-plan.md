@@ -18,7 +18,7 @@ Phase 0, restore the baseline
 - [x] 0.3 Four tests match the features they check
 
 Phase A, bug fixes
-- [ ] A1 MCP schema sanitizer keeps parameters named `title`, `description`, …
+- [x] A1 MCP schema sanitizer keeps parameters named `title`, `description`, …
 - [ ] A2 Tool-activity line is not prefixed twice
 - [ ] A3 Usage tooltip shows a separator instead of a literal `<br>`
 - [ ] A4 Streaming request errors are redacted

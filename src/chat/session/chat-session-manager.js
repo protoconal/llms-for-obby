@@ -108,6 +108,9 @@ class ChatSessionManager {
   importFullContext(data) {
     return this.run(async () => {
       const session = await this.publishState(data.state, `${(data.name || "Chat").slice(0, 91)} (import)`, "Import");
+      session.requestTraces = new WeakMap();
+      session.requestTraceEntries = [];
+      session.reasoningTraces = new WeakMap();
       session.fullContextEvents = data.events;
       session.fullContextGap = data.earlierContextUnavailable;
       session.fullContextPriorDecisions = data.priorDecisions;

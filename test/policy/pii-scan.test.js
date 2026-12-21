@@ -81,6 +81,19 @@ test("PII rules support global and per-tool arguments/results and count findings
   ]);
 });
 
+test("deep nested JSON PII fails closed and redacts uncertain content", () => {
+  let nested = "\\u0073ecret-123";
+  for (let index = 0; index < 6; index++) nested = JSON.stringify({ value: nested });
+  const rules = validatePiiRules([
+    { id: "secret", name: "Secret", pattern: "secret-[0-9]+", targets: [ALL_VAULT_CONTENT] }
+  ], toolNames);
+  assert.ok(findSensitiveContent([{ role: "user", content: nested }], rules)
+    .some(finding => finding.ruleId === "__pii_scan_depth_limit"));
+  const [redacted] = redactSensitiveContent([{ role: "user", content: nested }], rules);
+  assert.match(redacted.content, /\[PII_SCAN_DEPTH_LIMIT\]/);
+  assert.doesNotMatch(redacted.content, /secret-123/);
+});
+
 test("nested JSON PII scanning terminates and redacts numbers and object keys", () => {
   const rules = validatePiiRules([
     { id: "secret", name: "Secret", pattern: "secret", targets: [ALL_VAULT_CONTENT] },

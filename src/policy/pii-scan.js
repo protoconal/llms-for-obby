@@ -63,10 +63,21 @@ function spanSources(sources, start, end, decodedLength) {
 function walkTextValue(text, options, transformSegment) {
   const { sources = [], depth = 0, transformGap = null, transformPrefix = null } = options;
   if (typeof text !== "string" || !text) return { text, changed: false, segments: [] };
+  if (depth >= MAX_JSON_SCAN_DEPTH && (isJsonContainer(text) || text.startsWith(MCP_RESULT_PREFIX) ||
+      /\\(?:u[0-9a-fA-F]{4}|["\\/bfnrt])/.test(text))) {
+    const placeholder = "[PII_SCAN_DEPTH_LIMIT]";
+    return {
+      text: placeholder,
+      changed: true,
+      depthExceeded: true,
+      segments: [{ text: placeholder, sources: spanSources(sources, 0, text.length, placeholder.length) }]
+    };
+  }
   if (depth < MAX_JSON_SCAN_DEPTH && isJsonContainer(text)) {
     let output = "";
     let cursor = 0;
     let changed = false;
+    let depthExceeded = false;
     let segments = [];
     const stringToken = new RegExp(JSON_STRING_TOKEN.source, "g");
     for (let match = stringToken.exec(text); match; match = stringToken.exec(text)) {
@@ -88,6 +99,7 @@ function walkTextValue(text, options, transformSegment) {
       const tokenSources = spanSources(sources, innerStart, innerEnd, decoded.length);
       const nested = walkTextValue(decoded, { ...options, sources: tokenSources, depth: depth + 1 }, transformSegment);
       segments.push(...nested.segments);
+      if (nested.depthExceeded) depthExceeded = true;
       if (nested.changed) {
         output += JSON.stringify(nested.text);
         changed = true;
@@ -108,7 +120,7 @@ function walkTextValue(text, options, transformSegment) {
         output += gap;
       }
     }
-    return { text: changed ? output : text, changed, segments };
+    return { text: changed ? output : text, changed, depthExceeded, segments };
   }
   if (depth < MAX_JSON_SCAN_DEPTH && !sources.length && text.startsWith(MCP_RESULT_PREFIX)) {
     const newline = text.indexOf("\n");
@@ -123,6 +135,7 @@ function walkTextValue(text, options, transformSegment) {
         return {
           text: `${header.text}\n${nested.text}`,
           changed: header.changed || nested.changed,
+          depthExceeded: !!nested.depthExceeded,
           segments: [...header.segments, ...nested.segments]
         };
       }
@@ -133,7 +146,7 @@ function walkTextValue(text, options, transformSegment) {
 }
 
 // Unpacks JSON-encoded payloads so escape sequences like \n don't break regex boundaries such as \b.
-function extractTextSegments(text, options = {}) {
+function extractTextSegmentsResult(text, options = {}) {
   const { sources = [], depth = 0 } = options;
   const scan = (segment, segmentSources) => ({
     text: segment,
@@ -143,7 +156,12 @@ function extractTextSegments(text, options = {}) {
   const scanGap = (gap, gapSources) => /[0-9A-Za-z]/.test(gap)
     ? scan(gap, gapSources)
     : { text: gap, changed: false, segments: [] };
-  return walkTextValue(text, { sources, depth, transformGap: scanGap }, scan).segments;
+  const walked = walkTextValue(text, { sources, depth, transformGap: scanGap }, scan);
+  return { segments: walked.segments, depthExceeded: !!walked.depthExceeded };
+}
+
+function extractTextSegments(text, options = {}) {
+  return extractTextSegmentsResult(text, options).segments;
 }
 
 function extractMessageSegments(value, rootMessage = null, seen = new WeakSet()) {
@@ -167,6 +185,25 @@ function extractMessageSegments(value, rootMessage = null, seen = new WeakSet())
     }
   }
   return segments;
+}
+
+function messageExceedsScanDepth(value, rootMessage = null, seen = new WeakSet()) {
+  if (typeof value === "string") return extractTextSegmentsResult(value).depthExceeded;
+  if (!value || typeof value !== "object") return false;
+  if (seen.has(value)) return false;
+  seen.add(value);
+  if (Array.isArray(value)) return value.some(item => messageExceedsScanDepth(item, null, seen));
+  for (const [key, child] of Object.entries(value)) {
+    if (extractTextSegmentsResult(key).depthExceeded) return true;
+    if (rootMessage === value && key === "content" && typeof child === "string") {
+      if (extractTextSegmentsResult(child, {
+        sources: Array.isArray(value.piiFileSources) ? value.piiFileSources : []
+      }).depthExceeded) return true;
+    } else if (messageExceedsScanDepth(child, null, seen)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function displayMatch(text) {
@@ -201,6 +238,18 @@ function findSensitiveContent(messages, rules, approved = new WeakMap(), silence
   const compiledRules = compileRules(rules);
   for (const message of messages) {
     if (clean?.has(message)) continue;
+    if (messageExceedsScanDepth(message, message)) {
+      findings.push({
+        message,
+        ruleId: "__pii_scan_depth_limit",
+        name: "PII scan depth limit exceeded",
+        targets: [ALL_VAULT_CONTENT],
+        matches: ["[nested content not safely scanned]"],
+        contexts: ["Nested JSON exceeded the privacy scan depth and was blocked fail closed."],
+        paths: [],
+        moreMatches: false
+      });
+    }
     let matchedOrSkipped = false;
     const approvedRules = approved.get(message) || new Set();
     const globalSegments = extractMessageSegments(message, message);

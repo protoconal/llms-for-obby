@@ -645,6 +645,9 @@ class ChatSession {
         this.history = data.history;
         this.messages = data.messages;
         this.transcript = data.messages.map(m => ({ ...m }));
+        this.requestTraces = new WeakMap();
+        this.requestTraceEntries = [];
+        this.reasoningTraces = new WeakMap();
         this.fullContextEvents = [];
         this.fullContextGap = data.messages.length > 0;
         this.fullContextPriorDecisions = [];

@@ -376,7 +376,10 @@ test("chat context mode can send the full active note or no vault context", asyn
   assert.ok(messages[1].content.includes("full note ".repeat(200)));
   assert.equal(h.requests.length, 1);
   await plugin.answer("question", { contextMode: "active", activeNotePath: "queued.md" });
-  assert.match(JSON.parse(h.requests[1].body).messages[1].content, /queued\.md\nqueued note/);
+  const captured = JSON.parse(h.requests[1].body).messages[1].content;
+  assert.match(captured, /captured as the user's active context for this turn/i);
+  assert.match(captured, /may no longer be the note currently in focus/i);
+  assert.match(captured, /queued\.md\nqueued note/);
   await assert.rejects(plugin.answer("question", { contextMode: "active", activeNotePath: "missing.md" }), /non-archive/);
   h.requests = [];
   await plugin.answer("question", { contextMode: "none" });

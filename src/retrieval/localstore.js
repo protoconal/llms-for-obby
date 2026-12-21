@@ -72,7 +72,7 @@ class LocalStore {
   async file({ lenient = false } = {}) {
     let entry = FILES.get(this.filePath);
     if (!entry) {
-      entry = { data: { collections: Object.create(null) }, dirty: false, bytes: 0 };
+      entry = { data: { collections: Object.create(null) }, dirty: false, bytes: 0, revision: 0, flushPromise: null };
       FILES.set(this.filePath, entry);
       entry.loading = (async () => {
         let raw = null;
@@ -90,6 +90,7 @@ class LocalStore {
           } catch (error) {
             if (!lenient) throw error instanceof DamagedIndexError ? error : new DamagedIndexError("not valid JSON");
             entry.dirty = true;
+            entry.revision++;
           }
         }
         entry.loading = null;
@@ -129,11 +130,12 @@ class LocalStore {
     c.dimensions = dimensions;
     chunks.forEach((chunk, i) => { c.chunks[chunk.id] = memoryChunk(chunk.path, chunk.text, Float32Array.from(vectors[i])); });
     entry.dirty = true;
+    entry.revision++;
   }
   async delete(ids) {
     const { entry, c } = await this.collection();
     if (!c) return;
-    for (const id of ids) if (id in c.chunks) { delete c.chunks[id]; entry.dirty = true; }
+    for (const id of ids) if (id in c.chunks) { delete c.chunks[id]; entry.dirty = true; entry.revision++; }
   }
   async search(vector, limit = 5) {
     const { c } = await this.collection();
@@ -161,11 +163,18 @@ class LocalStore {
   }
   async flush() {
     const entry = await this.file();
-    if (!entry.dirty) return;
-    const raw = JSON.stringify(entry.data, serializeVectors);
-    await this.adapter.write(this.filePath, raw);
-    entry.bytes = Buffer.byteLength(raw);
-    entry.dirty = false;
+    if (entry.flushPromise) return entry.flushPromise;
+    entry.flushPromise = (async () => {
+      while (entry.dirty) {
+        const revision = entry.revision;
+        const raw = JSON.stringify(entry.data, serializeVectors);
+        await this.adapter.write(this.filePath, raw);
+        entry.bytes = Buffer.byteLength(raw);
+        if (entry.revision === revision) entry.dirty = false;
+      }
+    })();
+    try { await entry.flushPromise; }
+    finally { entry.flushPromise = null; }
   }
   async stats() {
     const entry = await this.file();
@@ -189,6 +198,7 @@ class LocalStore {
     const entry = await this.file({ lenient: true });
     delete entry.data.collections[this.collectionName];
     entry.dirty = true;
+    entry.revision++;
     await this.flush();
   }
 }

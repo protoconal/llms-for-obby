@@ -339,13 +339,16 @@ module.exports = class LLMPlugin extends Plugin {
         const sources = [];
         messages.push(annotateFileSources({
           role: "system",
-          content: activeNoteContextMessage({ path: focusedFile.path, text }, sources)
+          content: activeNoteContextMessage({ path: focusedFile.path, text }, sources, activeNotePath !== undefined)
         }, sources));
       }
     } else if (focusedFile && focusedFile.extension === "md" && !isArchivePath(focusedFile.path)) {
+      const focusDescription = activeNotePath !== undefined
+        ? "The note captured as active context for this turn"
+        : "The user's currently active and actively focused note";
       messages.push({
         role: "system",
-        content: `The user's currently active and actively focused note is [[${focusedFile.path}]]. ` +
+        content: `${focusDescription} is [[${focusedFile.path}]]. ` +
           "Its contents are not included in this request. Do not assume or claim that you have read it unless it is provided through context or a tool."
       });
     }

@@ -372,6 +372,37 @@ test("built-in LocalStore persists, searches, isolates signatures and resets", a
   assert.deepEqual(await store.list(), []);
 });
 
+test("LocalStore flush preserves mutations made during an adapter write", async t => {
+  t.after(releaseLocalStores);
+  const writeResolvers = [];
+  const written = [];
+  const data = new Map();
+  const adapter = {
+    read: async () => {
+      if (!data.has(".obsidian/flush-race-vectors.json")) throw Error("missing");
+      return data.get(".obsidian/flush-race-vectors.json");
+    },
+    write: (path, content) => new Promise(resolve => {
+      writeResolvers.push(() => { written.push(content); data.set(path, content); resolve(); });
+    })
+  };
+  const settings = { ...DEFAULTS, collection: "race" };
+  const store = new LocalStore(settings, adapter, ".obsidian/flush-race-vectors.json");
+  await store.upsert([{ id: "a", path: "a.md", text: "a" }], [[1, 0]]);
+  const firstFlush = store.flush();
+  await Promise.resolve();
+  await store.upsert([{ id: "b", path: "b.md", text: "b" }], [[0, 1]]);
+  const secondFlush = store.flush();
+  while (writeResolvers.length < 1) await Promise.resolve();
+  writeResolvers.shift()();
+  while (writeResolvers.length < 1) await Promise.resolve();
+  writeResolvers.shift()();
+  await firstFlush;
+  await secondFlush;
+  const persisted = JSON.parse(data.get(".obsidian/flush-race-vectors.json")).collections.race.chunks;
+  assert.deepEqual(Object.keys(persisted).sort(), ["a", "b"]);
+});
+
 test("concurrent LocalStore first loads share one in-memory entry", async t => {
   t.after(releaseLocalStores);
   let resolveRead;

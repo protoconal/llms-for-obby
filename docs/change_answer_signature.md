@@ -85,15 +85,29 @@ cd ../llms-answer-signature
 npm ci
 ```
 
-Baseline when this plan was written (working tree of `main` at `f85522f` plus
-the uncommitted work mentioned above):
+Record the baseline before step 1:
 
-- `npm run lint` prints no errors;
-- `npm test` reports 246 tests, 0 failed, 2 skipped.
+```bash
+npm run lint
+npm test 2>&1 | tee /tmp/answer-baseline.log | grep -E "^# (tests|fail|skipped)"
+grep "^not ok" /tmp/answer-baseline.log | sed 's/^not ok [0-9]* - //' | sort > /tmp/answer-baseline-failures.txt
+```
+
+- `npm run lint` must print no errors. If it does not, stop and report.
+- Note the number after `# tests`. The suite was still growing while this
+  plan was written (`main` at `f85522f` plus uncommitted work): 246 tests
+  with 0 failed at first, 248 an hour later.
+- `/tmp/answer-baseline-failures.txt` should be empty. At the 248-test point
+  it held one name, "chat automatically compacts with available model tools
+  and sends the summary on the next question", which failed on the untouched
+  tree because of the other work in progress. If that test, or any other, is
+  failing before you start, tell the owner; if they say to go ahead, the
+  failures listed in that file are the ones this change is allowed to leave
+  failing, and no others.
 
 The test "discovery timeout covers all pages rather than restarting for each
 page" in `test/mcp/http-client.test.js` is timing-sensitive and fails now and
-then. If it is the only failure, run `npm test` again; treat it as real only
+then. If it shows up as a failure, run `npm test` again; treat it as real only
 if it fails twice in a row.
 
 Checks used below: `npm run lint`, and `npm test` (which rebuilds the plugin
@@ -347,7 +361,7 @@ The three callbacks the chat loop does not use (`onCompaction`, `onSearch`,
 `onCompactionUsage`) are taken out first, as before.
 
 Check: `npm run lint` prints no errors. `npm test` now fails, and every failure
-should be one of these two kinds:
+that is not already in your baseline should be one of these two kinds:
 
 - `Unknown chat request field: <name>.` from a test that still passes
   callbacks in the second argument;
@@ -436,7 +450,7 @@ Use this table for every call and every stub. It is the same split as in
 
 ### 5a. `test/chat/chat-context.test.js`: calls to `plugin.answer`
 
-Eleven of the nineteen calls pass callbacks. Move the callbacks; change
+When this plan was written, eleven of the nineteen calls passed callbacks. Move the callbacks; change
 nothing else in each call. The other eight calls pass only request fields and
 stay as they are.
 
@@ -528,8 +542,13 @@ test("answer rejects misplaced or unknown request fields and hooks", async () =>
 ## Step 6: final check and commit
 
 - `npm run lint` prints no errors.
-- `npm test` reports one more test than the baseline (247 when this plan was
-  written), 0 failed, 2 skipped.
+- `npm test` reports exactly one more test than the baseline you recorded, 2
+  skipped, and the same failures as the baseline (normally none):
+
+  ```bash
+  npm test 2>&1 | tee /tmp/answer-after.log | grep -E "^# (tests|fail|skipped)"
+  grep "^not ok" /tmp/answer-after.log | sed 's/^not ok [0-9]* - //' | sort | diff /tmp/answer-baseline-failures.txt - && echo "same failures as baseline"
+  ```
 - `grep -rn "AnswerOptions" src test docs --exclude=refactor-plan.md --exclude=change_answer_signature.md`
   prints nothing.
 - `grep -rn "\.answer(" src` shows two calls: the one in

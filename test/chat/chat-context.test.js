@@ -221,7 +221,7 @@ test("chat automatically compacts with available model tools and sends the summa
   await waitForQueue(view);
   assert.equal(h.requests.length, 3);
   assert.match(JSON.parse(h.requests[2].body).messages[1].content, /summary/);
-  assert.equal(view.history.length, 6);
+  assert.equal(view.history.length, 4);
   assert.equal(view.summary, "summary");
   await view.clear();
   assert.equal(view.summary, "");

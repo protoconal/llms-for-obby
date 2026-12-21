@@ -93,10 +93,10 @@ test("negotiates, paginates, calls via SSE, observes changes, and closes", async
 });
 
 test("rejects unsafe URLs and invalid options without leaking input", () => {
-  for (const url of ["http://example.com/mcp", "http://localhost.example.com/", "https://u:secret@example.com/", "https://@example.com/", "https://example.com/#", "file:///mcp"]) {
+  for (const url of ["http://example.com/mcp", "http://localhost.example.com/", "http://127.9.8.7/mcp", "https://u:secret@example.com/", "https://@example.com/", "https://example.com/#", "file:///mcp"]) {
     assert.throws(() => new McpHttpClient({ url }), isCode("INVALID_URL"));
   }
-  for (const url of ["http://localhost/mcp", "http://[::1]/mcp", "http://127.9.8.7/mcp", "https://example.com/mcp"]) {
+  for (const url of ["http://localhost/mcp", "http://[::1]/mcp", "http://127.0.0.1/mcp", "https://example.com/mcp"]) {
     assert.doesNotThrow(() => new McpHttpClient({ url }));
   }
   assert.throws(() => new McpHttpClient({ url: "https://example.com", bearerToken: "secret\nx" }), isCode("INVALID_OPTIONS"));

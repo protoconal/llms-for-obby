@@ -1,6 +1,10 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { waitForQueue, response, mockVault, Notice, LLMPlugin, h, api: { DEFAULTS, recommendModel, compactConversation } } = require("../../test-support/plugin-harness");
+const { waitForQueue, response, mockVault, Notice, LLMPlugin, h, obsidian } = require("../../test-support/plugin-harness");
+const { requireWithMocks } = require("../../test-support/obsidian-mock");
+const { DEFAULTS } = requireWithMocks("src/settings/settings-schema", { obsidian, svelte: {} });
+const { recommendModel } = requireWithMocks("src/chat/model-recommendation", { obsidian });
+const { compactConversation } = requireWithMocks("src/chat/compaction", { obsidian });
 
 test("chat sends retrieved context and wiki never overwrites an existing page", async () => {
   h.requests = [];
@@ -92,7 +96,7 @@ test("attachment reads require approval and are restricted to attached note path
   assert.equal(reads, 1);
 });
 
-test("session file silencing applies to active notes, retrieved excerpts and file reads only", async () => {
+test("privacy scanning applies to active notes, retrieved excerpts and file reads", async () => {
   const plugin = new LLMPlugin();
   plugin.settings = { ...DEFAULTS, chatProvider: "openai", chatUrl: "https://example.com/v1", chatModel: "model",
     piiRules: [{ id: "secret", name: "Secret", pattern: "SECRET", targets: ["all_vault_content"] }],
@@ -108,13 +112,12 @@ test("session file silencing applies to active notes, retrieved excerpts and fil
   h.respond = () => response({ choices: [{ message: { role: "assistant", content: "done" } }] });
   const onSensitiveContent = rules => {
     prompts.push(rules);
-    return prompts.length === 1 ? { action: "silence", ruleId: "secret", path: "one.md" } : true;
+    return true;
   };
   assert.equal(await plugin.answer("SECRET", { contextMode: "both", activeNotePath: "one.md",
     silencedPiiRules, onSensitiveContent }), "done");
   assert.deepEqual(prompts[0][0].paths.sort(), ["one.md", "two.md"]);
-  assert.deepEqual(prompts[1][0].paths, ["two.md"]);
-  assert.equal(prompts[1][0].count, 2); // Other file and the user prompt still need approval.
+  assert.equal(prompts.length, 1);
   assert.equal(h.requests.length, 1);
   assert.equal(h.requests[0].body.includes("piiFileSources"), false);
 
@@ -127,7 +130,8 @@ test("session file silencing applies to active notes, retrieved excerpts and fil
   assert.equal(await plugin.answer("read it", { contextMode: "none", silencedPiiRules,
     requestToolPermission: async () => true,
     onSensitiveContent: rules => { toolPrompts.push(rules); return true; } }), "done");
-  assert.equal(toolPrompts.length, 0);
+  assert.equal(toolPrompts.length, 1);
+  assert.deepEqual(toolPrompts[0][0].paths, ["one.md"]);
   assert.equal(JSON.parse(JSON.parse(h.requests[1].body).messages.at(-1).content).text, "SECRET");
 });
 
@@ -212,11 +216,11 @@ test("chat automatically compacts with available model tools and sends the summa
   view.setContext("none");
   view.history = Array.from({ length: 10 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `${i}${"x".repeat(300)}` }));
   h.requests = [];
-  h.respond = () => response({ message: { content: h.requests.length === 1 ? "summary" : "answer" } });
+  h.respond = () => response({ message: { content: h.requests.length <= 2 ? "summary" : "answer" } });
   await view.send("next");
   await waitForQueue(view);
-  assert.equal(h.requests.length, 2);
-  assert.match(JSON.parse(h.requests[1].body).messages[1].content, /summary/);
+  assert.equal(h.requests.length, 3);
+  assert.match(JSON.parse(h.requests[2].body).messages[1].content, /summary/);
   assert.equal(view.history.length, 6);
   assert.equal(view.summary, "summary");
   await view.clear();
@@ -417,34 +421,6 @@ test("in-flight chat turn snapshots settings so concurrent model changes do not 
   assert.equal(JSON.parse(h.requests[1].body).model, "model-initial");
 });
 
-test("text search button opens a result and context selection reaches chat", async () => {
-  const plugin = new LLMPlugin();
-  let factory, opened;
-  const vault = mockVault();
-  const note = { path: "note.md", extension: "md" };
-  const getFile = vault.getAbstractFileByPath;
-  vault.getAbstractFileByPath = path => path === note.path ? note : getFile(path);
-  vault.getMarkdownFiles = () => [note];
-  vault.cachedRead = async () => "find this phrase";
-  plugin.loadData = async () => ({ useRetrieval: false });
-  plugin.registerView = (type, create) => { if (type === "llms-chat") factory = create; };
-  plugin.addSettingTab = () => {};
-  plugin.addRibbonIcon = () => {};
-  plugin.addCommand = () => {};
-  plugin.app = { vault, workspace: { getActiveFile: () => note, getLeaf: () => ({ openFile: async file => { opened = file; } }) } };
-  await plugin.onload();
-  const view = factory({}).session;
-  await view.search("this phrase");
-  assert.match(view.results.items[0].path, /note\.md/);
-  await view.openResult(view.results.items[0].file);
-  assert.equal(opened, note);
-  view.setContext("active");
-  h.requests = [];
-  h.respond = () => response({ message: { content: "answer" } });
-  await view.send("question");
-  await waitForQueue(view);
-  assert.match(JSON.parse(h.requests[0].body).messages[1].content, /find this phrase/);
-});
 
 test("selected chat skill instructions reach the provider as a system message", async () => {
   const plugin = new LLMPlugin();

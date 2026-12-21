@@ -5,7 +5,7 @@ const VAULT_EMBEDDINGS_SEARCH_TOOL = {
     description: "Semantic search of indexed notes.",
     parameters: {
       type: "object",
-      properties: { query: { type: "string", description: "Search query." } },
+      properties: { query: { type: "string", minLength: 1, maxLength: 2000, description: "Search query." } },
       required: ["query"],
       additionalProperties: false
     }
@@ -18,7 +18,7 @@ const VAULT_FILENAMES_SEARCH_TOOL = {
     description: "Find supported vault files by filename.",
     parameters: {
       type: "object",
-      properties: { query: { type: "string", description: "Filename." } },
+      properties: { query: { type: "string", minLength: 1, maxLength: 2000, description: "Filename." } },
       required: ["query"],
       additionalProperties: false
     }
@@ -32,7 +32,7 @@ const VAULT_LIST_FILES_TOOL = {
     parameters: {
       type: "object",
       properties: {
-        path: { type: "string", description: "Directory path relative to vault root; empty for root." },
+        path: { type: "string", maxLength: 1000, description: "Directory path relative to vault root; empty for root." },
         recursive: { type: "boolean", description: "Include entries in subdirectories." }
       },
       additionalProperties: false
@@ -46,7 +46,7 @@ const VAULT_OBSIDIAN_SEARCH_TOOL = {
     description: "Literal Obsidian text search; no advanced operators. Returns paths and snippets.",
     parameters: {
       type: "object",
-      properties: { query: { type: "string", description: "Literal search text." } },
+      properties: { query: { type: "string", minLength: 1, maxLength: 2000, description: "Literal search text." } },
       required: ["query"],
       additionalProperties: false
     }
@@ -60,8 +60,8 @@ const VAULT_READ_FILE_TOOL = {
     parameters: {
       type: "object",
       properties: {
-        path: { type: "string", description: "Exact path." },
-        offset: { type: "integer", description: "Offset from start." }
+        path: { type: "string", minLength: 1, maxLength: 1000, description: "Exact path." },
+        offset: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: "Offset from start." }
       },
       required: ["path"],
       additionalProperties: false
@@ -76,8 +76,8 @@ const READ_ATTACHMENT_TOOL = {
     parameters: {
       type: "object",
       properties: {
-        path: { type: "string", description: "The exact attached note path." },
-        offset: { type: "integer", description: "Character offset, starting at zero." }
+        path: { type: "string", minLength: 1, maxLength: 1000, description: "The exact attached note path." },
+        offset: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: "Character offset, starting at zero." }
       },
       required: ["path", "offset"],
       additionalProperties: false
@@ -92,9 +92,10 @@ const ASK_USER_TOOL = {
     parameters: {
       type: "object",
       properties: {
-        question: { type: "string", description: "Question." },
+        question: { type: "string", minLength: 1, maxLength: 2000, description: "Question." },
         type: { type: "string", enum: ["text", "single", "multiple", "boolean"] },
-        options: { type: "array", items: { type: "string" }, description: "Choices." }
+        options: { type: "array", maxItems: 8, items: { type: "string", minLength: 1, maxLength: 200 },
+          description: "Choices." }
       },
       required: ["question", "type"],
       additionalProperties: false

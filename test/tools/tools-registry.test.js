@@ -23,6 +23,27 @@ test("tool registry exposes only tools with a handler and validates arguments pe
   assert.deepEqual(Object.keys(DEFAULTS.toolPolicies), getToolDefinitions().map(tool => tool.function.name));
 });
 
+test("built-in schemas enforce argument bounds while preserving normalization and choice rules", () => {
+  const search = toolByName("vault_embeddings_search").parse;
+  assert.equal(search({ query: "note" }), "note");
+  assert.throws(() => search({ query: " ".repeat(1) }), /invalid vault search query/);
+  assert.throws(() => search({ query: "x".repeat(2001) }), /invalid vault search query/);
+
+  const readFile = toolByName("vault_read_file").parse;
+  assert.deepEqual(readFile({ path: "note.md" }), { path: "note.md", offset: 0 });
+  assert.throws(() => readFile({ path: "note.md", offset: Number.MAX_SAFE_INTEGER + 1 }), /invalid vault file read/);
+
+  const readAttachment = toolByName("read_attachment").parse;
+  assert.throws(() => readAttachment({ path: "note.md" }), /invalid attachment read/);
+  assert.throws(() => readAttachment({ path: "note.md", offset: -1 }), /invalid attachment read/);
+
+  const askUser = toolByName("ask_user").parse;
+  assert.deepEqual(askUser({ question: "Continue?", type: "text" }),
+    { question: "Continue?", type: "text", options: [] });
+  assert.throws(() => askUser({ question: "Choose", type: "multiple", options: ["same", "same"] }),
+    /invalid question choices/);
+});
+
 test("providers register atomically and release their names when disposed", () => {
   const registry = new ToolRegistry();
   const tool = name => ({ definition: { type: "function", function: { name, description: "Test", parameters: {

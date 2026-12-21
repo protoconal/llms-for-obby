@@ -8,7 +8,8 @@ const obsidian = createObsidianMock({ requestUrl: async options => {
   requests.push(options);
   return respond(options);
 } });
-const { ModelClient, CatalogCache } = requireWithMocks("src/models/models", { obsidian });
+const { ModelClient } = requireWithMocks("src/models/client", { obsidian });
+const { CatalogCache } = requireWithMocks("src/models/limits", { obsidian });
 
 const ok = json => ({ status: 200, json });
 const settings = {

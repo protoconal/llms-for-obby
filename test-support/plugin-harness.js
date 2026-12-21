@@ -19,5 +19,5 @@ const obsidian = createObsidianMock({
 });
 const LLMPlugin = requireWithMocks("main.js", { obsidian });
 
-module.exports = { h, obsidian, LLMPlugin, api: LLMPlugin.test, ...helpers,
+module.exports = { h, obsidian, LLMPlugin, ...helpers,
   Notice: obsidian.Notice, Setting: obsidian.Setting, FuzzySuggestModal: obsidian.FuzzySuggestModal };

@@ -1,6 +1,9 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { api: { loadSkills, searchNotes, searchFilenames } } = require("../../test-support/plugin-harness");
+const { createObsidianMock, requireWithMocks } = require("../../test-support/obsidian-mock");
+const obsidian = createObsidianMock();
+const { loadSkills } = requireWithMocks("src/vault/skills", { obsidian });
+const { searchNotes, searchFilenames } = require("../../src/vault/search");
 
 test("full text search reads current notes, excludes archives and supports case-insensitive phrases", async () => {
   const reads = [];

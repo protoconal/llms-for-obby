@@ -8,7 +8,7 @@ const obsidian = createObsidianMock({ requestUrl: async options => {
   requests.push(options);
   return respond(options);
 } });
-const { ModelClient } = requireWithMocks("src/models/models", { obsidian });
+const { ModelClient } = requireWithMocks("src/models/client", { obsidian });
 
 const settings = { chatProvider: "openai", chatUrl: "https://example.com/v1", chatModel: "model", chatKey: "",
   piiScanEnabled: false, toolPolicies: {

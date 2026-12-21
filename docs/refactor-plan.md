@@ -390,7 +390,7 @@ that echoes the request in an error body leaks it into the chat transcript.
    `streamChatRequest`, replacing the duplicated lines:
 
    ```js
-   const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
+   const { LOOPBACK_HOSTS } = require("../constants");
 
    function requestContext(method, target, body) {
      return `${method} ${target.origin}${target.pathname}${body && body.model ? ` (model: ${body.model})` : ""}`;
@@ -705,13 +705,12 @@ that today run inside the `try` after a successful save (for example
 `saveSetting` call. The places:
 
 1. `src/chat/chat-session.js`, `requestSearchPermission` (`toolPolicies`)
-2. `src/chat/chat-session.js`, `resetToolPolicy` (`toolPolicies`)
-3. `src/mcp/server-panel.js`, the tool toggle (`localMcpTools`)
-4. `src/settings/settings.js`, `save` in `mcpTab` (`mcpServers`)
-5. `src/settings/settings.js`, `updateTool` in `mcpTab` (`mcpServers`)
-6. `src/settings/settings.js`, the "Remove" button in `mcpTab` (`mcpServers`)
-7. `src/settings/settings.js`, `saveToolSetting` in `policyTab` (`subpluginTools`)
-8. `src/settings/providers-panel.js`, the "Remove" button (`modelProviders`)
+2. `src/mcp/server-panel.js`, the tool toggle (`localMcpTools`)
+3. `src/settings/settings.js`, `save` in `mcpTab` (`mcpServers`)
+4. `src/settings/settings.js`, `updateTool` in `mcpTab` (`mcpServers`)
+5. `src/settings/settings.js`, the "Remove" button in `mcpTab` (`mcpServers`)
+6. `src/settings/settings.js`, `saveToolSetting` in `policyTab` (`subpluginTools`)
+7. `src/settings/providers-panel.js`, the "Remove" button (`modelProviders`)
 
 Do **not** convert the places that snapshot the whole settings object with
 `{ ...settings }` and restore with `Object.assign` (the two modals in
@@ -930,10 +929,9 @@ Use it in:
   `this.transcript = [...this.transcript, notice]; await this.persist();`):
 
   ```js
-  // Call inside this.exclusive(). `actions` links the notice to the defaults it created, if any.
-  async appendNotice(content, actions = null) {
+  // Call inside this.exclusive().
+  async appendNotice(content) {
     const notice = { role: "notice", content };
-    if (actions?.length) this.noticeActions.set(notice, actions);
     this.transcript = [...this.transcript, notice];
     await this.persist();
   }
@@ -995,12 +993,11 @@ In `ChatSession`:
   and `runChat` adds to `silencedPiiRules` directly.
 - **Never assign new maps to those properties.** Always mutate, so every
   holder of a reference sees the change. This is why `clear()` calls `.clear()`.
-- Each public method keeps its name, arguments, validation, `emit()` and
+- Each retained public method keeps its name, arguments, validation, `emit()` and
   `persistDefaultsQuietly()` calls, and delegates the map work.
-  `silenceSensitiveRule` calls `this.noteDefaults.set(path, ruleId, "allow")`.
 - `state()` spreads `this.noteDefaults.toJSON()`.
 
-`test/chat/chat-queue.test.js` covers these methods; it must pass unchanged.
+Keep the tests for the retained defaults methods passing.
 
 ### C2 Move display and summary code out of `chat-session.js`
 
@@ -1282,44 +1279,101 @@ rename `.storage-error` in `ChatPanel.svelte`; that is a different, scoped class
 
 ## Phase D: needs the owner's decision
 
-Do not do these as part of this plan. Each changes behaviour, deletes
-something that has tests, or has no single obviously right answer.
+Do not do these as part of this plan without an explicit owner decision.
+Resolved items are marked; the remaining items are still open. Each changes
+behaviour, deletes something that has tests, or has no single obviously right
+answer.
 
 1. **Code with no caller in `src/`.** Either delete it with its tests or wire
    it into the UI:
-   - `ChatSession.search`, `closeResults`, `openResult`, and the results
-     section of `ChatPanel.svelte` (nothing calls `search`);
-   - `ChatSession.activeNoticeActions` and the `noticeActions` map it reads
-     (tests only);
-   - `ChatSession.silenceSensitiveRule`, `unsilenceSensitiveRule` and the
-     `"silence"` branch in the privacy gate (tests only);
-   - `ChatSession.resetToolPolicy` (tests only);
    - `SubpluginToolRegistry.providerList`, `ModelClient.limitWarnings`;
    - the `noteDefaults` and `sessionToolPolicies` fields built in `snapshot()`
      in `ChatPanel.svelte` and never read;
    - the branch in `compactConversation` that accepts a function as `options`;
    - `scripts/convert-epub.js`, a stub that copies the file; the pipeline uses
      `convert-epub.py`.
-2. **One definition of "loopback".** `src/models/http.js` accepts `localhost`,
-   `127.0.0.1` and `[::1]`; `src/mcp/http-client.js` accepts all of `127.x.x.x`.
-   Aligning them changes which URLs may carry a key over plain HTTP.
+2. **One definition of "loopback" (resolved).** Both `src/models/http.js` and
+   `src/mcp/http-client.js` use `LOOPBACK_HOSTS` from `src/constants.js`. Plain
+   HTTP is allowed only for `localhost`, `127.0.0.1` and `[::1]`; other
+   `127.x.x.x` addresses are rejected.
 3. **`plugin.answer` takes 25 options** that are threaded through
    `queue-runner.js`, `main.js` and `chat-loop.js`. Grouping them into one
    hooks object changes a signature that about twenty tests call.
-4. **Guards that exist only for partial test mocks**, such as
-   `typeof this.registerInterval === "function"`, `this.plugin?.settings`,
-   `plugin.manifest && plugin.manifest.id`, and `synthesizeRootFromFiles` in
-   `src/vault/list-files.js`. Removing them means completing
-   `test-support/obsidian-mock.js` and the plugin objects that thirteen test
-   files build by hand.
-5. **`module.exports.test` in `src/main.js` and the re-export modules**
-   (`src/chat/chat.js`, parts of `src/models/models.js`). Seven test files load
-   the built bundle through them, which also checks that the bundle works, so
-   this is not a simple import change.
-6. **Built-in tool arguments are validated by hand** in `src/tools/tools.js`
-   although a JSON Schema compiler exists in `src/mcp/schema.js`. Switching
-   changes the error messages the model sees.
-7. **The redaction functions take up to seven positional parameters**, and
-   scanning and redaction walk JSON with two separate copies of the same logic
-   (`extractTextSegments` / `redactTextValue`). Worth unifying, but only with
-   someone reviewing the privacy behaviour closely.
+4. **Guards for partial test mocks (resolved).** `ChatSession` and its
+   summaries now require initialized plugin settings and a plugin manifest.
+   The shared Obsidian mock supplies the manifest and `registerInterval`, and
+   `listFiles` uses the Vault tree APIs instead of synthesizing a tree from a
+   flat file list.
+5. **Test-only exports and bundle-backed re-exports (resolved, D5).**
+
+   **Decision and recommended resolution:** remove the test-only export surface
+   and stop using `src/main.js` as a source of implementation classes. Keep one
+   explicit bundle-smoke test, but migrate feature tests to the modules that
+   own the behavior. The re-export modules `src/chat/chat.js` and
+   `src/models/models.js` should not remain as test shims: if no production
+   caller needs a facade after direct imports are added, delete the facade and
+   update imports.
+
+   **Inventory to establish before changing code:**
+   - `module.exports.test` in `src/main.js` and every symbol it exposes.
+   - Every test and helper that imports `LLMPlugin.test`, `Plugin.test`,
+     `src/chat/chat`, or `src/models/models`.
+   - Every production import of `src/chat/chat` and `src/models/models`.
+   - Whether each test needs the built bundle or needs only a source module
+     plus `requireWithMocks`.
+
+   **Implementation plan:**
+   1. Split test imports from `test-support/plugin-harness.js`: preserve
+      loading the built `main.js` and the shared HTTP/Obsidian mocks, but remove
+      `api: LLMPlugin.test` from the default helper surface.
+   2. Import `DEFAULTS` and `LLMSettings` from `src/settings/settings.js`.
+      Import model HTTP/classes from `src/models/http.js`,
+      `src/models/limits.js`, and `src/models/models.js` if the
+      `ModelClient` facade is retained; otherwise import `ModelClient` and
+      `CatalogCache` from their implementation modules.
+   3. Import chat/session behavior from `src/chat/chat-session.js`,
+      `src/chat/compaction.js`, `src/chat/model-recommendation.js`, and the
+      existing chat view modules rather than `src/chat/chat.js`.
+   4. Import retrieval, archive, search, skill and vault behavior from their
+      owning modules instead of `LLMPlugin.test`.
+   5. Update `src/main.js` to import implementation modules directly. Delete
+      `src/chat/chat.js` and `src/models/models.js` only if the inventory shows
+      no remaining caller or external compatibility requirement.
+   6. Remove `module.exports.test` and the production-only test aggregation
+      object from `src/main.js`.
+   7. Add or retain one focused bundle smoke test that loads `main.js` through
+      `requireWithMocks`, verifies the plugin class can be constructed, and
+      checks bundle initialization reaches a known Obsidian API boundary. Feature
+      behavior must be tested in source-module tests, not through the smoke
+      bundle.
+
+   **Acceptance:**
+   - No implementation test depends on `LLMPlugin.test` or `Plugin.test`.
+   - No test-only exports remain in `src/main.js`.
+   - Direct source-module imports replace `src/chat/chat.js` and
+     `src/models/models.js` if those facades are removed.
+   - The built bundle still loads with the existing Obsidian mock and keeps
+     plugin registration, settings and model behavior unchanged.
+   - `npm run build`, `npm run lint`, focused migrated tests and `npm test`
+     pass.
+6. **Built-in arguments use bounded JSON Schema validation (resolved).** Each
+   built-in definition is compiled with `compileMcpInputSchema` from
+   `src/mcp/schema.js`. The schemas enforce structural and representable
+   bounds; `src/tools/tools.js` retains normalization and semantic checks for
+   trimmed text and conditional/unique user choices. Validation failures keep
+   the existing tool-specific messages sent back to the model.
+7. **Redaction internals (resolved).** Scanning and redaction use one
+   `walkTextValue` JSON/MCP traversal. Internal text functions take a context
+   object instead of positional parameter chains:
+   - `extractTextSegments(text, { sources, depth })`
+   - `redactString(text, context)`
+   - `redactTextValue(text, context)`
+   - `redactValue(value, context)`
+
+   D7 acceptance:
+   - preserve JSON-string, nested-JSON, MCP-envelope, source-provenance,
+     silenced-rule and only-file-rule behaviour;
+   - keep `findSensitiveContent`, `redactSensitiveContent` and their public
+     argument shapes unchanged;
+   - add no dependencies or privacy metadata changes;
+   - verify the focused policy tests, lint and the full test suite.

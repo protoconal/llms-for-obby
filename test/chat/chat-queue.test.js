@@ -7,8 +7,9 @@ const mocks = {
   obsidian: createObsidianMock({ requestUrl: (...args) => mockRequestUrl(...args) }),
   svelte: {}, "ChatManagerPanel.svelte": { default: {} }, "ChatSessionsPanel.svelte": { default: {} }, "SkillsPanel.svelte": { default: {} }
 };
-const { ChatSession, compactConversation } = requireWithMocks("src/chat/chat", mocks);
-const { chatInputEstimate } = requireWithMocks("src/models/models", mocks);
+const { ChatSession } = requireWithMocks("src/chat/chat-session", mocks);
+const { compactConversation } = requireWithMocks("src/chat/compaction", mocks);
+const { chatInputEstimate } = requireWithMocks("src/tools/tools", mocks);
 const { ChatSessionManager } = requireWithMocks("src/chat/chat-session-manager", mocks);
 const { MESSAGE_LIMIT } = requireWithMocks("src/chat/chat-attachments", mocks);
 
@@ -31,29 +32,6 @@ const deferred = () => {
   return { promise, resolve, reject };
 };
 
-test("file privacy exceptions persist across restarts and can be restored", async () => {
-  const { session, files } = setup(async () => "ok");
-  await session.ready;
-  const approval = session.requestSensitiveContentPermission([
-    { ruleId: "secret", name: "Secret", count: 1, paths: ["one.md"] }
-  ]);
-  session.silenceSensitiveRule("secret", "other.md");
-  assert.equal(session.silencedPiiRules.size, 0);
-  session.silenceSensitiveRule("secret", "one.md");
-  assert.deepEqual(await approval, { action: "silence", ruleId: "secret", path: "one.md" });
-  assert.equal(session.silencedPiiRules.get("one.md").has("secret"), true);
-  await session.persist();
-  const restored = setup(async () => "ok", files).session;
-  await restored.ready;
-  assert.equal(restored.silencedPiiRules.get("one.md")?.has("secret"), true);
-  assert.equal(restored.notePiiActions.get("one.md")?.get("secret"), "allow");
-  restored.unsilenceSensitiveRule("secret", "one.md");
-  await restored.operations;
-  assert.equal(restored.silencedPiiRules.size, 0);
-  const reloaded = setup(async () => "ok", files).session;
-  await reloaded.ready;
-  assert.equal(reloaded.silencedPiiRules.size, 0);
-});
 async function until(predicate) {
   for (let i = 0; i < 100; i++) {
     if (predicate()) return;
@@ -427,7 +405,7 @@ test("privacy redaction and sent-request traces work without persisting sensitiv
   assert.equal([...files.values()].some(content => /secret@example\.com|sentRequests/.test(String(content))), false);
 });
 
-test("default actions remember per-note privacy choices and session/global tool policies with reset", async () => {
+test("default actions remember per-note privacy choices and session/global tool policies", async () => {
   const { session } = setup(async () => "unused");
   await session.ready;
   let saved = 0;
@@ -442,22 +420,14 @@ test("default actions remember per-note privacy choices and session/global tool 
   assert.equal(await blockPending, false);
   await session.operations;
   assert.equal(session.notePiiActions.get("pii test.md").get("payment-card"), "block");
-  const blockNotice = session.transcript.at(-1);
-  assert.equal(session.activeNoticeActions(blockNotice).length, 1);
   session.resetNotePiiAction("payment-card", "pii test.md");
   assert.equal(session.notePiiActions.has("pii test.md"), false);
-  assert.equal(session.activeNoticeActions(blockNotice).length, 0);
 
   const sessionTool = session.requestToolPermission({ toolName: "vault_obsidian_search", args: "notes" });
   await until(() => !!session.pendingPermission);
   session.decideToolPermission(true, "session");
   assert.equal(await sessionTool, true);
   assert.equal(session.sessionToolPolicies.get("vault_obsidian_search"), "allow");
-  const sessionNotice = session.transcript.at(-1);
-  assert.equal(session.activeNoticeActions(sessionNotice)[0].scope, "session");
-  await session.resetToolPolicy("vault_obsidian_search", "session");
-  assert.equal(session.sessionToolPolicies.has("vault_obsidian_search"), false);
-  assert.equal(session.activeNoticeActions(sessionNotice).length, 0);
 
   const globalTool = session.requestToolPermission({ toolName: "vault_read_file", args: { path: "a.md", offset: 0 } });
   await until(() => !!session.pendingPermission);
@@ -465,12 +435,6 @@ test("default actions remember per-note privacy choices and session/global tool 
   assert.equal(await globalTool, false);
   assert.equal(saved, 1);
   assert.equal(session.plugin.settings.toolPolicies.vault_read_file, "deny");
-  const globalNotice = session.transcript.at(-1);
-  assert.equal(session.activeNoticeActions(globalNotice)[0].scope, "global");
-  await session.resetToolPolicy("vault_read_file", "global");
-  assert.equal(saved, 2);
-  assert.equal(session.plugin.settings.toolPolicies.vault_read_file, "ask");
-  assert.equal(session.activeNoticeActions(globalNotice).length, 0);
 
   let stat = { mtime: 100, size: 50 };
   session.plugin.app.vault.getAbstractFileByPath = path => path === "pii test.md" ? { path, stat } : null;
@@ -548,8 +512,6 @@ test("queue forwards distinct external tool and recipient-specific privacy appro
   assert.equal(session.pendingSensitiveContent.destination, undefined);
   session.decideSensitiveContentPermission(true);
   await until(() => session.pendingSensitiveContent?.destination === "server A");
-  session.silenceSensitiveRule("secret", "one.md");
-  assert.equal(session.silencedPiiRules.size, 0);
   assert.ok(session.pendingSensitiveContent);
   session.decideSensitiveContentPermission(true);
   await until(() => session.pendingSensitiveContent?.destination === "server B");

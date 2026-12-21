@@ -1,8 +1,8 @@
 const { requestUrl } = require("obsidian");
 const { diagnostic } = require("../diagnostics");
+const { LOOPBACK_HOSTS } = require("../constants");
 
 const MIN_REDACTED_LENGTH = 4;
-const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
 
 // Strings to redact from error text. Built only when a request fails; very short fragments are skipped
 // because redacting them would garble the message without protecting anything.

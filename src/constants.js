@@ -8,5 +8,6 @@ module.exports = {
   INDEX_TICK_MS: 5 * 60 * 1000,
   DEFAULT_MAX_TOOL_CALLS: 5,
   EXTERNAL_ARGS_BYTE_LIMIT: 8192,
+  LOOPBACK_HOSTS: Object.freeze(["localhost", "127.0.0.1", "[::1]"]),
   SUBPLUGIN_SOURCE: "trusted Obsidian subplugin"
 };

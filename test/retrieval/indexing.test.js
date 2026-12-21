@@ -1,7 +1,12 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { response, mockVault, LLMPlugin, h, obsidian, api: { DEFAULTS, ChromaStore, KnowledgeBase, IndexJobs, chunkNote } } = require("../../test-support/plugin-harness");
+const { response, mockVault, LLMPlugin, h, obsidian } = require("../../test-support/plugin-harness");
 const { requireWithMocks } = require("../../test-support/obsidian-mock");
+const { DEFAULTS } = requireWithMocks("src/settings/settings-schema", { obsidian, svelte: {} });
+const { ChromaStore } = requireWithMocks("src/retrieval/chromastore", { obsidian });
+const { KnowledgeBase, chunkNote } = requireWithMocks("src/retrieval/knowledge", { obsidian });
+const { IndexJobs } = requireWithMocks("src/retrieval/jobs", { obsidian });
+const { LocalStore } = requireWithMocks("src/retrieval/localstore", { obsidian });
 
 test("Chroma v2 adapter creates, lists, upserts, searches and deletes", async () => {
   h.requests = [];
@@ -278,10 +283,9 @@ test("incremental index re-embeds only files whose stat changed and drops remove
 });
 
 test("built-in LocalStore persists, searches, isolates signatures and resets", async () => {
-  const { LocalStore } = LLMPlugin.test;
   const files = {};
   const adapter = { read: async p => { if (!(p in files)) throw new Error("ENOENT"); return files[p]; }, write: async (p, d) => { files[p] = d; } };
-  const s = { ...LLMPlugin.test.DEFAULTS, collection: "c1" };
+  const s = { ...DEFAULTS, collection: "c1" };
   const store = new LocalStore(s, adapter, "a/vectors.json");
   await store.upsert([{ id: "x:0", path: "x.md", text: "x" }, { id: "y:0", path: "y.md", text: "y" }], [[1, 0], [0, 1]]);
   await store.flush();
@@ -295,7 +299,6 @@ test("built-in LocalStore persists, searches, isolates signatures and resets", a
 });
 
 test("LocalStore search returns the best matches in order, breaks ties by id and sees replaced chunks", async () => {
-  const { LocalStore } = LLMPlugin.test;
   const data = new Map();
   const adapter = { read: async p => { if (!data.has(p)) throw Error("missing"); return data.get(p); }, write: async (p, c) => data.set(p, c) };
   const store = new LocalStore({ ...DEFAULTS, collection: "topk" }, adapter, ".obsidian/topk-vectors.json");

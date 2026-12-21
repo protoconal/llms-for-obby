@@ -5,7 +5,7 @@ const { getToolDefinitions } = require("../tools/tools");
 const { modelChoiceValue } = require("../settings/model-providers");
 
 function toolActionsSummary(session) {
-  const settings = session.plugin?.settings || {};
+  const settings = session.plugin.settings;
   const defaultToolPolicy = toolPolicyOrAsk(settings.defaultToolPolicy);
   const builtinTools = getToolDefinitions().map(tool => {
     const name = tool.function.name;
@@ -69,7 +69,7 @@ function toolActionsSummary(session) {
 }
 
 function noteDefaultsSummary(session) {
-  const settings = session.plugin?.settings || {};
+  const settings = session.plugin.settings;
   const configuredRules = Array.isArray(settings.piiRules) ? settings.piiRules : DEFAULT_PII_RULES;
   const ruleNames = new Map(configuredRules.map(rule => [rule.id, rule.name]));
   const byPath = new Map();

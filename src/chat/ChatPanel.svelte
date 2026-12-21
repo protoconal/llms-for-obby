@@ -51,7 +51,7 @@
         reasoning: session.reasoningTraces?.get(message) || ""
       })),
       busy: session.busy, dirty: session.dirty, contextMode: session.contextMode,
-      skillId: session.skillId, skills: session.skills, results: session.results, hasMessages: session.messages.length > 0,
+      skillId: session.skillId, skills: session.skills, hasMessages: session.messages.length > 0,
       queue: session.queue.map(job => ({ ...job })), loading: session.loading, storageError: session.storageError,
       loadFailed: session.loadFailed, toolActivity: session.toolActivity,
       streamingReasoning: session.streamingReasoning, streamingContent: session.streamingContent,
@@ -470,23 +470,6 @@
     </section>
   {/if}
 
-  {#if state.results}
-    <section class="results">
-      <div class="results-head">
-        <span>{state.results.items.length} match{state.results.items.length === 1 ? "" : "es"} for “{state.results.query}”</span>
-        <button class="icon small" aria-label="Close results" onclick={() => session.closeResults()}>✕</button>
-      </div>
-      {#each state.results.items as item (item.path)}
-        <button class="result" onclick={() => session.openResult(item.file)}>
-          <span class="path">{item.path}</span>
-          <span class="excerpt">{item.excerpt}</span>
-        </button>
-      {:else}
-        <p class="muted pad">No matches found.</p>
-      {/each}
-    </section>
-  {/if}
-
   <footer>
     <section class="usage-tracker" aria-label="Chat context and usage">
       <div class="stat">
@@ -661,14 +644,6 @@
   .typing span:nth-child(2) { animation-delay: 0.15s; }
   .typing span:nth-child(3) { animation-delay: 0.3s; }
 
-  .results { max-height: 35%; overflow-y: auto; margin: 4px 0; border: 1px solid var(--background-modifier-border); border-radius: 8px; background: var(--background-secondary); }
-  .results-head { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; font-size: var(--font-ui-smaller); color: var(--text-muted); position: sticky; top: 0; background: var(--background-secondary); }
-  .result { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; height: auto; text-align: left; white-space: normal;
-    background: transparent; box-shadow: none; border: none; border-top: 1px solid var(--background-modifier-border); border-radius: 0; padding: 6px 10px; cursor: pointer; }
-  .result:hover { background: var(--background-modifier-hover); }
-  .path { color: var(--text-accent); font-size: var(--font-ui-small); }
-  .excerpt { color: var(--text-muted); font-size: var(--font-ui-smaller); }
-  .pad { padding: 4px 10px; }
   .queue { max-height: 30%; overflow-y: auto; padding: 8px; border: 1px solid var(--background-modifier-border); border-radius: 8px; font-size: var(--font-ui-small); }
   .queue-item { display: flex; align-items: flex-start; gap: 6px; border-top: 1px solid var(--background-modifier-border); padding: 6px 0; }
   .queue-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }

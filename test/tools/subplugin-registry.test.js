@@ -11,7 +11,7 @@ const obsidian = createObsidianMock({ requestUrl: async options => {
   modelRequests.push(options);
   return respond(options);
 } });
-const { ModelClient } = requireWithMocks("src/models/models", { obsidian });
+const { ModelClient } = requireWithMocks("src/models/client", { obsidian });
 const { chatInputEstimate } = requireWithMocks("src/tools/tools", { obsidian });
 
 const schema = {

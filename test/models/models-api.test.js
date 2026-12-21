@@ -1,6 +1,16 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { until, response, Notice, Setting, h, api: { DEFAULTS, LLMSettings, endpoint, ModelClient, KnowledgeBase } } = require("../../test-support/plugin-harness");
+const { until, response, Notice, Setting, h, obsidian } = require("../../test-support/plugin-harness");
+const { requireWithMocks } = require("../../test-support/obsidian-mock");
+const { endpoint } = requireWithMocks("src/models/http", { obsidian });
+const { ModelClient } = requireWithMocks("src/models/client", { obsidian });
+const { KnowledgeBase } = requireWithMocks("src/retrieval/knowledge", { obsidian });
+const { DEFAULTS } = requireWithMocks("src/settings/settings-schema", { obsidian, svelte: {} });
+const { LLMSettings } = requireWithMocks("src/settings/settings", {
+  obsidian,
+  svelte: {},
+  "StoragePanel.svelte": { default: {} }
+});
 
 test("validates endpoint URLs and builds model requests", async () => {
   assert.throws(() => endpoint("file:///etc/passwd", "/api"), /HTTP/);
@@ -30,6 +40,23 @@ test("OpenAI-compatible endpoints use bearer auth and ordered embeddings", async
   await assert.rejects(models.embed(["bad"]), /invalid vectors/);
   h.respond = () => ({ status: 401, json: {} });
   await assert.rejects(models.chat([]), /401/);
+});
+
+test("API keys over HTTP are allowed only for shared loopback hosts", async () => {
+  for (const host of ["localhost", "127.0.0.1", "[::1]"]) {
+    h.requests = [];
+    h.respond = () => response({ choices: [{ message: { content: "ok" } }] });
+    const models = new ModelClient({ ...DEFAULTS, chatProvider: "openai",
+      chatUrl: `http://${host}:8080/v1`, chatKey: "test-key" });
+    assert.equal(await models.chat([]), "ok");
+    assert.equal(h.requests[0].headers.Authorization, "Bearer test-key");
+  }
+
+  h.requests = [];
+  const models = new ModelClient({ ...DEFAULTS, chatProvider: "openai",
+    chatUrl: "http://127.9.8.7:8080/v1", chatKey: "test-key" });
+  await assert.rejects(models.chat([]), /Refusing to send an API key over plain HTTP/);
+  assert.equal(h.requests.length, 0);
 });
 
 test("Perplexity v2 embeddings distinguish indexing documents from search queries", async () => {

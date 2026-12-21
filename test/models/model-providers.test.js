@@ -1,10 +1,12 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createObsidianMock, requireWithMocks } = require("../../test-support/obsidian-mock");
-const { h, response, api: { DEFAULTS, ModelClient } } = require("../../test-support/plugin-harness");
+const { h, response, obsidian: harnessObsidian } = require("../../test-support/plugin-harness");
 
 let mockRequestUrl = async () => { throw new Error("unexpected request"); };
 const obsidian = createObsidianMock({ requestUrl: (...args) => mockRequestUrl(...args) });
+const { DEFAULTS } = requireWithMocks("src/settings/settings-schema", { obsidian, svelte: {} });
+const { ModelClient } = requireWithMocks("src/models/client", { obsidian: harnessObsidian });
 const { migrateModelProviders, applyModelSelection, validateProvider, fetchProviderModels } =
   requireWithMocks("src/settings/model-providers.js", { obsidian });
 
@@ -40,6 +42,10 @@ test("selected models use their provider's endpoint and key independently", asyn
   applyModelSelection(settings, "chat");
   applyModelSelection(settings, "embedding");
   h.requests = [];
+  mockRequestUrl = async options => {
+    h.requests.push(options);
+    return h.respond(options);
+  };
   h.respond = () => response({ choices: [{ message: { content: "ok" } }] });
   await new ModelClient(settings).chat([]);
   assert.equal(h.requests[0].url, "https://example.com/v1/chat/completions");

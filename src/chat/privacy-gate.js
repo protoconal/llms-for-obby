@@ -52,13 +52,6 @@ function createPrivacyGate({ rules, conversation, silencedPiiRules, notePiiActio
       const approval = typeof onSensitiveContent === "function"
         ? await onSensitiveContent(summarizeSensitiveContent(findings))
         : false;
-      if (approval && typeof approval === "object" && approval.action === "silence" &&
-          findings.some(finding => finding.ruleId === approval.ruleId && finding.paths.includes(approval.path))) {
-        const rulesSet = silencedPiiRules.get(approval.path) || new Set();
-        rulesSet.add(approval.ruleId);
-        silencedPiiRules.set(approval.path, rulesSet);
-        continue;
-      }
       if (approval && typeof approval === "object" && approval.action === "redact") {
         const redacted = redactSensitiveContent(conversation, rules, approved, silencedPiiRules);
         conversation.splice(0, conversation.length, ...redacted);

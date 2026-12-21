@@ -1,12 +1,11 @@
 const { Plugin, Notice, Modal, Platform } = require("obsidian");
-const { KnowledgeBase, chunkNote } = require("./retrieval/knowledge");
-const { ChatView, ChatSessionsView, SkillsView, CHAT_VIEW_TYPE, CHAT_SESSIONS_VIEW_TYPE, SKILLS_VIEW_TYPE, recommendModel, compactConversation } = require("./chat/chat");
-const { parseArchive } = require("./chat/archive");
+const { KnowledgeBase } = require("./retrieval/knowledge");
+const { ChatView, ChatSessionsView, SkillsView, CHAT_VIEW_TYPE, CHAT_SESSIONS_VIEW_TYPE, SKILLS_VIEW_TYPE } = require("./chat/chat-views");
+const { compactConversation } = require("./chat/compaction");
 const { isArchivePath } = require("./vault/archive-path");
-const { searchNotes, searchFilenames } = require("./vault/search");
-const { listFiles } = require("./vault/list-files");
 const { loadSkills, skillSystemPrompt, SkillPicker } = require("./vault/skills");
-const { endpoint, ModelClient, CatalogCache } = require("./models/models");
+const { ModelClient } = require("./models/client");
+const { CatalogCache } = require("./models/limits");
 const { INDEX_TICK_MS, WIKI_SOURCE_CHARS } = require("./constants");
 const { annotateFileSources } = require("./policy/pii-scan");
 const { upgradeDefaultPiiRules } = require("./policy/pii-rules");
@@ -74,9 +73,9 @@ module.exports = class LLMPlugin extends Plugin {
     this.addCommand({ id: "run-skill", name: "Run skill", callback: () => this.pickSkill() });
     this.addCommand({ id: "generate-wiki", name: "Generate wiki page from active note", callback: () => this.generateWiki() });
     if (this.app.workspace && this.app.workspace.onLayoutReady) this.app.workspace.onLayoutReady(() => this.startSqliteServer());
-    if (typeof this.registerInterval === "function") {
-      this.registerInterval(setInterval(() => this.tick(), INDEX_TICK_MS));
-      if (this.app.workspace.onLayoutReady) this.app.workspace.onLayoutReady(() => this.registerInterval(setTimeout(() => this.tick(), 30000)));
+    this.registerInterval(setInterval(() => this.tick(), INDEX_TICK_MS));
+    if (this.app.workspace && this.app.workspace.onLayoutReady) {
+      this.app.workspace.onLayoutReady(() => this.registerInterval(setTimeout(() => this.tick(), 30000)));
     }
   }
   // Spawns the SQLite background server when that backend is selected; failures are reported, not thrown.
@@ -395,5 +394,3 @@ module.exports = class LLMPlugin extends Plugin {
     } catch (error) { new Notice(`Wiki generation failed: ${error.message}`); }
   }
 };
-
-module.exports.test = { sqliteManager, DEFAULTS, LLMSettings, endpoint, ModelClient, ChromaStore, SQLiteStore, LocalStore, KnowledgeBase, IndexJobs, chunkNote, contextMessage, recommendModel, compactConversation, searchNotes, searchFilenames, listFiles, parseArchive, loadSkills };

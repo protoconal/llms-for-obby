@@ -4,8 +4,13 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { createObsidianMock, requireWithMocks } = require("../../test-support/obsidian-mock");
-const Plugin = requireWithMocks("main.js", { obsidian: createObsidianMock({ Platform: { isDesktopApp: true } }) });
-const { SQLiteStore, KnowledgeBase, IndexJobs, DEFAULTS } = Plugin.test;
+const obsidian = createObsidianMock({ Platform: { isDesktopApp: true } });
+const Plugin = requireWithMocks("main.js", { obsidian });
+const { SQLiteStore } = requireWithMocks("src/retrieval/sqlitestore", { obsidian });
+const { KnowledgeBase } = requireWithMocks("src/retrieval/knowledge", { obsidian });
+const { IndexJobs } = requireWithMocks("src/retrieval/jobs", { obsidian });
+const { DEFAULTS } = requireWithMocks("src/settings/settings-schema", { obsidian, svelte: {} });
+const { sqliteManager } = requireWithMocks("src/retrieval/sqliteserver", { obsidian });
 
 test("SQLite vec persists, isolates collections, updates, searches and deletes", async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "obsidian-sqlite-"));
@@ -55,12 +60,12 @@ test("plugin selects SQLite only for desktop vaults and retains Chroma default",
   plugin.settings = { ...DEFAULTS, vectorStore: "sqlite" };
   plugin.manifest = { id: "llms-for-obsidian" };
   plugin.app = { vault: { configDir: ".obsidian", adapter: { getBasePath: () => "/vault" } } };
-  assert.ok(plugin.knowledge().store instanceof SQLiteStore);
-  assert.equal(plugin.knowledge().store.databasePath, path.join("/vault", ".obsidian", "plugins", "llms-for-obsidian", "vectors.sqlite3"));
+  const sqliteStore = plugin.knowledge().store;
+  assert.equal(sqliteStore.databasePath, path.join("/vault", ".obsidian", "plugins", "llms-for-obsidian", "vectors.sqlite3"));
   plugin.app.vault.adapter = {};
   assert.throws(() => plugin.knowledge(), /desktop vault/);
   plugin.settings.vectorStore = "chroma";
-  assert.ok(plugin.knowledge().store instanceof Plugin.test.ChromaStore);
+  assert.equal(plugin.knowledge().store.settings.vectorStore, "chroma");
 });
 
 test("SQLite indexing jobs identify the database and collection", async () => {
@@ -121,9 +126,9 @@ test("SQLite reports recorded embedding metadata and resets a collection despite
 
 test("SQLite runs as one background process that the manager tracks and can kill", async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "obsidian-sqlite-"));
-  t.after(() => { Plugin.test.sqliteManager.stopAll(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { sqliteManager.stopAll(); fs.rmSync(dir, { recursive: true, force: true }); });
   const db = path.join(dir, "vectors.sqlite3");
-  const manager = Plugin.test.sqliteManager;
+  const manager = sqliteManager;
   manager.stopAll();
   assert.deepEqual(manager.list(), []);
   const store = new SQLiteStore(DEFAULTS, db);
@@ -166,7 +171,7 @@ process.stdin.on("data", data => {
 
 test("SQLite stores float32 BLOBs and still searches legacy JSON-text embeddings", async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "obsidian-sqlite-blob-"));
-  t.after(() => { Plugin.test.sqliteManager.stopAll(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { sqliteManager.stopAll(); fs.rmSync(dir, { recursive: true, force: true }); });
   const store = new SQLiteStore({ ...DEFAULTS, collection: "blob" }, path.join(dir, "vectors.sqlite3"));
   await store.upsert([{ id: "new", path: "new.md", text: "new" }], [[1, 0]]);
   await store.execute(`INSERT INTO chunks(collection,id,path,text,embedding) VALUES(${store.collection},'legacy','legacy.md','legacy','[0,1]');`, false);

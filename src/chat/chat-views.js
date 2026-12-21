@@ -14,7 +14,7 @@ const SKILLS_VIEW_TYPE = "llms-skills";
 
 function getChatManager(plugin, models) {
   return plugin.chatManager || (plugin.chatManager = new ChatSessionManager(
-    plugin.app.vault, plugin.manifest && plugin.manifest.id,
+    plugin.app.vault, plugin.manifest.id,
     id => new ChatSession(plugin, models, id)
   ));
 }

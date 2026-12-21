@@ -1,6 +1,5 @@
 const { Notice } = require("obsidian");
 const { ChatArchives, ArchivePicker } = require("./archive");
-const { searchNotes } = require("../vault/search");
 const { ChatQueueStore } = require("./chat-queue-store");
 const { MESSAGE_LIMIT, createAttachment } = require("./chat-attachments");
 const { QUESTION_ANSWER_LIMIT } = require("../constants");
@@ -50,15 +49,13 @@ class ChatSession {
     this.sessionToolPolicies = new Map();
     this.requestTraces = new WeakMap();
     this.reasoningTraces = new WeakMap();
-    this.noticeActions = new WeakMap();
     this.bypassAskPolicies = false;
     this.usage = emptyUsage();
     this.skillId = "";
     this.skills = [];
-    this.results = null;
     this.listeners = new Set();
     this.archives = new ChatArchives(plugin.app.vault);
-    this.store = new ChatQueueStore(plugin.app.vault, plugin.manifest && plugin.manifest.id, sessionId);
+    this.store = new ChatQueueStore(plugin.app.vault, plugin.manifest.id, sessionId);
     this.queue = [];
     this.storageError = "";
     this.loading = true;
@@ -69,10 +66,9 @@ class ChatSession {
   }
   subscribe(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   emit() { for (const listener of this.listeners) listener(); }
-  // Call inside this.exclusive(). `actions` links the notice to the defaults it created, if any.
-  async appendNotice(content, actions = null) {
+  // Call inside this.exclusive().
+  async appendNotice(content) {
     const notice = { role: "notice", content };
-    if (actions?.length) this.noticeActions.set(notice, actions);
     this.transcript = [...this.transcript, notice];
     await this.persist();
   }
@@ -81,7 +77,7 @@ class ChatSession {
     this.exclusive(async () => {
       const suffix = applied.length ? " (saved as default for note)" : "";
       const summary = pending.rules.map(rule => `${rule.name} (${rule.count})`).join(", ");
-      await this.appendNotice(`Privacy scan ${verb}: ${summary}${suffix}.`, applied);
+      await this.appendNotice(`Privacy scan ${verb}: ${summary}${suffix}.`);
       this.emit();
     }).catch(error => new Notice(`Could not save privacy ${verb === "redacted" ? "redaction" : "approval"} notice: ${error.message}`));
   }
@@ -245,7 +241,7 @@ class ChatSession {
     if (scope === "session") {
       this.sessionToolPolicies.set(toolName, policy);
       savedScope = "session";
-    } else if (scope === "global" && this.plugin?.settings) {
+    } else if (scope === "global") {
       const next = { ...(this.plugin.settings.toolPolicies || {}), [toolName]: policy };
       try {
         await saveSetting(this.plugin, "toolPolicies", next);
@@ -258,8 +254,7 @@ class ChatSession {
       const trace = approved ? toolTrace(args) : "";
       const scopeSuffix = savedScope === "session" ? " (session default)" : savedScope === "global" ? " (global default)" : "";
       const content = `Tool ${toolName} ${bypassed ? "automatically approved (Ask-policy bypass)" : approved ? "approved" : "denied"}${scopeSuffix}${trace}.`;
-      await this.appendNotice(content, savedScope !== "once"
-        ? [{ kind: "tool", scope: savedScope, toolName, policy }] : null);
+      await this.appendNotice(content);
     });
     this.emit();
     return approved;
@@ -289,7 +284,7 @@ class ChatSession {
     else pending.resolve({ approved, scope });
   }
   fileStamp(path) {
-    const file = this.plugin?.app?.vault?.getAbstractFileByPath?.(path);
+    const file = this.plugin.app.vault.getAbstractFileByPath(path);
     return file?.stat ? `${file.stat.mtime}:${file.stat.size}` : null;
   }
   pruneStaleNoteDefaults() {
@@ -347,7 +342,7 @@ class ChatSession {
       return;
     }
     if (!NOTE_PII_ACTIONS.includes(action)) return;
-    const settings = this.plugin?.settings || {};
+    const settings = this.plugin.settings;
     const configuredRules = Array.isArray(settings.piiRules) ? settings.piiRules : DEFAULT_PII_RULES;
     const ruleIds = configuredRules.map(rule => rule?.id);
     if (!this.noteDefaults.setAll(path, ruleIds, action)) return;
@@ -367,22 +362,6 @@ class ChatSession {
   }
   noteDefaultsSummary() {
     return summarizeNoteDefaults(this);
-  }
-  async resetToolPolicy(toolName, scope) {
-    if (scope === "session") {
-      this.sessionToolPolicies.delete(toolName);
-      this.emit();
-      this.persistDefaultsQuietly();
-      return;
-    }
-    if (scope === "global" && this.plugin?.settings) {
-      const next = { ...(this.plugin.settings.toolPolicies || {}), [toolName]: "ask" };
-      try { await saveSetting(this.plugin, "toolPolicies", next); }
-      catch (error) {
-        new Notice(`Tool policy not reset: ${error.message}`, 10000);
-      }
-      this.emit();
-    }
   }
   setSessionToolPolicy(toolName, policy) {
     if (!getToolDefinitions().some(tool => tool.function.name === toolName)) return;
@@ -404,21 +383,6 @@ class ChatSession {
   }
   toolActionsSummary() {
     return summarizeToolActions(this);
-  }
-  activeNoticeActions(message) {
-    const actions = this.noticeActions.get(message);
-    if (!actions?.length) return [];
-    return actions.filter(item => {
-      if (item.kind === "privacy") {
-        if (this.notePiiActions.get(item.path)?.get(item.ruleId) === item.action) return true;
-        return item.action === "allow" && this.silencedPiiRules.get(item.path)?.has(item.ruleId) === true;
-      }
-      if (item.kind === "tool") {
-        if (item.scope === "session") return this.sessionToolPolicies.get(item.toolName) === item.policy;
-        if (item.scope === "global") return this.plugin?.settings?.toolPolicies?.[item.toolName] === item.policy;
-      }
-      return false;
-    });
   }
   decideSensitiveContentPermission(approved, rememberDefault = false) {
     if (!this.pendingSensitiveContent || typeof approved !== "boolean") return;
@@ -442,35 +406,20 @@ class ChatSession {
     const verb = action === "block" ? "blocked" : "redacted";
     const summary = entries.map(item => `${item.ruleName} on ${item.path}`).join(", ");
     await this.exclusive(async () => {
-      await this.appendNotice(`Privacy scan ${verb} by note default: ${summary}.`,
-        entries.map(item => ({ kind: "privacy", ...item })));
+      await this.appendNotice(`Privacy scan ${verb} by note default: ${summary}.`);
     });
     this.emit();
-  }
-  silenceSensitiveRule(ruleId, path) {
-    const pending = this.pendingSensitiveContent;
-    if (!pending || pending.destination !== undefined ||
-        !pending.rules.some(rule => rule.ruleId === ruleId && rule.paths?.includes(path))) return;
-    this.noteDefaults.set(path, ruleId, "allow");
-    this.pendingSensitiveContent = null;
-    this.emit();
-    pending.resolve({ action: "silence", ruleId, path });
-  }
-  unsilenceSensitiveRule(ruleId, path) {
-    this.resetNotePiiAction(ruleId, path);
   }
   async reportToolPolicyDecision({ toolName, policy, allowed, scope, args }) {
     await this.exclusive(async () => {
       const trace = allowed ? toolTrace(args) : "";
       const policyLabel = scope === "session" ? `session ${policy}` : policy;
-      const actions = !toolName.includes(": ") && (policy === "allow" || policy === "deny")
-        ? [{ kind: "tool", scope: scope === "session" ? "session" : "global", toolName, policy }] : null;
-      await this.appendNotice(`Tool ${toolName} ${allowed ? "allowed" : "denied"} by ${policyLabel} policy${trace}.`, actions);
+      await this.appendNotice(`Tool ${toolName} ${allowed ? "allowed" : "denied"} by ${policyLabel} policy${trace}.`);
     });
     this.emit();
   }
   async reportLimitWarning(message) {
-    if (this.plugin?.settings?.suppressRequestLimitWarnings === true) return;
+    if (this.plugin.settings.suppressRequestLimitWarnings === true) return;
     const content = `Request limit: ${message}`;
     let added = false;
     await this.exclusive(async () => {
@@ -506,17 +455,16 @@ class ChatSession {
   }
   setSkill(id) { this.skillId = id; this.emit(); }
   chatModels() {
-    return chatModelOptions(this.plugin?.settings);
+    return chatModelOptions(this.plugin.settings);
   }
   selectedChatModel() {
-    const selection = this.plugin?.settings?.chatSelection;
+    const selection = this.plugin.settings.chatSelection;
     return selection?.providerId && selection?.model !== undefined
       ? modelChoiceValue(selection.providerId, selection.model)
       : "";
   }
   async selectChatModel(value) {
-    const settings = this.plugin?.settings;
-    if (!settings || !value) return;
+    if (!value) return;
     try {
       await selectModel(this.plugin, "chat", value);
     } catch (error) {
@@ -549,7 +497,7 @@ class ChatSession {
     await this.ready;
     if (this.busy || this.queue.length || this.storageError) return;
     if (this.dirty) { new Notice("Save the conversation before clearing it."); return; }
-    this.history = []; this.messages = []; this.transcript = []; this.summary = ""; this.archive = null; this.results = null;
+    this.history = []; this.messages = []; this.transcript = []; this.summary = ""; this.archive = null;
     this.noteDefaults.clear();
     this.unredactedDisclosures.clear();
     this.sessionToolPolicies.clear();
@@ -583,7 +531,7 @@ class ChatSession {
   async exportMarkdown() {
     if (!this.idle || !this.messages.length) return;
     await this.withBusy("Chat export failed", async () => {
-      const includeToolCalls = this.plugin?.settings?.includeToolCallsInExport !== false;
+      const includeToolCalls = this.plugin.settings.includeToolCallsInExport !== false;
       const file = await this.archives.exportMarkdown(this.messages, {
         includeToolCalls,
         transcript: this.transcript
@@ -608,20 +556,6 @@ class ChatSession {
         this.dirty = false;
       });
     }).open();
-  }
-  async search(query) {
-    if (this.busy) return;
-    query = query.trim();
-    if (!query) { new Notice("Enter text to search."); return; }
-    await this.withBusy("Text search failed", async () => {
-      const results = await searchNotes(this.plugin.app.vault, query, 50, this.plugin.settings.includeBinaryFiles === true);
-      this.results = { query, items: results.map(r => ({ file: r.file, path: r.file.path, excerpt: r.excerpt })) };
-    }, { persist: false });
-  }
-  closeResults() { this.results = null; this.emit(); }
-  async openResult(file) {
-    try { await this.plugin.app.workspace.getLeaf(false).openFile(file); }
-    catch (error) { new Notice(`Could not open note: ${error.message}`); }
   }
   async compact() {
     if (!this.idle) return;

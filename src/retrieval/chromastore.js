@@ -1,4 +1,4 @@
-const { endpoint, jsonRequest } = require("../models/models");
+const { endpoint, jsonRequest } = require("../models/http");
 
 // Vector stores implement upsert, delete, list and search using chunks with path and text.
 class ChromaStore {

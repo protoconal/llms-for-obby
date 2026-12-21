@@ -11,8 +11,8 @@ const obsidian = createObsidianMock({
     return { status: response.status, json: await response.json().catch(() => ({})) };
   }
 });
-const { test: api } = requireWithMocks("main.js", { obsidian });
-const { DEFAULTS, ModelClient } = api;
+const { DEFAULTS } = requireWithMocks("src/settings/settings-schema", { obsidian, svelte: {} });
+const { ModelClient } = requireWithMocks("src/models/client", { obsidian });
 
 const settings = {
   ...DEFAULTS,

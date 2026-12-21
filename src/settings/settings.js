@@ -1,5 +1,5 @@
 const { PluginSettingTab, Setting, Notice } = require("obsidian");
-const { ModelClient } = require("../models/models");
+const { ModelClient } = require("../models/client");
 const { getToolDefinitions } = require("../tools/tools");
 const { DEFAULTS, parsePositiveNumber } = require("./settings-schema");
 const { getToolPolicy } = require("../policy/tool-policy");

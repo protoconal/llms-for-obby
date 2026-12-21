@@ -59,48 +59,83 @@ function spanSources(sources, start, end, decodedLength) {
   return containing ? [{ path: containing.path, start: 0, end: decodedLength }] : [];
 }
 
-// Unpacks JSON-encoded payloads so escape sequences like \n don't break regex boundaries such as \b.
-function extractTextSegments(text, sources = [], depth = 0) {
-  if (typeof text !== "string" || !text) return [];
+// Unpacks JSON-encoded payloads and MCP result envelopes once for scanning or redaction.
+function walkTextValue(text, options, transformSegment) {
+  const { sources = [], depth = 0, transformGap = null, transformPrefix = null } = options;
+  if (typeof text !== "string" || !text) return { text, changed: false, segments: [] };
   if (depth < MAX_JSON_SCAN_DEPTH && isJsonContainer(text)) {
-    const segments = [];
+    let output = "";
     let cursor = 0;
+    let changed = false;
+    let segments = [];
     JSON_STRING_TOKEN.lastIndex = 0;
     for (let match = JSON_STRING_TOKEN.exec(text); match; match = JSON_STRING_TOKEN.exec(text)) {
       if (match.index > cursor) {
         const gap = text.slice(cursor, match.index);
-        if (/[0-9A-Za-z]/.test(gap)) {
-          segments.push({ text: gap, sources: spanSources(sources, cursor, match.index, gap.length) });
+        if (transformGap) {
+          const gapSources = spanSources(sources, cursor, match.index, gap.length);
+          segments.push(...transformGap(gap, gapSources).segments);
         }
+        output += gap;
       }
       const innerStart = match.index + 1;
       const innerEnd = match.index + match[0].length - 1;
       const decoded = JSON.parse(match[0]);
       const tokenSources = spanSources(sources, innerStart, innerEnd, decoded.length);
-      segments.push(...extractTextSegments(decoded, tokenSources, depth + 1));
+      const nested = walkTextValue(decoded, { ...options, sources: tokenSources, depth: depth + 1 }, transformSegment);
+      segments.push(...nested.segments);
+      if (nested.changed) {
+        output += JSON.stringify(nested.text);
+        changed = true;
+      } else {
+        output += match[0];
+      }
       cursor = match.index + match[0].length;
     }
     if (cursor < text.length) {
       const gap = text.slice(cursor);
-      if (/[0-9A-Za-z]/.test(gap)) {
-        segments.push({ text: gap, sources: spanSources(sources, cursor, text.length, gap.length) });
+      if (transformGap) {
+        const gapSources = spanSources(sources, cursor, text.length, gap.length);
+        segments.push(...transformGap(gap, gapSources).segments);
       }
+      output += gap;
     }
-    return segments;
+    return { text: changed ? output : text, changed, segments };
   }
   if (depth < MAX_JSON_SCAN_DEPTH && !sources.length && text.startsWith(MCP_RESULT_PREFIX)) {
     const newline = text.indexOf("\n");
     if (newline > 0) {
       const body = text.slice(newline + 1);
       if (isJsonContainer(body)) {
-        return [
-          { text: text.slice(0, newline), sources: [] },
-          ...extractTextSegments(body, [], depth + 1)
-        ];
+        const headerText = text.slice(0, newline);
+        const header = transformPrefix
+          ? transformPrefix(headerText)
+          : transformSegment(headerText, []);
+        const nested = walkTextValue(body, { ...options, sources: [], depth: depth + 1 }, transformSegment);
+        return {
+          text: `${header.text}\n${nested.text}`,
+          changed: header.changed || nested.changed,
+          segments: [...header.segments, ...nested.segments]
+        };
       }
     }
   }
-  return [{ text, sources }];
+  const transformed = transformSegment(text, sources);
+  return { text: transformed.text, changed: transformed.changed, segments: transformed.segments || [] };
+}
+
+// Unpacks JSON-encoded payloads so escape sequences like \n don't break regex boundaries such as \b.
+function extractTextSegments(text, options = {}) {
+  const { sources = [], depth = 0 } = options;
+  const scan = (segment, segmentSources) => ({
+    text: segment,
+    changed: false,
+    segments: [{ text: segment, sources: segmentSources }]
+  });
+  const scanGap = (gap, gapSources) => /[0-9A-Za-z]/.test(gap)
+    ? scan(gap, gapSources)
+    : { text: gap, changed: false, segments: [] };
+  return walkTextValue(text, { sources, depth, transformGap: scanGap }, scan).segments;
 }
 
 function extractMessageSegments(value, rootMessage = null, seen = new WeakSet()) {
@@ -116,7 +151,9 @@ function extractMessageSegments(value, rootMessage = null, seen = new WeakSet())
   for (const [key, child] of Object.entries(value)) {
     segments.push(...extractTextSegments(key));
     if (rootMessage === value && key === "content" && typeof child === "string") {
-      segments.push(...extractTextSegments(child, Array.isArray(value.piiFileSources) ? value.piiFileSources : []));
+      segments.push(...extractTextSegments(child, {
+        sources: Array.isArray(value.piiFileSources) ? value.piiFileSources : []
+      }));
     } else {
       segments.push(...extractMessageSegments(child, null, seen));
     }
@@ -157,7 +194,9 @@ function findSensitiveContent(messages, rules, approved = new WeakMap(), silence
     const globalSegments = extractMessageSegments(message, message);
     const segments = [];
     if (message && typeof message.piiToolName === "string" && typeof message.content === "string") {
-      for (const segment of extractTextSegments(message.content, message.piiFileSources || [])) {
+      for (const segment of extractTextSegments(message.content, {
+        sources: message.piiFileSources || []
+      })) {
         segments.push({ toolName: message.piiToolName, ...segment });
       }
     }
@@ -201,7 +240,14 @@ function findSensitiveContent(messages, rules, approved = new WeakMap(), silence
   return findings;
 }
 
-function redactString(text, activeRules, sources = [], silenced = new Map(), onlyFileRules = null, redactedPaths = null) {
+function redactString(text, options) {
+  const {
+    activeRules,
+    sources = [],
+    silenced = new Map(),
+    onlyFileRules = null,
+    redactedPaths = null
+  } = options;
   if (typeof text !== "string" || !text || !activeRules.length) return { text, changed: false };
   const spans = [];
   for (const { rule, regex } of activeRules) {
@@ -227,55 +273,60 @@ function redactString(text, activeRules, sources = [], silenced = new Map(), onl
   return { text: output, changed: true };
 }
 
-function redactTextValue(text, activeRules, sources = [], silenced = new Map(), depth = 0, onlyFileRules = null, redactedPaths = null) {
+function redactTextValue(text, options) {
+  const {
+    activeRules,
+    sources = [],
+    silenced = new Map(),
+    depth = 0,
+    onlyFileRules = null,
+    redactedPaths = null
+  } = options;
   if (typeof text !== "string" || !text || !activeRules.length) return { text, changed: false };
-  if (depth < MAX_JSON_SCAN_DEPTH && isJsonContainer(text)) {
-    let output = "";
-    let cursor = 0;
-    let changed = false;
-    JSON_STRING_TOKEN.lastIndex = 0;
-    for (let match = JSON_STRING_TOKEN.exec(text); match; match = JSON_STRING_TOKEN.exec(text)) {
-      output += text.slice(cursor, match.index);
-      const innerStart = match.index + 1;
-      const innerEnd = match.index + match[0].length - 1;
-      const decoded = JSON.parse(match[0]);
-      const tokenSources = spanSources(sources, innerStart, innerEnd, decoded.length);
-      const redacted = redactTextValue(decoded, activeRules, tokenSources, silenced, depth + 1, onlyFileRules, redactedPaths);
-      if (redacted.changed) {
-        output += JSON.stringify(redacted.text);
-        changed = true;
-      } else {
-        output += match[0];
-      }
-      cursor = match.index + match[0].length;
-    }
-    output += text.slice(cursor);
-    return { text: changed ? output : text, changed };
-  }
-  if (depth < MAX_JSON_SCAN_DEPTH && !sources.length && text.startsWith(MCP_RESULT_PREFIX)) {
-    const newline = text.indexOf("\n");
-    if (newline > 0) {
-      const body = text.slice(newline + 1);
-      if (isJsonContainer(body)) {
-        const header = redactString(text.slice(0, newline), activeRules, [], silenced, onlyFileRules, redactedPaths);
-        const redactedBody = redactTextValue(body, activeRules, [], silenced, depth + 1, onlyFileRules, redactedPaths);
-        if (header.changed || redactedBody.changed) {
-          return { text: `${header.text}\n${redactedBody.text}`, changed: true };
-        }
-        return { text, changed: false };
-      }
-    }
-  }
-  return redactString(text, activeRules, sources, silenced, onlyFileRules, redactedPaths);
+  const transformSegment = (segment, segmentSources) => redactString(segment, {
+    activeRules,
+    sources: segmentSources,
+    silenced,
+    onlyFileRules,
+    redactedPaths
+  });
+  const transformPrefix = header => redactString(header, {
+    activeRules,
+    sources: [],
+    silenced,
+    onlyFileRules,
+    redactedPaths
+  });
+  return walkTextValue(text, { sources, depth, transformPrefix }, transformSegment);
 }
 
-function redactValue(value, activeRules, rootMessage = null, silenced = new Map(), onlyFileRules = null, redactedPaths = null) {
-  if (typeof value === "string") return redactTextValue(value, activeRules, [], silenced, 0, onlyFileRules, redactedPaths);
+function redactValue(value, options) {
+  const {
+    activeRules,
+    rootMessage = null,
+    silenced = new Map(),
+    onlyFileRules = null,
+    redactedPaths = null
+  } = options;
+  if (typeof value === "string") return redactTextValue(value, {
+    activeRules,
+    sources: [],
+    silenced,
+    depth: 0,
+    onlyFileRules,
+    redactedPaths
+  });
   if (!value || typeof value !== "object") return { value, changed: false };
   if (Array.isArray(value)) {
     let changed = false;
     const next = value.map(item => {
-      const redacted = redactValue(item, activeRules, null, silenced, onlyFileRules, redactedPaths);
+      const redacted = redactValue(item, {
+        activeRules,
+        rootMessage: null,
+        silenced,
+        onlyFileRules,
+        redactedPaths
+      });
       if (redacted.changed) changed = true;
       return redacted.changed ? (typeof item === "string" ? redacted.text : redacted.value) : item;
     });
@@ -285,12 +336,24 @@ function redactValue(value, activeRules, rootMessage = null, silenced = new Map(
   const next = {};
   for (const [key, child] of Object.entries(value)) {
     if (rootMessage === value && key === "content" && typeof child === "string") {
-      const redacted = redactTextValue(child, activeRules,
-        Array.isArray(value.piiFileSources) ? value.piiFileSources : [], silenced, 0, onlyFileRules, redactedPaths);
+      const redacted = redactTextValue(child, {
+        activeRules,
+        sources: Array.isArray(value.piiFileSources) ? value.piiFileSources : [],
+        silenced,
+        depth: 0,
+        onlyFileRules,
+        redactedPaths
+      });
       next[key] = redacted.text;
       if (redacted.changed) changed = true;
     } else {
-      const redacted = redactValue(child, activeRules, null, silenced, onlyFileRules, redactedPaths);
+      const redacted = redactValue(child, {
+        activeRules,
+        rootMessage: null,
+        silenced,
+        onlyFileRules,
+        redactedPaths
+      });
       next[key] = redacted.changed ? (typeof child === "string" ? redacted.text : redacted.value) : child;
       if (redacted.changed) changed = true;
     }
@@ -307,22 +370,40 @@ function redactSensitiveContent(messages, rules, approved = new WeakMap(), silen
     const globalRules = active.filter(({ rule }) => rule.targets.includes(ALL_VAULT_CONTENT));
     const targetedRules = active.filter(({ rule }) => !rule.targets.includes(ALL_VAULT_CONTENT));
     if (typeof message === "string") {
-      return redactTextValue(message, globalRules, [], silenced, 0, onlyFileRules).text;
+      return redactTextValue(message, {
+        activeRules: globalRules,
+        sources: [],
+        silenced,
+        depth: 0,
+        onlyFileRules
+      }).text;
     }
     if (!message || typeof message !== "object") return message;
     const redactedPaths = new Set(message.piiRedactedPaths || []);
     let current = message;
     let changed = false;
     if (globalRules.length) {
-      const redacted = redactValue(current, globalRules, current, silenced, onlyFileRules, redactedPaths);
+      const redacted = redactValue(current, {
+        activeRules: globalRules,
+        rootMessage: current,
+        silenced,
+        onlyFileRules,
+        redactedPaths
+      });
       if (redacted.changed) { current = redacted.value; changed = true; }
     }
     if (targetedRules.length) {
       if (typeof message.piiToolName === "string" && typeof current.content === "string") {
         const toolRules = targetedRules.filter(({ rule }) => rule.targets.includes(message.piiToolName));
         if (toolRules.length) {
-          const redacted = redactTextValue(current.content, toolRules,
-            Array.isArray(message.piiFileSources) ? message.piiFileSources : [], silenced, 0, onlyFileRules, redactedPaths);
+          const redacted = redactTextValue(current.content, {
+            activeRules: toolRules,
+            sources: Array.isArray(message.piiFileSources) ? message.piiFileSources : [],
+            silenced,
+            depth: 0,
+            onlyFileRules,
+            redactedPaths
+          });
           if (redacted.changed) {
             current = { ...current, content: redacted.text };
             changed = true;
@@ -338,8 +419,21 @@ function redactSensitiveContent(messages, rules, approved = new WeakMap(), silen
           if (!toolRules.length) return call;
           const args = call.function.arguments;
           const redacted = typeof args === "string"
-            ? redactTextValue(args, toolRules, [], silenced, 0, onlyFileRules, redactedPaths)
-            : redactValue(args, toolRules, null, silenced, onlyFileRules, redactedPaths);
+            ? redactTextValue(args, {
+              activeRules: toolRules,
+              sources: [],
+              silenced,
+              depth: 0,
+              onlyFileRules,
+              redactedPaths
+            })
+            : redactValue(args, {
+              activeRules: toolRules,
+              rootMessage: null,
+              silenced,
+              onlyFileRules,
+              redactedPaths
+            });
           if (!redacted.changed) return call;
           callsChanged = true;
           return { ...call, function: { ...call.function, arguments: typeof args === "string" ? redacted.text : redacted.value } };

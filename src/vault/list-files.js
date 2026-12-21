@@ -41,41 +41,11 @@ function visibleChildren(folder, configDir) {
     .sort((a, b) => comparePaths(a.path, b.path));
 }
 
-function synthesizeRootFromFiles(files, configDir) {
-  const folders = new Map();
-  const root = { path: "", children: [] };
-  folders.set("", root);
-
-  const ensureFolder = folderPath => {
-    if (folders.has(folderPath)) return folders.get(folderPath);
-    const parentPath = folderPath.includes("/") ? folderPath.slice(0, folderPath.lastIndexOf("/")) : "";
-    const parent = ensureFolder(parentPath);
-    const folder = { path: folderPath, children: [] };
-    folders.set(folderPath, folder);
-    parent.children.push(folder);
-    return folder;
-  };
-
-  for (const file of files) {
-    if (!file || typeof file.path !== "string" || isExcludedPath(file.path, configDir)) continue;
-    const clean = file.path.replace(/^\/+/, "");
-    const parentPath = clean.includes("/") ? clean.slice(0, clean.lastIndexOf("/")) : "";
-    ensureFolder(parentPath).children.push({ path: clean });
-  }
-  return root;
-}
-
 function resolveFolder(vault, normalizedPath) {
   if (!vault || typeof vault !== "object") throw new Error("Vault is unavailable.");
   if (!normalizedPath) {
-    const root = (typeof vault.getRoot === "function" && vault.getRoot()) ||
-      (typeof vault.getAbstractFileByPath === "function" &&
-        (vault.getAbstractFileByPath("") || vault.getAbstractFileByPath("/")));
+    const root = vault.getRoot();
     if (isFolder(root)) return root;
-    if (typeof vault.getFiles === "function") return synthesizeRootFromFiles(vault.getFiles(), vault.configDir);
-    throw new Error("The requested vault folder is unavailable.");
-  }
-  if (typeof vault.getAbstractFileByPath !== "function") {
     throw new Error("The requested vault folder is unavailable.");
   }
   const entry = vault.getAbstractFileByPath(normalizedPath);

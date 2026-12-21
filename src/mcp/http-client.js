@@ -2,6 +2,7 @@ const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
 const { StreamableHTTPClientTransport } = require("@modelcontextprotocol/sdk/client/streamableHttp.js");
 const { ErrorCode, ListToolsResultSchema, ToolListChangedNotificationSchema } = require("@modelcontextprotocol/sdk/types.js");
 const { fetch: nodeFetch, Response } = require("undici");
+const { LOOPBACK_HOSTS } = require("../constants");
 
 const MAX_DISCOVERY_PAGES = 100;
 const MAX_DISCOVERED_TOOLS = 500;
@@ -97,7 +98,7 @@ function validateUrl(value) {
     throw failure("INVALID_URL", "Invalid MCP URL");
   }
   const host = url.hostname;
-  const loopback = host === "localhost" || host === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(host);
+  const loopback = LOOPBACK_HOSTS.includes(host);
   if (url.username || url.password || (url.protocol !== "https:" && !(url.protocol === "http:" && loopback))) {
     throw failure("INVALID_URL", "MCP URL must use HTTPS except on loopback");
   }

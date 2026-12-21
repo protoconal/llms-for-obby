@@ -6,7 +6,7 @@ const { DEFAULTS } = requireWithMocks("src/settings/settings-schema", { obsidian
 const { ChromaStore } = requireWithMocks("src/retrieval/chromastore", { obsidian });
 const { KnowledgeBase, chunkNote } = requireWithMocks("src/retrieval/knowledge", { obsidian });
 const { IndexJobs } = requireWithMocks("src/retrieval/jobs", { obsidian });
-const { LocalStore } = requireWithMocks("src/retrieval/localstore", { obsidian });
+const { LocalStore, releaseLocalStores } = requireWithMocks("src/retrieval/localstore", { obsidian });
 
 test("Chroma v2 adapter creates, lists, upserts, searches and deletes", async () => {
   h.requests = [];
@@ -309,4 +309,29 @@ test("LocalStore search returns the best matches in order, breaks ties by id and
   assert.deepEqual(await store.search([1, 0], 0), []);
   await store.upsert([chunk("far", "far.md")], [[1, 0]]);
   assert.deepEqual((await store.search([1, 0], 4)).map(r => r.path), ["a.md", "b.md", "far.md", "mid.md"]);
+});
+
+test("LocalStore keeps one in-memory copy per vector, reloads from disk and releases only persisted indexes", async () => {
+  const data = new Map();
+  const adapter = { read: async p => { if (!data.has(p)) throw Error("missing"); return data.get(p); }, write: async (p, c) => data.set(p, c) };
+  const settings = { ...DEFAULTS, collection: "memory" };
+  const path = ".obsidian/memory-vectors.json";
+  const store = new LocalStore(settings, adapter, path);
+  await store.upsert([{ id: "a", path: "a.md", text: "a" }, { id: "b", path: "b.md", text: "b" }], [[1, 0], [0, 1]]);
+  releaseLocalStores();
+  assert.deepEqual(await store.list(), [{ id: "a", path: "a.md" }, { id: "b", path: "b.md" }], "unsaved changes survive a release");
+  await store.flush();
+  const persisted = JSON.parse(data.get(path)).collections.memory.chunks;
+  assert.equal(typeof persisted.a.v, "string");
+  assert.deepEqual(Object.keys(persisted.a).sort(), ["path", "text", "v"]);
+  releaseLocalStores();
+  const reloaded = new LocalStore(settings, adapter, path);
+  assert.deepEqual(await reloaded.search([0.1, 1], 1), [{ path: "b.md", text: "b" }]);
+  const stats = await reloaded.stats();
+  assert.equal(stats.chunks, 2);
+  assert.equal(stats.notes, 2);
+  assert.equal(stats.textBytes, 2);
+  await reloaded.upsert([{ id: "c", path: "c.md", text: "c" }], [[1, 1]]);
+  await reloaded.flush();
+  assert.equal(Object.keys(JSON.parse(data.get(path)).collections.memory.chunks).length, 3);
 });

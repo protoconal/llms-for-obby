@@ -52,6 +52,7 @@ class ChatSession {
     this.reasoningTraces = new WeakMap();
     this.fullContextEvents = [];
     this.fullContextGap = false;
+    this.fullContextPriorDecisions = [];
     this.bypassAskPolicies = false;
     this.usage = emptyUsage();
     this.skillId = "";
@@ -559,7 +560,7 @@ class ChatSession {
     if (this.busy || this.queue.length || this.storageError) return;
     if (this.dirty) { new Notice("Save the conversation before clearing it."); return; }
     this.history = []; this.messages = []; this.transcript = []; this.summary = ""; this.archive = null;
-    this.fullContextEvents = []; this.fullContextGap = false;
+    this.fullContextEvents = []; this.fullContextGap = false; this.fullContextPriorDecisions = [];
     this.noteDefaults.clear();
     this.unredactedDisclosures.clear();
     this.sessionToolPolicies.clear();
@@ -616,6 +617,7 @@ class ChatSession {
         this.transcript = data.messages.map(m => ({ ...m }));
         this.fullContextEvents = [];
         this.fullContextGap = data.messages.length > 0;
+        this.fullContextPriorDecisions = [];
         this.archive = { file: data.file, content: data.content };
         this.dirty = false;
       });

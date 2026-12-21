@@ -1,7 +1,6 @@
 const { Modal } = require("obsidian");
 
 function promptFullContext(app, mode, hasGap = false) {
-  console.log("[LLMs for Obsidian] archive prompt start");
   return new Promise(resolve => {
     const modal = new Modal(app);
     let settled = false;
@@ -46,13 +45,11 @@ function promptFullContext(app, mode, hasGap = false) {
     });
     buttons.createEl("button", { text: "Cancel" }).addEventListener("click", () => finish(null));
     modal.onClose = () => {
-      console.log("[LLMs for Obsidian] archive prompt closed");
       if (!settled) { settled = true; resolve(null); }
       password.value = "";
       if (confirmation) confirmation.value = "";
     };
     modal.open();
-    console.log("[LLMs for Obsidian] archive prompt opened");
   });
 }
 

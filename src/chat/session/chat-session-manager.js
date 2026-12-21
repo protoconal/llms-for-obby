@@ -110,6 +110,7 @@ class ChatSessionManager {
       const session = await this.publishState(data.state, `${(data.name || "Chat").slice(0, 91)} (import)`, "Import");
       session.fullContextEvents = data.events;
       session.fullContextGap = data.earlierContextUnavailable;
+      session.fullContextPriorDecisions = data.priorDecisions;
       for (const trace of data.displayTraces) {
         const message = session.transcript[trace.index];
         if (trace.requests.length) session.requestTraces.set(message, trace.requests);
@@ -145,14 +146,18 @@ class ChatSessionManager {
         let record;
         try { record = await this.snapshots.load(value => !invalidList(value)); }
         catch (readError) {
-          throw new Error(`${kind} list could not be saved: ${error.message}. Its state was retained because the list could not be checked: ${readError.message}`, { cause: readError });
+          const failure = new Error(`${kind} list could not be saved: ${error.message}. Its state was retained because the list could not be checked: ${readError.message}`, { cause: readError });
+          failure.publicationUnknown = true;
+          throw failure;
         }
         if (record?.items.some(entry => entry.id === id)) {
           this.items = record.items;
           this.currentId = record.currentId;
           this.getSession(id);
           this.emit();
-          throw new Error(`${kind} list write reported an error, but the ${kind.toLowerCase()} is present: ${error.message}`, { cause: error });
+          const failure = new Error(`${kind} list write reported an error, but the ${kind.toLowerCase()} is present: ${error.message}`, { cause: error });
+          failure.publishedSessionId = id;
+          throw failure;
         }
         if (typeof this.adapter.remove !== "function") {
           throw new Error(`${kind} could not be saved: ${error.message}. Unlisted ${kind.toLowerCase()} snapshots remain.`, { cause: error });

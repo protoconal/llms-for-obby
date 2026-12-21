@@ -47,16 +47,19 @@ async function importFullContext(manager, plugin, bytes, password) {
     }
   }
   if (files.size && !vault.getAbstractFileByPath(ATTACHMENT_FOLDER)) await vault.createFolder(ATTACHMENT_FOLDER);
-  const previousIds = new Set(manager.items.map(item => item.id));
   const created = [];
   try {
     for (const [path, content] of files) {
-      if (!vault.getAbstractFileByPath(path)) created.push(await vault.create(path, content));
+      const existing = vault.getAbstractFileByPath(path);
+      if (!existing) created.push(await vault.create(path, content));
+      else if (existing.extension !== "md" || await vault.cachedRead(existing) !== content) {
+        throw new Error(`Attachment conflicts with an existing file: ${path}`);
+      }
     }
     await manager.importFullContext(data);
   } catch (error) {
-    if (manager.items.some(item => !previousIds.has(item.id))) {
-      throw new Error(`Import reported an error after publishing the chat; restored attachments were retained: ${error.message}`, { cause: error });
+    if (error.publishedSessionId || error.publicationUnknown) {
+      throw new Error(`Import publication could not be safely rolled back; restored attachments were retained: ${error.message}`, { cause: error });
     }
     for (const file of created) {
       try { await vault.delete(file); }

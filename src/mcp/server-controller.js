@@ -1,4 +1,3 @@
-const { LoopbackMcpServer } = require("./server");
 const { ServerApprovals } = require("./server-approvals");
 const { localServerTools, localResultFindings } = require("./server-vault");
 const { READ_ONLY_TOOL_NAMES } = require("../tools/definitions");
@@ -25,6 +24,8 @@ class LocalMcpController {
     if (!selected.length) throw new Error("Select at least one read-only vault tool first.");
     const tools = new Map(localServerTools(this.plugin).map(tool => [tool.definition.function.name, tool]));
     const approvals = new ServerApprovals(this.plugin.app);
+    // zod and the MCP server SDK are large, so they load only once the local server is started.
+    const { LoopbackMcpServer } = require("./server");
     const server = new LoopbackMcpServer({
       getVault: () => this.plugin.app.vault,
       getSelectedTools: () => this.plugin.settings.localMcpTools,

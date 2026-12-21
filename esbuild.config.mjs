@@ -22,6 +22,10 @@ const re2PluginDirectory = {
 await esbuild.build({
   entryPoints: ["src/main.js"],
   bundle: true,
+  // Identifiers and names stay readable for stack traces while whitespace and syntax minification shrink the loaded source.
+  minifyWhitespace: true,
+  minifySyntax: true,
+  keepNames: true,
   platform: "node",
   format: "cjs",
   external: ["obsidian", "sqlite-vec"],

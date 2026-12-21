@@ -47,6 +47,31 @@ test("chat executes multiple search rounds and sends results using tool call IDs
   assert.equal(JSON.parse(requests[2].body).messages.at(-1).tool_call_id, "c");
 });
 
+test("audit copies of the conversation are shared between requests instead of re-copied", async t => {
+  quiet(t);
+  const sent = [];
+  const events = [];
+  respond = () => requests.length === 1
+    ? ok({ role: "assistant", content: null, tool_calls: [call("a", "first")] })
+    : ok({ role: "assistant", content: "answer" });
+  const client = new ModelClient(settings);
+  await client.chat([{ role: "user", content: "question" }], {
+    searchVault: async query => `excerpt: ${query}`,
+    onRequestSent: request => sent.push(request),
+    onContextEvent: event => events.push(event)
+  });
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].messages[0], sent[0].messages[0]);
+  const [first, second] = events.filter(event => event.type === "request");
+  assert.equal(second.payload.messages[0], first.payload.messages[0]);
+  assert.equal(second.payload.messages[0], sent[0].messages[0]);
+  assert.equal(second.payload.tools[0], first.payload.tools[0]);
+  const response = events.find(event => event.type === "response");
+  assert.equal(second.payload.messages[1], response.result.choices[0].message);
+  assert.deepEqual(second.payload.messages.map(message => message.role), ["user", "assistant", "tool"]);
+  assert.equal(second.payload.stream, false);
+});
+
 test("tool result observer distinguishes success, denial and execution failure", async t => {
   quiet(t);
   const results = [];

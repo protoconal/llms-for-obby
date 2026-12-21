@@ -9,8 +9,11 @@ function fullContextData(session, name) {
     name,
     capturedAt: new Date().toISOString(),
     earlierContextUnavailable: session.fullContextGap,
+    selection: { contextMode: session.contextMode, skillId: session.skillId,
+      chatModel: session.selectedChatModel() },
     state: { queue, history, messages, transcript, summary, usage },
     decisions: { notePiiActions, noteAllowStamps, sessionToolPolicies },
+    priorDecisions: session.fullContextPriorDecisions,
     events: session.fullContextEvents,
     displayTraces: transcript.flatMap((message, index) => {
       const requests = session.requestTraces.get(message);
@@ -24,6 +27,7 @@ function parseFullContext(data) {
   if (!data || data.format !== "llms-for-obsidian-full-context" || data.version !== 1 ||
       typeof data.name !== "string" || data.name.length > 100 ||
       typeof data.earlierContextUnavailable !== "boolean" ||
+      (data.priorDecisions !== undefined && !Array.isArray(data.priorDecisions)) ||
       !Array.isArray(data.events) || !data.events.every(event =>
         event && typeof event === "object" && !Array.isArray(event) && typeof event.type === "string") ||
       !Array.isArray(data.displayTraces) || !data.displayTraces.every(trace =>
@@ -51,6 +55,7 @@ function parseFullContext(data) {
     throw new Error("Invalid full-context display trace.");
   }
   return { state, events: data.events, displayTraces: data.displayTraces,
+    priorDecisions: [...(data.priorDecisions || []), data.decisions],
     name: data.name, earlierContextUnavailable: data.earlierContextUnavailable };
 }
 

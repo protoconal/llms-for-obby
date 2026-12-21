@@ -1,8 +1,19 @@
-const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
-const { StreamableHTTPClientTransport } = require("@modelcontextprotocol/sdk/client/streamableHttp.js");
-const { ErrorCode, ListToolsResultSchema, ToolListChangedNotificationSchema } = require("@modelcontextprotocol/sdk/types.js");
-const { fetch: nodeFetch, Response } = require("undici");
 const { LOOPBACK_HOSTS } = require("../shared/constants");
+
+// The MCP SDK, its schema tables and undici are large; they load only when a server is first contacted.
+let loaded = null;
+function dependencies() {
+  if (!loaded) {
+    const { ErrorCode, ListToolsResultSchema, ToolListChangedNotificationSchema } = require("@modelcontextprotocol/sdk/types.js");
+    const { fetch, Response } = require("undici");
+    loaded = {
+      Client: require("@modelcontextprotocol/sdk/client/index.js").Client,
+      StreamableHTTPClientTransport: require("@modelcontextprotocol/sdk/client/streamableHttp.js").StreamableHTTPClientTransport,
+      ErrorCode, ListToolsResultSchema, ToolListChangedNotificationSchema, fetch, Response
+    };
+  }
+  return loaded;
+}
 
 const MAX_DISCOVERY_PAGES = 100;
 const MAX_DISCOVERED_TOOLS = 500;
@@ -67,12 +78,13 @@ function limitResponse(response, onLimit) {
       controller.enqueue(chunk);
     }
   }));
-  return new Response(stream, { status: response.status, statusText: response.statusText, headers: response.headers });
+  return new (dependencies().Response)(stream, { status: response.status, statusText: response.statusText, headers: response.headers });
 }
 
 function sanitize(error, signal) {
   if (error instanceof McpHttpClientError) return error;
   if (signal?.aborted) return failure("CANCELLED", "MCP request cancelled");
+  const { ErrorCode } = dependencies();
   if (error?.code === ErrorCode.RequestTimeout) return failure("TIMEOUT", "MCP request timed out");
   if (error?.code === ErrorCode.ConnectionClosed) return failure("CLOSED", "MCP connection closed");
   if (error?.code === ErrorCode.MethodNotFound || error?.code === ErrorCode.UrlElicitationRequired) {
@@ -166,6 +178,7 @@ class McpHttpClient {
     this.#onToolsChanged = onToolsChanged;
     this.#onError = onError;
     this.#onClose = onClose;
+    const { Client, StreamableHTTPClientTransport, fetch: nodeFetch, ToolListChangedNotificationSchema } = dependencies();
     this.#client = new Client({ name: "llms-for-obsidian", version: "0.1.0" }, { capabilities: {} });
     this.#transport = new StreamableHTTPClientTransport(endpoint, {
       requestInit: { headers: bearerToken ? { Authorization: `Bearer ${bearerToken}` } : {} },
@@ -243,7 +256,7 @@ class McpHttpClient {
         const remaining = deadline - performance.now();
         if (remaining <= 0) throw failure("TIMEOUT", "MCP tool discovery timed out");
         const page = await withRequestSignal({ ...request, timeout: remaining }, sdkRequest =>
-          this.#client.request({ method: "tools/list", params: cursor === undefined ? {} : { cursor } }, ListToolsResultSchema, sdkRequest));
+          this.#client.request({ method: "tools/list", params: cursor === undefined ? {} : { cursor } }, dependencies().ListToolsResultSchema, sdkRequest));
         if (performance.now() > deadline) throw failure("TIMEOUT", "MCP tool discovery timed out");
         bytes += new TextEncoder().encode(JSON.stringify(page.tools)).byteLength;
         if (tools.length + page.tools.length > MAX_DISCOVERED_TOOLS || bytes > MAX_DISCOVERY_BYTES) {

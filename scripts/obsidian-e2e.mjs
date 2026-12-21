@@ -115,6 +115,46 @@ async function connect(app) {
   }
 }
 
+async function fullContextSmoke(page) {
+  await page.bringToFront();
+  await page.evaluate(() => {
+    const session = globalThis.app.plugins.plugins["llms-for-obsidian"].chatManager.current;
+    const user = { role: "user", content: "Synthetic archive question" };
+    const reply = { role: "assistant", content: "Synthetic archive answer", turnId: "archive-test-turn" };
+    session.messages = [user, reply];
+    session.transcript = [user, reply];
+    session.history = [{ role: "user", content: user.content }, { role: "assistant", content: reply.content }];
+    session.reasoningTraces.set(reply, "Synthetic archived reasoning");
+    session.fullContextEvents = [{ type: "request", payload: { messages: [{ role: "system", content: "Synthetic private context" }] } }];
+    session.emit();
+  });
+  await page.getByRole("button", { name: "Conversation actions" }).click();
+  await page.getByRole("menuitem", { name: /Export full context/ }).click();
+  const modalPages = await Promise.all(page.context().pages().map(async candidate =>
+    await candidate.getByLabel("Archive password", { exact: true }).count() ? candidate : null));
+  const modalPage = modalPages.find(Boolean);
+  assert.ok(modalPage, "Archive password dialog was not opened");
+  await modalPage.getByLabel("Archive password", { exact: true }).fill("synthetic-test-password", { timeout: 5000 });
+  await modalPage.getByLabel("Confirm archive password").fill("synthetic-test-password");
+  await modalPage.locator(".modal").getByRole("button", { name: "Export", exact: true }).click();
+  await page.waitForFunction(() => globalThis.app.vault.getFiles().some(file => file.extension === "7z"));
+  const archivePath = await page.evaluate(() => globalThis.app.vault.getFiles().find(file => file.extension === "7z").path);
+  const archiveBytes = await readFile(path.join(vault, archivePath));
+  assert.equal(archiveBytes.includes(Buffer.from("Synthetic private context")), false);
+  await page.getByRole("button", { name: "Conversation actions" }).click();
+  await page.getByRole("menuitem", { name: /Import full context/ }).click();
+  await modalPage.getByLabel("Encrypted 7z archive").setInputFiles(path.join(vault, archivePath));
+  await modalPage.getByLabel("Archive password", { exact: true }).fill("synthetic-test-password");
+  await modalPage.locator(".modal").getByRole("button", { name: "Import", exact: true }).click();
+  await page.waitForFunction(() => {
+    const manager = globalThis.app.plugins.plugins["llms-for-obsidian"].chatManager;
+    return manager.items.length === 2 && manager.current?.messages.at(-1)?.turnId === "archive-test-turn";
+  });
+  assert.equal(await page.getByText("Synthetic archive answer", { exact: true }).count(), 1);
+  await page.getByText("Reasoning", { exact: true }).click();
+  assert.equal(await page.getByText("Synthetic archived reasoning", { exact: true }).isVisible(), true);
+}
+
 async function main() {
   await mkdir(plugin, { recursive: true });
   await mkdir(path.join(config, "obsidian"), { recursive: true });
@@ -181,6 +221,11 @@ async function main() {
     throw error;
   }
   console.log("Obsidian plugin chat opened successfully.");
+  if (process.argv.includes("--archive-smoke")) {
+    await fullContextSmoke(page);
+    await browser.close();
+    return;
+  }
   if (smoke) {
     const badgeGap = (pill, numberFirst = false) => pill.evaluate((element, before) => {
       const label = element.querySelector(".pill-label").getBoundingClientRect();
@@ -263,16 +308,16 @@ async function main() {
     assert.ok(narrowLayout.rowDifference < 10);
     assert.equal(await activeNote.getAttribute("aria-pressed"), "true");
     await activeNote.click();
-    assert.equal(await activeNote.getAttribute("aria-pressed"), "false");
+    await page.waitForFunction(() => globalThis.document.querySelector('[aria-label="Active note"]')?.getAttribute("aria-pressed") === "false");
     assert.equal(await page.getByText("No new vault context").count(), 0);
     await activeNote.click();
-    assert.equal(await activeNote.getAttribute("aria-pressed"), "true");
+    await page.waitForFunction(() => globalThis.document.querySelector('[aria-label="Active note"]')?.getAttribute("aria-pressed") === "true");
     await vault.waitFor();
     assert.equal(await vault.getAttribute("aria-pressed"), "false");
     await vault.click();
-    assert.equal(await vault.getAttribute("aria-pressed"), "true");
+    await page.waitForFunction(() => globalThis.document.querySelector('[aria-label="Vault embeddings"]')?.getAttribute("aria-pressed") === "true");
     await vault.click();
-    assert.equal(await vault.getAttribute("aria-pressed"), "false");
+    await page.waitForFunction(() => globalThis.document.querySelector('[aria-label="Vault embeddings"]')?.getAttribute("aria-pressed") === "false");
     await composer.evaluate(element => { element.style.width = ""; });
     await composer.getByRole("button", { name: "Send" }).waitFor();
     const toolToggle = page.getByRole("button", { name: /Default tool actions/ });
@@ -404,38 +449,7 @@ async function main() {
       await session.persist();
       session.emit();
     });
-    await page.evaluate(() => {
-      const session = globalThis.app.plugins.plugins["llms-for-obsidian"].chatManager.current;
-      const user = { role: "user", content: "Synthetic archive question" };
-      const reply = { role: "assistant", content: "Synthetic archive answer", turnId: "archive-test-turn" };
-      session.messages = [user, reply];
-      session.transcript = [user, reply];
-      session.history = [{ role: "user", content: user.content }, { role: "assistant", content: reply.content }];
-      session.reasoningTraces.set(reply, "Synthetic archived reasoning");
-      session.fullContextEvents = [{ type: "request", payload: { messages: [{ role: "system", content: "Synthetic private context" }] } }];
-      session.emit();
-    });
-    await page.getByRole("button", { name: "Conversation actions" }).click();
-    await page.getByRole("menuitem", { name: /Export full context/ }).click();
-    await page.getByLabel("Archive password", { exact: true }).fill("synthetic-test-password", { timeout: 5000 });
-    await page.getByLabel("Confirm archive password").fill("synthetic-test-password");
-    await page.locator(".modal").getByRole("button", { name: "Export", exact: true }).click();
-    await page.waitForFunction(() => globalThis.app.vault.getFiles().some(file => file.extension === "7z"));
-    const archivePath = await page.evaluate(() => globalThis.app.vault.getFiles().find(file => file.extension === "7z").path);
-    const archiveBytes = await readFile(path.join(vault, archivePath));
-    assert.equal(archiveBytes.includes(Buffer.from("Synthetic private context")), false);
-    await page.getByRole("button", { name: "Conversation actions" }).click();
-    await page.getByRole("menuitem", { name: /Import full context/ }).click();
-    await page.getByLabel("Encrypted 7z archive").setInputFiles(path.join(vault, archivePath));
-    await page.getByLabel("Archive password", { exact: true }).fill("synthetic-test-password");
-    await page.locator(".modal").getByRole("button", { name: "Import", exact: true }).click();
-    await page.waitForFunction(() => {
-      const manager = globalThis.app.plugins.plugins["llms-for-obsidian"].chatManager;
-      return manager.items.length === 2 && manager.current?.messages.at(-1)?.turnId === "archive-test-turn";
-    });
-    assert.equal(await page.getByText("Synthetic archive answer", { exact: true }).count(), 1);
-    await page.getByText("Reasoning", { exact: true }).click();
-    assert.equal(await page.getByText("Synthetic archived reasoning", { exact: true }).isVisible(), true);
+    await fullContextSmoke(page);
     await page.getByRole("button", { name: "Conversation actions" }).click();
     await page.getByRole("menuitem", { name: "Skills" }).click();
     await page.getByRole("heading", { name: "Skills", exact: true }).waitFor();

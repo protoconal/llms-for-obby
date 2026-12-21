@@ -16,8 +16,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 20
           cache: npm
@@ -27,7 +27,7 @@ jobs:
           test "$(node -p "require('./package-lock.json').packages['node_modules/sqlite-vec'].version")" = "$SQLITE_VEC_VERSION"
       - run: npm ci
       - run: npm run build
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: main-js
           path: |
@@ -51,11 +51,11 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 20
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: main-js
           path: dist
@@ -143,7 +143,7 @@ jobs:
             if (process.platform === 'win32') execFileSync('powershell', ['-Command', 'Compress-Archive -Path llms-for-obsidian -DestinationPath ../llms-for-obsidian-${{ matrix.name }}.zip']);
             else execFileSync('zip', ['-qr', '../llms-for-obsidian-${{ matrix.name }}.zip', 'llms-for-obsidian']);
           "
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: llms-for-obsidian-${{ matrix.name }}
           path: llms-for-obsidian-${{ matrix.name }}.zip
@@ -156,7 +156,7 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: llms-for-obsidian-*
           merge-multiple: true

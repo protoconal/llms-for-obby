@@ -44,6 +44,11 @@ function toolTrace(args) {
   return ` (${bounded})`;
 }
 
+function emptyUsage() {
+  return { promptTokens: 0, completionTokens: 0, totalTokens: 0, reportedCost: null, requests: 0,
+    contextEstimate: 0, contextLimit: null, lastPromptTokens: null };
+}
+
 // Chat state and actions, independent of rendering. The Svelte panel subscribes and re-reads state on change.
 class ChatSession {
   constructor(plugin, models, sessionId = "default") {
@@ -72,8 +77,7 @@ class ChatSession {
     this.reasoningTraces = new WeakMap();
     this.noticeActions = new WeakMap();
     this.ignoreSearchGuards = false;
-    this.usage = { promptTokens: 0, completionTokens: 0, totalTokens: 0, reportedCost: null, requests: 0,
-      contextEstimate: 0, contextLimit: null, lastPromptTokens: null };
+    this.usage = emptyUsage();
     this.skillId = "";
     this.skills = [];
     this.results = null;
@@ -90,6 +94,22 @@ class ChatSession {
   }
   subscribe(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   emit() { for (const listener of this.listeners) listener(); }
+  // Call inside this.exclusive(). `actions` links the notice to the defaults it created, if any.
+  async appendNotice(content, actions = null) {
+    const notice = { role: "notice", content };
+    if (actions?.length) this.noticeActions.set(notice, actions);
+    this.transcript = [...this.transcript, notice];
+    await this.persist();
+  }
+  finishSensitiveContentPermission(pending, resolved, verb, applied) {
+    pending.resolve(resolved);
+    this.exclusive(async () => {
+      const suffix = applied.length ? " (saved as default for note)" : "";
+      const summary = pending.rules.map(rule => `${rule.name} (${rule.count})`).join(", ");
+      await this.appendNotice(`Privacy scan ${verb}: ${summary}${suffix}.`, applied);
+      this.emit();
+    }).catch(error => new Notice(`Could not save privacy ${verb === "redacted" ? "redaction" : "approval"} notice: ${error.message}`));
+  }
   setBusy(busy) { this.busy = busy; this.emit(); if (!busy) this.processQueue(); }
   state() {
     return {
@@ -282,15 +302,9 @@ class ChatSession {
     await this.exclusive(async () => {
       const trace = approved ? toolTrace(args) : "";
       const scopeSuffix = savedScope === "session" ? " (session default)" : savedScope === "global" ? " (global default)" : "";
-      const notice = {
-        role: "notice",
-        content: `Tool ${toolName} ${bypassed ? "automatically approved (Ask-policy bypass)" : approved ? "approved" : "denied"}${scopeSuffix}${trace}.`
-      };
-      if (savedScope !== "once") {
-        this.noticeActions.set(notice, [{ kind: "tool", scope: savedScope, toolName, policy }]);
-      }
-      this.transcript = [...this.transcript, notice];
-      await this.persist();
+      const content = `Tool ${toolName} ${bypassed ? "automatically approved (Ask-policy bypass)" : approved ? "approved" : "denied"}${scopeSuffix}${trace}.`;
+      await this.appendNotice(content, savedScope !== "once"
+        ? [{ kind: "tool", scope: savedScope, toolName, policy }] : null);
     });
     this.emit();
     return approved;
@@ -655,18 +669,7 @@ class ChatSession {
     const applied = rememberDefault && pending.destination === undefined
       ? this.setNotePiiDefault(pending.rules, approved ? "allow" : "block") : [];
     this.emit();
-    pending.resolve(approved);
-    this.exclusive(async () => {
-      const suffix = applied.length ? " (saved as default for note)" : "";
-      const notice = {
-        role: "notice",
-        content: `Privacy scan ${approved ? "approved" : "denied"}: ${pending.rules.map(rule => `${rule.name} (${rule.count})`).join(", ")}${suffix}.`
-      };
-      if (applied.length) this.noticeActions.set(notice, applied);
-      this.transcript = [...this.transcript, notice];
-      await this.persist();
-      this.emit();
-    }).catch(error => new Notice(`Could not save privacy approval notice: ${error.message}`));
+    this.finishSensitiveContentPermission(pending, approved, approved ? "approved" : "denied", applied);
   }
   redactSensitiveContentPermission(rememberDefault = false) {
     const pending = this.pendingSensitiveContent;
@@ -674,31 +677,15 @@ class ChatSession {
     this.pendingSensitiveContent = null;
     const applied = rememberDefault ? this.setNotePiiDefault(pending.rules, "redact") : [];
     this.emit();
-    pending.resolve({ action: "redact" });
-    this.exclusive(async () => {
-      const suffix = applied.length ? " (saved as default for note)" : "";
-      const notice = {
-        role: "notice",
-        content: `Privacy scan redacted: ${pending.rules.map(rule => `${rule.name} (${rule.count})`).join(", ")}${suffix}.`
-      };
-      if (applied.length) this.noticeActions.set(notice, applied);
-      this.transcript = [...this.transcript, notice];
-      await this.persist();
-      this.emit();
-    }).catch(error => new Notice(`Could not save privacy redaction notice: ${error.message}`));
+    this.finishSensitiveContentPermission(pending, { action: "redact" }, "redacted", applied);
   }
   async reportSensitiveContentAutoAction({ action, entries }) {
     if (!entries?.length) return;
     const verb = action === "block" ? "blocked" : "redacted";
     const summary = entries.map(item => `${item.ruleName} on ${item.path}`).join(", ");
     await this.exclusive(async () => {
-      const notice = {
-        role: "notice",
-        content: `Privacy scan ${verb} by note default: ${summary}.`
-      };
-      this.noticeActions.set(notice, entries.map(item => ({ kind: "privacy", ...item })));
-      this.transcript = [...this.transcript, notice];
-      await this.persist();
+      await this.appendNotice(`Privacy scan ${verb} by note default: ${summary}.`,
+        entries.map(item => ({ kind: "privacy", ...item })));
     });
     this.emit();
   }
@@ -725,17 +712,9 @@ class ChatSession {
     await this.exclusive(async () => {
       const trace = allowed ? toolTrace(args) : "";
       const policyLabel = scope === "session" ? `session ${policy}` : policy;
-      const notice = {
-        role: "notice",
-        content: `Tool ${toolName} ${allowed ? "allowed" : "denied"} by ${policyLabel} policy${trace}.`
-      };
-      if (!toolName.includes(": ") && (policy === "allow" || policy === "deny")) {
-        this.noticeActions.set(notice, [{
-          kind: "tool", scope: scope === "session" ? "session" : "global", toolName, policy
-        }]);
-      }
-      this.transcript = [...this.transcript, notice];
-      await this.persist();
+      const actions = !toolName.includes(": ") && (policy === "allow" || policy === "deny")
+        ? [{ kind: "tool", scope: scope === "session" ? "session" : "global", toolName, policy }] : null;
+      await this.appendNotice(`Tool ${toolName} ${allowed ? "allowed" : "denied"} by ${policyLabel} policy${trace}.`, actions);
     });
     this.emit();
   }
@@ -745,8 +724,7 @@ class ChatSession {
     let added = false;
     await this.exclusive(async () => {
       if (this.transcript.some(entry => entry.role === "notice" && entry.content === content)) return;
-      this.transcript = [...this.transcript, { role: "notice", content }];
-      await this.persist();
+      await this.appendNotice(content);
       added = true;
     });
     if (added) this.emit();
@@ -843,8 +821,7 @@ class ChatSession {
     this.noteAllowStamps.clear();
     this.unredactedDisclosures.clear();
     this.sessionToolPolicies.clear();
-    this.usage = { promptTokens: 0, completionTokens: 0, totalTokens: 0, reportedCost: null, requests: 0,
-      contextEstimate: 0, contextLimit: null, lastPromptTokens: null };
+    this.usage = emptyUsage();
     await this.exclusive(() => this.persistQuietly());
     this.emit();
   }

@@ -35,7 +35,7 @@ Phase B, shared helpers
 - [x] B7 One renderer for privacy matches
 - [x] B8 Base class for the three chat views
 - [x] B9 Unique vault paths and "create and open note"
-- [ ] B10 Small helpers in `http.js`, `chat-session.js`, `queue-runner.js`
+- [x] B10 Small helpers in `http.js`, `chat-session.js`, `queue-runner.js`
 
 Phase C, structural changes
 - [ ] C1 `NotePrivacyDefaults` class

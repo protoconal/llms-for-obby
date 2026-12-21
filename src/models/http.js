@@ -43,13 +43,19 @@ function requestHeaders(target, key) {
 }
 
 function endpoint(base, path) {
-  const url = new URL(base);
-  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
-    throw new Error("Endpoint must be an HTTP(S) URL without credentials, query, or fragment.");
-  }
+  parseBaseUrl(base);
   let end = base.length;
   while (end > 0 && base[end - 1] === "/") end--;
   return base.slice(0, end) + path;
+}
+
+// Provider base URLs must be plain http(s) URLs without credentials, query or fragment.
+function parseBaseUrl(base, label = "Endpoint") {
+  const url = new URL(base);
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+    throw new Error(`${label} must be an HTTP(S) URL without credentials, query, or fragment.`);
+  }
+  return url;
 }
 
 async function jsonRequest(url, method = "GET", body, key = "") {
@@ -132,6 +138,13 @@ async function streamChatRequest(url, body, key = "", ollama = false, onDelta = 
   let evalCount;
   const openAiToolCalls = new Map();
   const ollamaToolCalls = [];
+  const addDelta = (reasoningChunk, contentChunk) => {
+    if (reasoningChunk) reasoning += reasoningChunk;
+    if (contentChunk) content += contentChunk;
+    if ((reasoningChunk || contentChunk) && typeof onDelta === "function") {
+      onDelta({ reasoning: reasoningChunk, content: contentChunk });
+    }
+  };
 
   const handleOpenAiEvent = data => {
     const trimmed = data.trim();
@@ -146,11 +159,7 @@ async function streamChatRequest(url, body, key = "", ollama = false, onDelta = 
     const reasoningChunk = typeof delta.reasoning === "string" ? delta.reasoning
       : typeof delta.reasoning_content === "string" ? delta.reasoning_content : "";
     const contentChunk = typeof delta.content === "string" ? delta.content : "";
-    if (reasoningChunk) reasoning += reasoningChunk;
-    if (contentChunk) content += contentChunk;
-    if ((reasoningChunk || contentChunk) && typeof onDelta === "function") {
-      onDelta({ reasoning: reasoningChunk, content: contentChunk });
-    }
+    addDelta(reasoningChunk, contentChunk);
     if (Array.isArray(delta.tool_calls)) {
       for (const tc of delta.tool_calls) {
         const idx = Number.isInteger(tc.index) ? tc.index : openAiToolCalls.size;
@@ -175,12 +184,12 @@ async function streamChatRequest(url, body, key = "", ollama = false, onDelta = 
     const msg = parsed.message || {};
     const reasoningChunk = typeof msg.thinking === "string" ? msg.thinking : "";
     const contentChunk = typeof msg.content === "string" ? msg.content : "";
-    if (reasoningChunk) reasoning += reasoningChunk;
-    if (contentChunk) content += contentChunk;
-    if ((reasoningChunk || contentChunk) && typeof onDelta === "function") {
-      onDelta({ reasoning: reasoningChunk, content: contentChunk });
-    }
+    addDelta(reasoningChunk, contentChunk);
     if (Array.isArray(msg.tool_calls)) ollamaToolCalls.push(...msg.tool_calls);
+  };
+  const handleLine = line => {
+    if (ollama) handleOllamaLine(line);
+    else if (line.startsWith("data:")) handleOpenAiEvent(line.slice(5));
   };
 
   const reader = response.body.getReader();
@@ -198,14 +207,12 @@ async function streamChatRequest(url, body, key = "", ollama = false, onDelta = 
       while ((newline = buffer.indexOf("\n")) >= 0) {
         const line = buffer.slice(0, newline);
         buffer = buffer.slice(newline + 1);
-        if (ollama) handleOllamaLine(line);
-        else if (line.startsWith("data:")) handleOpenAiEvent(line.slice(5));
+        handleLine(line);
       }
     }
     buffer += decoder.decode();
     if (buffer.trim()) {
-      if (ollama) handleOllamaLine(buffer);
-      else if (buffer.startsWith("data:")) handleOpenAiEvent(buffer.slice(5));
+      handleLine(buffer);
     }
   } finally {
     try { reader.releaseLock(); } catch (_) { /* reader already released */ }
@@ -240,4 +247,4 @@ async function streamChatRequest(url, body, key = "", ollama = false, onDelta = 
   };
 }
 
-module.exports = { endpoint, jsonRequest, streamChatRequest, isOpenRouter };
+module.exports = { endpoint, jsonRequest, streamChatRequest, isOpenRouter, parseBaseUrl };

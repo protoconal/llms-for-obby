@@ -1,4 +1,4 @@
-const CURRENT_PREFIX = "llms-for-obby-";
+const CURRENT_PREFIX = "llms-for-vaults-";
 const PROVIDER_PREFIX = `${CURRENT_PREFIX}provider-`;
 const SETTING_PREFIX = `${CURRENT_PREFIX}setting-`;
 // Top-level settings that hold credentials.

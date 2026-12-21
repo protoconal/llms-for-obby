@@ -125,5 +125,5 @@ The panel provides local keyword guidance for embedding, coding, reasoning, visi
 
 A skill is reusable instructions plus a context mode (`active`, `retrieval` or `none`). Built-ins include Summarize note, Extract action items and Find related notes.
 
-Add Markdown skills in `<vault>/LLM Skills/` or `<vault>/.obsidian/plugins/llms-for-obby/skills/`. The file name is the skill name and the body is the instruction. Optional front matter supports `description:` and `context:`. Run one with **Run skill** or select it in the chat panel.
+Add Markdown skills in `<vault>/LLM Skills/` or `<vault>/.obsidian/plugins/llms-for-vaults/skills/`. The file name is the skill name and the body is the instruction. Optional front matter supports `description:` and `context:`. Run one with **Run skill** or select it in the chat panel.
 Open **Skills** from the chat's conversation actions menu to manage skills.

@@ -15,7 +15,7 @@ The source modules are in `src/`. `npm run build` runs esbuild with Svelte for t
 
 ## Releasing to the Community directory
 
-The plugin `id` (`llms-for-obby`) must not contain "obsidian", and `scripts/check-manifest.js` enforces the other manifest rules (description, `isDesktopOnly`, `versions.json`, `minAppVersion` of at least 1.11.4). Releases are tagged with the bare manifest version, for example `0.2.0`, with no `v` prefix: the installer downloads the release whose tag equals `manifest.json`'s `version`.
+The plugin `id` (`llms-for-vaults`) must not contain "obsidian", and `scripts/check-manifest.js` enforces the other manifest rules (description, `isDesktopOnly`, `versions.json`, `minAppVersion` of at least 1.11.4). Releases are tagged with the bare manifest version, for example `0.2.0`, with no `v` prefix: the installer downloads the release whose tag equals `manifest.json`'s `version`.
 
 **To release the latest `main` commit, run the `release` workflow** (Actions tab → release → Run workflow, on `main`). Choose `bump` (`patch`, `minor`, `major`, or `none` to release the version already in `manifest.json`), or type an exact `version`, and leave `publish` ticked to publish automatically. It runs `scripts/bump-version.js` (manifest.json, package.json, package-lock.json and versions.json), commits `chore: release x.y.z` to `main`, tags it, and then calls the two workflows below directly (pushes made with `GITHUB_TOKEN` do not trigger other workflows). If `main` is protected, allow GitHub Actions to push to it. If bundling or publishing fails, the draft and tag are removed, and the bump stays on `main` so you can run again with `bump` set to `none`. Untick `publish` to stop at the draft and publish later with `publish-release`.
 
@@ -46,11 +46,11 @@ Tests in `test/` follow the same responsibility folders, with `test/integration/
 
 The host plugin instance exposes a versioned in-process API named
 `registerToolProvider`. A subplugin can find it through
-`app.plugins.plugins["llms-for-obby"]` and register stable provider/tool
+`app.plugins.plugins["llms-for-vaults"]` and register stable provider/tool
 identities, JSON Schema input definitions and handlers:
 
 ```js
-const host = this.app.plugins.plugins["llms-for-obby"];
+const host = this.app.plugins.plugins["llms-for-vaults"];
 if (!host || typeof host.registerToolProvider !== "function") {
   throw new Error("LLMs for Obby tool API is unavailable");
 }

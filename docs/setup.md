@@ -7,7 +7,7 @@ Environment keys are a runtime-only testing convenience: they are used automatic
 The plugin requires Obsidian 1.11.4 or later, and the MCP client also needs an installer whose Electron bundles Node.js 22.15 or newer (the 1.11.4 installer ships Node 22.21). The installer is updated separately from the app: if connecting to an MCP server reports that a newer Obsidian installer is needed, download the latest installer from obsidian.md.
 
 1. Install and start [Ollama](https://ollama.com/) and pull a chat model and an embedding model, for example `ollama pull llama3.2` and `ollama pull nomic-embed-text`.
-2. Install **LLMs for Obby** from Obsidian's Community plugins browser, or run `npm ci && npm run build` (or download a release zip) and copy `manifest.json`, `main.js` and `styles.css` into `<vault>/.obsidian/plugins/llms-for-obby/`, then enable **LLMs for Obby** in Community plugins settings.
+2. Install **LLMs for Obby** from Obsidian's Community plugins browser, or run `npm ci && npm run build` (or download a release zip) and copy `manifest.json`, `main.js` and `styles.css` into `<vault>/.obsidian/plugins/llms-for-vaults/`, then enable **LLMs for Obby** in Community plugins settings.
 3. The default **Built-in** vector store needs no setup. It keeps an exact cosine index in `vectors.json` in the plugin folder. Choose another store under Settings -> Storage if needed.
 4. Verify model names, endpoints and the collection name. Run **Index vault for retrieval** from the command palette. Switching stores does not migrate data; index again.
 5. Open **LLM Chat** from the ribbon or command palette. Use **Generate wiki page from active note** to create a wiki page next to the active note.

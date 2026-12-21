@@ -4,7 +4,7 @@ const { createRequire } = require("node:module");
 
 const { PLUGIN_ID } = require("../shared/plugin-paths");
 
-const RELEASE_REPOSITORY = "protoconal/llms-for-obby";
+const RELEASE_REPOSITORY = "protoconal/llms-for-vaults";
 
 // Release asset holding the complete plugin plus its SQLite add-on for a Node platform and architecture.
 // Keep in step with scripts/package-release.js and the matrix names in .github/workflows/bundle.yml.

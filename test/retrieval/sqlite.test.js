@@ -59,10 +59,10 @@ test("SQLite index reconciles notes and persists with a fresh store", async t =>
 test("plugin selects SQLite only for desktop vaults and retains Chroma default", () => {
   const plugin = new Plugin();
   plugin.settings = { ...DEFAULTS, vectorStore: "sqlite" };
-  plugin.manifest = { id: "llms-for-obby" };
+  plugin.manifest = { id: "llms-for-vaults" };
   plugin.app = { vault: { configDir: ".obsidian", adapter: { getBasePath: () => "/vault" } } };
   const sqliteStore = plugin.knowledge().store;
-  assert.equal(sqliteStore.databasePath, path.join("/vault", ".obsidian", "plugins", "llms-for-obby", "vectors.sqlite3"));
+  assert.equal(sqliteStore.databasePath, path.join("/vault", ".obsidian", "plugins", "llms-for-vaults", "vectors.sqlite3"));
   plugin.app.vault.adapter = {};
   assert.throws(() => plugin.knowledge(), /desktop vault/);
   plugin.settings.vectorStore = "chroma";
@@ -72,7 +72,7 @@ test("plugin selects SQLite only for desktop vaults and retains Chroma default",
 test("SQLite indexing jobs identify the database and collection", async () => {
   const plugin = new Plugin();
   plugin.settings = { ...DEFAULTS, vectorStore: "sqlite", collection: "notes" };
-  plugin.manifest = { id: "llms-for-obby" };
+  plugin.manifest = { id: "llms-for-vaults" };
   plugin.indexJobs = new IndexJobs();
   plugin.app = { vault: { configDir: ".obsidian", adapter: { getBasePath: () => "/vault" },
     getMarkdownFiles: () => [] } };
@@ -86,7 +86,7 @@ test("SQLite indexing jobs identify the database and collection", async () => {
     return kb;
   };
   await plugin.runIndex({ auto: true });
-  const database = path.join("/vault", ".obsidian", "plugins", "llms-for-obby", "vectors.sqlite3");
+  const database = path.join("/vault", ".obsidian", "plugins", "llms-for-vaults", "vectors.sqlite3");
   assert.equal(plugin.indexJobs.destination, `SQLite (${database}, collection: notes)`);
 });
 
@@ -224,7 +224,7 @@ test("SQLiteStore prefers a bundled vec0 extension in <plugin>/bin before node_m
 test("the knowledge base is reused until a setting changes", () => {
   const plugin = new Plugin();
   plugin.settings = { ...DEFAULTS, vectorStore: "chroma" };
-  plugin.manifest = { id: "llms-for-obby" };
+  plugin.manifest = { id: "llms-for-vaults" };
   plugin.app = { vault: { configDir: ".obsidian", adapter: {} } };
   const first = plugin.knowledge();
   assert.equal(plugin.knowledge(), first);

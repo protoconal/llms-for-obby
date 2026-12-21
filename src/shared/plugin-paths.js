@@ -1,4 +1,4 @@
-const PLUGIN_ID = "llms-for-obby";
+const PLUGIN_ID = "llms-for-vaults";
 
 // Vault-relative path of a file in this plugin's data folder, for use with vault.adapter.
 function pluginDataPath(vault, pluginId, name) {

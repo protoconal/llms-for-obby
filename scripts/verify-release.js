@@ -206,7 +206,7 @@ function parseArguments(argv) {
     else throw new Error(`Unknown argument ${argument}`);
   }
   if (!options.tag) throw new Error("Usage: node scripts/verify-release.js --tag 1.2.3 [--repo owner/name] [--dir assets] [--attestations] [--rebuild] [--require-addon]");
-  if (!options.dir && !options.repo) options.repo = process.env.GITHUB_REPOSITORY || "protoconal/llms-for-obby";
+  if (!options.dir && !options.repo) options.repo = process.env.GITHUB_REPOSITORY || "protoconal/llms-for-vaults";
   return options;
 }
 

@@ -62,6 +62,6 @@ test("plaintext keys in an existing data.json move into secret storage on load",
   assert.equal(plugin.settings.chatKey, "sk-old");
   assert.equal(saved.length, 1);
   assert.equal(JSON.stringify(saved[0]).includes("sk-old"), false);
-  assert.equal(app.values.get("llms-for-obby-provider-p1"), "sk-old");
+  assert.equal(app.values.get("llms-for-vaults-provider-p1"), "sk-old");
   assert.equal(DEFAULTS.chromaToken, "");
 });

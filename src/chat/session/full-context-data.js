@@ -1,7 +1,7 @@
 const { invalidState } = require("./chat-queue-store");
 const { CONTEXT_MODES } = require("./context-mode");
 
-const FULL_CONTEXT_FORMAT = "llms-for-obby-full-context";
+const FULL_CONTEXT_FORMAT = "llms-for-vaults-full-context";
 
 function fullContextData(session, name) {
   const { queue, history, messages, transcript, summary, usage, notePiiActions, noteAllowStamps,

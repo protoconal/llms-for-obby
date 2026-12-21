@@ -176,7 +176,7 @@
       <ul>
         <li><strong>Built-in</strong>: bundled with the plugin and always available.</li>
         <li><strong>Vault</strong> (<code>{SKILLS_FOLDER}/</code>): Markdown files inside your vault, searchable and synced like regular notes.</li>
-        <li><strong>Plugin folder</strong> (<code>{pluginDir || ".obsidian/plugins/llms-for-obby/skills"}/</code>): Markdown files stored outside your vault notes, search, and sync.</li>
+        <li><strong>Plugin folder</strong> (<code>{pluginDir || ".obsidian/plugins/llms-for-vaults/skills"}/</code>): Markdown files stored outside your vault notes, search, and sync.</li>
       </ul>
       <p class="muted">Markdown file format (file name becomes the skill name):</p>
       <pre class="format-example">---

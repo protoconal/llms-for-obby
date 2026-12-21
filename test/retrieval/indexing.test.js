@@ -146,7 +146,7 @@ test("index jobs retain the actual destination until the next run", async () => 
   vault.getMarkdownFiles = () => [{ path: "a.md", stat: { mtime: 1, size: 4 } }];
   vault.cachedRead = async () => "text";
   plugin.app = { vault };
-  plugin.manifest = { id: "llms-for-obby" };
+  plugin.manifest = { id: "llms-for-vaults" };
   h.respond = options => {
     if (options.url.endsWith("/collections")) return response({ id: "collection-id" });
     if (options.url.endsWith("/get")) return response({ ids: [], metadatas: [] });
@@ -166,7 +166,7 @@ test("index jobs retain the actual destination until the next run", async () => 
   await plugin.runIndex();
   assert.equal(plugin.indexJobs.items[0].status, "completed");
   assert.equal(plugin.indexJobs.destination,
-    "Built-in (.obsidian/plugins/llms-for-obby/vectors.json, collection: second)");
+    "Built-in (.obsidian/plugins/llms-for-vaults/vectors.json, collection: second)");
 
   await plugin.runIndex();
   assert.equal(plugin.indexJobs.items.length, 0);
@@ -246,7 +246,7 @@ test("scheduled indexing skips matching files and continues without opening appr
   vault.getMarkdownFiles = () => ["sensitive.md", "plain.md"].map(path => ({ path, stat: { mtime: 1, size: 1 } }));
   vault.cachedRead = async file => file.path === "sensitive.md" ? "SECRET" : "ordinary";
   plugin.app = { vault };
-  plugin.manifest = { id: "llms-for-obby" };
+  plugin.manifest = { id: "llms-for-vaults" };
   plugin.openJobs = () => { throw new Error("scheduled indexing should not open a view"); };
   h.requests = [];
   h.respond = options => {

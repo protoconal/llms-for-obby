@@ -41,12 +41,12 @@ test("the SQLite add-on helper points at this version's release asset only when 
 
   assert.deepEqual(sqliteAddonStatus(dir, options), {
     needed: true,
-    asset: "llms-for-obby-darwin-arm64.zip",
-    url: "https://github.com/protoconal/llms-for-obby/releases/download/1.2.3/llms-for-obby-darwin-arm64.zip"
+    asset: "llms-for-vaults-darwin-arm64.zip",
+    url: "https://github.com/protoconal/llms-for-vaults/releases/download/1.2.3/llms-for-vaults-darwin-arm64.zip"
   });
   assert.equal(sqliteAddonStatus(dir, { ...options, version: undefined }).url,
-    "https://github.com/protoconal/llms-for-obby/releases/latest");
-  assert.equal(addonAssetName("win32", "x64"), "llms-for-obby-windows-x64.zip");
+    "https://github.com/protoconal/llms-for-vaults/releases/latest");
+  assert.equal(addonAssetName("win32", "x64"), "llms-for-vaults-windows-x64.zip");
 
   fs.mkdirSync(path.join(dir, "bin"));
   fs.writeFileSync(path.join(dir, "bin", "vec0.dylib"), "extension");

@@ -38,7 +38,7 @@ Phase B, shared helpers
 - [x] B10 Small helpers in `http.js`, `chat-session.js`, `queue-runner.js`
 
 Phase C, structural changes
-- [ ] C1 `NotePrivacyDefaults` class
+- [x] C1 `NotePrivacyDefaults` class
 - [ ] C2 Move display and summary code out of `chat-session.js`
 - [ ] C3 Tool definitions in one dependency-free module
 - [ ] C4 Split `tool-policy.js`

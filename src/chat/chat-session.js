@@ -13,6 +13,7 @@ const { TOOL_POLICY_VALUES, NOTE_PII_ACTIONS, toolPolicyOrAsk } = require("../po
 const { getToolDefinitions } = require("../tools/tools");
 const { parseSlashSkill } = require("../vault/skills");
 const { usesActiveNote, usesVault, toContextMode } = require("./context-mode");
+const { NotePrivacyDefaults } = require("./note-privacy-defaults");
 
 function displayExternalArgs(args) {
   try {
@@ -68,9 +69,10 @@ class ChatSession {
     this.pendingQuestion = null;
     this.pendingPermission = null;
     this.pendingSensitiveContent = null;
-    this.silencedPiiRules = new Map();
-    this.notePiiActions = new Map();
-    this.noteAllowStamps = new Map();
+    this.noteDefaults = new NotePrivacyDefaults(path => this.fileStamp(path));
+    this.notePiiActions = this.noteDefaults.actions;
+    this.silencedPiiRules = this.noteDefaults.silenced;
+    this.noteAllowStamps = this.noteDefaults.stamps;
     this.unredactedDisclosures = new Map();
     this.sessionToolPolicies = new Map();
     this.requestTraces = new WeakMap();
@@ -115,8 +117,7 @@ class ChatSession {
     return {
       queue: this.queue, history: this.history, messages: this.messages, transcript: this.transcript,
       summary: this.summary, dirty: this.dirty, usage: this.usage,
-      notePiiActions: Object.fromEntries([...this.notePiiActions].map(([path, actions]) => [path, Object.fromEntries(actions)])),
-      noteAllowStamps: Object.fromEntries(this.noteAllowStamps),
+      ...this.noteDefaults.toJSON(),
       sessionToolPolicies: Object.fromEntries(this.sessionToolPolicies),
       archive: this.archive ? { path: this.archive.file.path, content: this.archive.content } : null
     };
@@ -144,26 +145,7 @@ class ChatSession {
           };
         }
         this.dirty = !!state.dirty;
-        if (state.notePiiActions && typeof state.notePiiActions === "object") {
-          for (const [path, rules] of Object.entries(state.notePiiActions)) {
-            const actions = new Map();
-            for (const [ruleId, action] of Object.entries(rules || {})) {
-              if (!NOTE_PII_ACTIONS.includes(action)) continue;
-              actions.set(ruleId, action);
-              if (action === "allow") {
-                const silenced = this.silencedPiiRules.get(path) || new Set();
-                silenced.add(ruleId);
-                this.silencedPiiRules.set(path, silenced);
-              }
-            }
-            if (actions.size) this.notePiiActions.set(path, actions);
-          }
-        }
-        if (state.noteAllowStamps && typeof state.noteAllowStamps === "object") {
-          for (const [path, stamp] of Object.entries(state.noteAllowStamps)) {
-            if (typeof stamp === "string") this.noteAllowStamps.set(path, stamp);
-          }
-        }
+        this.noteDefaults.restore(state.notePiiActions, state.noteAllowStamps);
         if (state.sessionToolPolicies && typeof state.sessionToolPolicies === "object") {
           for (const [toolName, policy] of Object.entries(state.sessionToolPolicies)) {
             if (TOOL_POLICY_VALUES.includes(policy)) this.sessionToolPolicies.set(toolName, policy);
@@ -338,20 +320,7 @@ class ChatSession {
     return file?.stat ? `${file.stat.mtime}:${file.stat.size}` : null;
   }
   pruneStaleNoteDefaults() {
-    let changed = false;
-    for (const [path, stamp] of [...this.noteAllowStamps]) {
-      if (this.fileStamp(path) === stamp) continue;
-      this.noteAllowStamps.delete(path);
-      const actions = this.notePiiActions.get(path);
-      if (actions) {
-        for (const [ruleId, action] of [...actions]) {
-          if (action === "allow") actions.delete(ruleId);
-        }
-        if (!actions.size) this.notePiiActions.delete(path);
-      }
-      this.silencedPiiRules.delete(path);
-      changed = true;
-    }
+    const changed = this.noteDefaults.pruneStale();
     if (changed) this.emit();
   }
   recordUnredactedDisclosure(paths, providerOrigin) {
@@ -371,25 +340,7 @@ class ChatSession {
     const applied = [];
     for (const rule of rules || []) {
       for (const path of rule.paths || []) {
-        const actions = this.notePiiActions.get(path) || new Map();
-        actions.set(rule.ruleId, action);
-        this.notePiiActions.set(path, actions);
-        if (action === "allow") {
-          const silenced = this.silencedPiiRules.get(path) || new Set();
-          silenced.add(rule.ruleId);
-          this.silencedPiiRules.set(path, silenced);
-          const stamp = this.fileStamp(path);
-          if (stamp !== null) this.noteAllowStamps.set(path, stamp);
-        } else {
-          const silenced = this.silencedPiiRules.get(path);
-          if (silenced) {
-            silenced.delete(rule.ruleId);
-            if (!silenced.size) {
-              this.silencedPiiRules.delete(path);
-              this.noteAllowStamps.delete(path);
-            }
-          }
-        }
+        this.noteDefaults.set(path, rule.ruleId, action);
         if (!applied.some(item => item.path === path && item.ruleId === rule.ruleId)) {
           applied.push({ kind: "privacy", action, path, ruleId: rule.ruleId, ruleName: rule.name });
         }
@@ -401,19 +352,7 @@ class ChatSession {
     this.exclusive(() => this.persistQuietly());
   }
   resetNotePiiAction(ruleId, path) {
-    const actions = this.notePiiActions.get(path);
-    if (actions) {
-      actions.delete(ruleId);
-      if (!actions.size) this.notePiiActions.delete(path);
-    }
-    const silenced = this.silencedPiiRules.get(path);
-    if (silenced) {
-      silenced.delete(ruleId);
-      if (!silenced.size) {
-        this.silencedPiiRules.delete(path);
-        this.noteAllowStamps.delete(path);
-      }
-    }
+    this.noteDefaults.reset(path, ruleId);
     this.emit();
     this.persistDefaultsQuietly();
   }
@@ -424,25 +363,7 @@ class ChatSession {
       return;
     }
     if (!NOTE_PII_ACTIONS.includes(action)) return;
-    const actions = this.notePiiActions.get(path) || new Map();
-    actions.set(ruleId, action);
-    this.notePiiActions.set(path, actions);
-    if (action === "allow") {
-      const silenced = this.silencedPiiRules.get(path) || new Set();
-      silenced.add(ruleId);
-      this.silencedPiiRules.set(path, silenced);
-      const stamp = this.fileStamp(path);
-      if (stamp !== null) this.noteAllowStamps.set(path, stamp);
-    } else {
-      const silenced = this.silencedPiiRules.get(path);
-      if (silenced) {
-        silenced.delete(ruleId);
-        if (!silenced.size) {
-          this.silencedPiiRules.delete(path);
-          this.noteAllowStamps.delete(path);
-        }
-      }
-    }
+    this.noteDefaults.set(path, ruleId, action);
     this.emit();
     this.persistDefaultsQuietly();
   }
@@ -455,37 +376,19 @@ class ChatSession {
     if (!NOTE_PII_ACTIONS.includes(action)) return;
     const settings = this.plugin?.settings || {};
     const configuredRules = Array.isArray(settings.piiRules) ? settings.piiRules : DEFAULT_PII_RULES;
-    const actions = this.notePiiActions.get(path) || new Map();
-    for (const rule of configuredRules) {
-      if (typeof rule?.id !== "string" || !rule.id) continue;
-      actions.set(rule.id, action);
-    }
-    if (!actions.size) return;
-    this.notePiiActions.set(path, actions);
-    if (action === "allow") {
-      this.silencedPiiRules.set(path, new Set(actions.keys()));
-      const stamp = this.fileStamp(path);
-      if (stamp !== null) this.noteAllowStamps.set(path, stamp);
-    } else {
-      this.silencedPiiRules.delete(path);
-      this.noteAllowStamps.delete(path);
-    }
+    const ruleIds = configuredRules.map(rule => rule?.id);
+    if (!this.noteDefaults.setAll(path, ruleIds, action)) return;
     this.emit();
     this.persistDefaultsQuietly();
   }
   resetNoteDefaultsForPath(path) {
-    if (!this.notePiiActions.has(path) && !this.silencedPiiRules.has(path)) return;
-    this.notePiiActions.delete(path);
-    this.silencedPiiRules.delete(path);
-    this.noteAllowStamps.delete(path);
+    if (!this.noteDefaults.resetPath(path)) return;
     this.emit();
     this.persistDefaultsQuietly();
   }
   resetAllNotePiiActions() {
     if (!this.notePiiActions.size && !this.silencedPiiRules.size) return;
-    this.notePiiActions.clear();
-    this.silencedPiiRules.clear();
-    this.noteAllowStamps.clear();
+    this.noteDefaults.clear();
     this.emit();
     this.persistDefaultsQuietly();
   }
@@ -693,14 +596,7 @@ class ChatSession {
     const pending = this.pendingSensitiveContent;
     if (!pending || pending.destination !== undefined ||
         !pending.rules.some(rule => rule.ruleId === ruleId && rule.paths?.includes(path))) return;
-    const rules = this.silencedPiiRules.get(path) || new Set();
-    rules.add(ruleId);
-    this.silencedPiiRules.set(path, rules);
-    const actions = this.notePiiActions.get(path) || new Map();
-    actions.set(ruleId, "allow");
-    this.notePiiActions.set(path, actions);
-    const stamp = this.fileStamp(path);
-    if (stamp !== null) this.noteAllowStamps.set(path, stamp);
+    this.noteDefaults.set(path, ruleId, "allow");
     this.pendingSensitiveContent = null;
     this.emit();
     pending.resolve({ action: "silence", ruleId, path });
@@ -816,9 +712,7 @@ class ChatSession {
     if (this.busy || this.queue.length || this.storageError) return;
     if (this.dirty) { new Notice("Save the conversation before clearing it."); return; }
     this.history = []; this.messages = []; this.transcript = []; this.summary = ""; this.archive = null; this.results = null;
-    this.silencedPiiRules.clear();
-    this.notePiiActions.clear();
-    this.noteAllowStamps.clear();
+    this.noteDefaults.clear();
     this.unredactedDisclosures.clear();
     this.sessionToolPolicies.clear();
     this.usage = emptyUsage();

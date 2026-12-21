@@ -1,98 +1,15 @@
 #!/usr/bin/env python3
-"""One-time setup for signing the SQLite add-on manifests that releases ship (Python port of generate-addon-key.js).
-
-    python3 scripts/generate-addon-key.py [--force] [--file PATH]
-
-It needs only the Python 3 standard library, so it can run in an isolated container with nothing installed. It writes
-the new public key into src/retrieval/addon-public-key.js (commit it) and prints the private key once on stdout. Store
-that as the ADDON_SIGNING_KEY secret (GitHub: Settings > Secrets and variables > Actions) and keep no other copy. If the
-repository is not checked out where you run this, copy the public key line printed on stderr into that file instead.
-Replacing a key changes which add-ons existing plugin installs trust, so it needs --force once a key is set.
-
-The keys are encoded exactly as Node's crypto expects them: the public key as SPKI DER and the private key as PKCS8
-DER, both base64. The public key is derived with the RFC 8032 reference algorithm for Ed25519.
-"""
 import argparse
 import base64
-import hashlib
 import re
-import secrets
 import sys
 from pathlib import Path
 
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ed25519
+
 KEY_FILE = Path(__file__).resolve().parent.parent / "src" / "retrieval" / "addon-public-key.js"
-
-# DER prefixes for a bare Ed25519 key (RFC 8410): PKCS8 wraps the 32-byte seed, SPKI wraps the 32-byte public key.
-PKCS8_PREFIX = bytes.fromhex("302e020100300506032b657004220420")
-SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
-
-# --- Ed25519 public key derivation, after the reference implementation in RFC 8032 section 6 ---------------------------
-P = 2**255 - 19
-D = -121665 * pow(121666, P - 2, P) % P
-SQRT_M1 = pow(2, (P - 1) // 4, P)
-
-
-def _inverse(value):
-    return pow(value, P - 2, P)
-
-
-def _recover_x(y, sign):
-    if y >= P:
-        return None
-    x2 = (y * y - 1) * _inverse(D * y * y + 1) % P
-    if x2 == 0:
-        return None if sign else 0
-    x = pow(x2, (P + 3) // 8, P)
-    if (x * x - x2) % P != 0:
-        x = x * SQRT_M1 % P
-    if (x * x - x2) % P != 0:
-        return None
-    if (x & 1) != sign:
-        x = P - x
-    return x
-
-
-_GY = 4 * _inverse(5) % P
-_GX = _recover_x(_GY, 0)
-BASE_POINT = (_GX, _GY, 1, _GX * _GY % P)
-IDENTITY = (0, 1, 1, 0)
-
-
-def _add(p1, p2):
-    a = (p1[1] - p1[0]) * (p2[1] - p2[0]) % P
-    b = (p1[1] + p1[0]) * (p2[1] + p2[0]) % P
-    c = 2 * p1[3] * p2[3] * D % P
-    d = 2 * p1[2] * p2[2] % P
-    e, f, g, h = b - a, d - c, d + c, b + a
-    return (e * f % P, g * h % P, f * g % P, e * h % P)
-
-
-def _multiply(scalar, point):
-    result = IDENTITY
-    while scalar > 0:
-        if scalar & 1:
-            result = _add(result, point)
-        point = _add(point, point)
-        scalar >>= 1
-    return result
-
-
-def _compress(point):
-    zinv = _inverse(point[2])
-    x = point[0] * zinv % P
-    y = point[1] * zinv % P
-    return int.to_bytes(y | ((x & 1) << 255), 32, "little")
-
-
-def public_key(seed):
-    """The 32-byte Ed25519 public key for a 32-byte seed."""
-    if len(seed) != 32:
-        raise ValueError("An Ed25519 seed is 32 bytes.")
-    digest = hashlib.sha512(seed).digest()
-    scalar = int.from_bytes(digest[:32], "little")
-    scalar &= (1 << 254) - 8
-    scalar |= 1 << 254
-    return _compress(_multiply(scalar, BASE_POINT))
+EXISTING_KEY_RE = re.compile(r"module\.exports\s*=\s*\{\s*key:\s*['\"]")
 
 
 # --- Key file ---------------------------------------------------------------------------------------------------------
@@ -107,17 +24,37 @@ def key_file_text(public_key_b64):
     )
 
 
+def generate_keypair_b64():
+    """Generates an Ed25519 key pair and returns (public_spki_b64, private_pkcs8_b64)."""
+    private_key = ed25519.Ed25519PrivateKey.generate()
+    public_der = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.DER,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    private_der = private_key.private_bytes(
+        encoding=serialization.Encoding.DER,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    return (
+        base64.b64encode(public_der).decode("ascii"),
+        base64.b64encode(private_der).decode("ascii"),
+    )
+
+
 def generate(file=KEY_FILE, force=False):
     """Creates a key pair, writes the public key into `file`, and returns (public_b64, private_b64)."""
     path = Path(file)
-    if not force and re.search(r'key: "', path.read_text(encoding="utf-8")):
-        raise RuntimeError(
-            "A public key is already set. Pass --force to replace it "
-            "(existing installs will stop trusting add-ons signed with the old key)."
-        )
-    seed = secrets.token_bytes(32)
-    public_b64 = base64.b64encode(SPKI_PREFIX + public_key(seed)).decode("ascii")
-    private_b64 = base64.b64encode(PKCS8_PREFIX + seed).decode("ascii")
+    if not force and path.exists():
+        content = path.read_text(encoding="utf-8")
+        if EXISTING_KEY_RE.search(content):
+            raise RuntimeError(
+                "A public key is already set. Pass --force to replace it "
+                "(existing installs will stop trusting add-ons signed with the old key)."
+            )
+
+    public_b64, private_b64 = generate_keypair_b64()
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(key_file_text(public_b64), encoding="utf-8")
     return public_b64, private_b64
 
@@ -134,8 +71,8 @@ def main(argv=None):
         return 1
     print(f"Public key written to {args.file}: commit it.", file=sys.stderr)
     print(f"(If the repository is elsewhere, set its key to: {public_b64})", file=sys.stderr)
-    print("Store the private key below as the ADDON_SIGNING_KEY repository secret, then clear your terminal.\n", file=sys.stderr)
-    print(private_b64)
+    print("Store the private key below as the ADDON_SIGNING_KEY repository secret, then clear your terminal.", file=sys.stderr)
+    sys.stdout.write(private_b64 + "\n")
     return 0
 
 

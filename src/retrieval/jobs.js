@@ -1,5 +1,5 @@
 const { ItemView } = require("obsidian");
-const { renderSensitiveMatches } = require("../policy/sensitive-matches-view");
+const { renderSensitiveMatches } = require("../settings/sensitive-matches-view");
 
 const JOBS_VIEW_TYPE = "llms-jobs";
 

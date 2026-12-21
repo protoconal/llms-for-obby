@@ -9,7 +9,7 @@
   import { skillCommand } from "../../vault/skills";
   import { SUBPLUGIN_SOURCE } from "../../shared/constants";
   import { usesActiveNote, usesVault } from "../session/context-mode";
-  import { MORE_MATCHES_TEXT } from "../../policy/sensitive-matches-view";
+  import { MORE_MATCHES_TEXT } from "../../settings/sensitive-matches-view";
 
   let { session, app, owner, recommendModel, draft = $bindable(""), attachments = $bindable([]) } = $props();
   const tooltipId = $props.id();

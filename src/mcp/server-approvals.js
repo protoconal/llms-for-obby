@@ -1,5 +1,5 @@
 const { Modal, Setting, Notice } = require("obsidian");
-const { renderSensitiveMatches } = require("../policy/sensitive-matches-view");
+const { renderSensitiveMatches } = require("../settings/sensitive-matches-view");
 
 const APPROVAL_TIMEOUT_MS = 120000;
 const MAX_PENDING_APPROVALS = 16;

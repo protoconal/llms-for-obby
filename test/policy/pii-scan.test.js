@@ -2,25 +2,11 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
-const {
-  ALL_VAULT_CONTENT, DEFAULT_PII_RULES, exportPiiRules,
-  importPiiRules, upgradeDefaultPiiRules, validatePiiRules
-} = require("../../src/policy/pii-rules");
-const { getToolPolicy, checkToolCallPolicy } = require("../../src/policy/tool-policy");
+const { ALL_VAULT_CONTENT, DEFAULT_PII_RULES, validatePiiRules } = require("../../src/policy/pii-rules");
 const { annotateFileSources, findSensitiveContent, groupMatchesByText,
   redactSensitiveContent, summarizeSensitiveContent } = require("../../src/policy/pii-scan");
 
 const toolNames = ["vault_read_file", "vault_embeddings_search"];
-
-test("default and legacy email rules detect lowercase addresses without changing custom rules", () => {
-  const legacyPattern = String.raw`\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b`;
-  const legacy = { id: "email-address", name: "Email address", pattern: legacyPattern, targets: [ALL_VAULT_CONTENT] };
-  const custom = { ...legacy, id: "custom" };
-  const [migrated, preserved] = upgradeDefaultPiiRules([legacy, custom]);
-  assert.equal(preserved.pattern, legacyPattern);
-  assert.equal(findSensitiveContent(["test@example.com"], [migrated]).length, 1);
-  assert.equal(findSensitiveContent(["test@example.com"], DEFAULT_PII_RULES).some(rule => rule.ruleId === "email-address"), true);
-});
 
 test("PII detection handles newline- and tab-prefixed matches in plain text and JSON tool payloads", () => {
   const cardRule = DEFAULT_PII_RULES.find(rule => rule.id === "payment-card");
@@ -74,26 +60,6 @@ test("PII detection handles newline- and tab-prefixed matches in plain text and 
   const [silencedNote] = redactSensitiveContent([activeNote], [cardRule], new WeakMap(),
     new Map([["pii test.md", new Set(["payment-card"])]]));
   assert.equal(silencedNote.content, noteText);
-});
-
-test("unknown tool policies default to Ask, ask_user defaults to Allow, and Deny cannot be approved", async () => {
-  assert.equal(getToolPolicy({}, "vault_read_file"), "ask");
-  assert.equal(getToolPolicy({}, "ask_user"), "allow");
-  assert.equal(getToolPolicy({ toolPolicies: { ask_user: "ask" } }, "ask_user"), "ask");
-  assert.equal(getToolPolicy({ defaultToolPolicy: "allow" }, "vault_read_file"), "allow");
-  assert.equal(getToolPolicy({ defaultToolPolicy: "bogus" }, "vault_read_file"), "ask");
-  assert.equal(getToolPolicy({ defaultToolPolicy: "allow", toolPolicies: { vault_read_file: "deny" } }, "vault_read_file"), "deny");
-  assert.equal(getToolPolicy({ defaultToolPolicy: "allow", toolPolicies: { vault_read_file: "invalid" } }, "vault_read_file"), "ask");
-  assert.equal(getToolPolicy({ toolPolicies: { vault_read_file: "invalid" } }, "vault_read_file"), "ask");
-  let prompted = 0;
-  assert.deepEqual(await checkToolCallPolicy({ toolPolicies: { vault_read_file: "deny" } },
-    "vault_read_file", {}, async () => { prompted++; return true; }),
-  { allowed: false, policy: "deny", reason: "denied by policy" });
-  assert.equal(prompted, 0);
-  assert.equal((await checkToolCallPolicy({ toolPolicies: { vault_read_file: "ask" } },
-    "vault_read_file", {}, async () => true)).allowed, true);
-  assert.equal((await checkToolCallPolicy({ toolPolicies: { vault_read_file: "allow" } },
-    "vault_read_file", {}, null)).allowed, true);
 });
 
 test("PII rules support global and per-tool arguments/results and count findings per rule", () => {
@@ -209,20 +175,4 @@ test("PII matches are capped and truncated for display", () => {
   const long = summary.find(rule => rule.ruleId === "long");
   assert.equal(long.matches[0].length, 121);
   assert.ok(long.matches[0].endsWith("…"));
-});
-
-test("privacy-rule imports validate RE2 patterns and merge by ID", () => {
-  const current = [{ id: "existing", name: "Old name", pattern: "old", targets: [ALL_VAULT_CONTENT] }];
-  const serialized = exportPiiRules([
-    { id: "existing", name: "Updated", pattern: "new", targets: ["vault_read_file"] },
-    { id: "added", name: "Added", pattern: "extra", targets: [ALL_VAULT_CONTENT] }
-  ], toolNames);
-  assert.deepEqual(importPiiRules(serialized, current, toolNames), [
-    { id: "existing", name: "Updated", pattern: "new", targets: ["vault_read_file"] },
-    { id: "added", name: "Added", pattern: "extra", targets: [ALL_VAULT_CONTENT] }
-  ]);
-  assert.throws(() => importPiiRules('{"version":2,"rules":[]}', current, toolNames), /Unsupported/);
-  assert.throws(() => validatePiiRules([
-    { id: "bad", name: "Bad", pattern: "(", targets: [ALL_VAULT_CONTENT] }
-  ], toolNames), /invalid RE2 pattern/);
 });

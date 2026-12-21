@@ -6,9 +6,8 @@
 - [Development](development.md)
 - [Privacy and limitations](privacy.md)
 - [MCP and tool extension implementation plan](mcp-implementation-plan.md)
-- [Refactor plan: duplication and legibility](refactor-plan.md)
-- [Change the signature of `plugin.answer()`](change_answer_signature.md)
-- [Clean-up plan: file layout](clean_up_plan.md)
+- [Remaining refactor decisions](refactor-plan.md)
+- [Remaining file-layout cleanup](clean_up_plan.md)
 - [Security review summary](SECURITY-REVIEW.md)
 
 ## Documentation conventions

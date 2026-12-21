@@ -22,7 +22,7 @@ The source modules are in `src/`. `npm run build` runs esbuild with Svelte for t
 - `src/tools/` contains the tool catalog (`tool-catalog.js`), registry, definitions and vault tool handlers; `src/policy/pii-rules.js` owns rule schemas and imports/exports, `src/policy/pii-scan.js` owns privacy matching and redaction, and `src/policy/tool-policy.js` owns tool permissions.
 - `src/retrieval/` contains indexing, jobs and vector-store adapters. `src/models/` contains provider requests, limits and embeddings; the plugin shares one `CatalogCache` so the OpenRouter model catalog is fetched at most once an hour.
 - `src/settings/` owns the settings UI (including the MCP, privacy, provider and local-server panels) and defaults; `src/vault/` contains shared note search, archive-path filtering and skills.
-- `src/shared/` holds code used across areas: `constants.js` (shared limits), `diagnostics.js`, `json.js`, `plugin-paths.js`, `snapshot-file.js` (the two-slot JSON snapshot store used by chat state) and `types.js` (JSDoc typedefs for chunks, stores, jobs and the `answer()` request and hooks).
+- Root utility modules such as `src/constants.js`, `src/diagnostics.js`, `src/json.js`, `src/plugin-paths.js`, `src/snapshot-file.js` and `src/types.js` hold shared limits, diagnostics, JSON helpers, plugin paths, snapshot storage and JSDoc types.
 
 Tests in `test/` follow the same responsibility folders, with `test/integration/` for release integration. They share an `obsidian` mock and an in-memory vault through `test-support/` (kept outside `test/` so the test runner does not execute it).
 
@@ -57,6 +57,11 @@ const unregister = host.registerToolProvider({
 });
 this.register(unregister);
 ```
+
+A complete loadable example is in
+[examples/subplugin-example](../examples/subplugin-example/README.md). It
+registers a read-only `describe_note` tool and unregisters it with the plugin
+lifecycle.
 
 Provider IDs and tool names should remain stable across releases. Model-facing
 tool names are generated in a separate namespace; do not depend on those
@@ -97,7 +102,7 @@ SQLite integration tests use the real database and sqlite-vec binary. Obsidian a
 
 `test/models/openrouter.live.js` calls OpenRouter chat and embeddings with tiny token caps. It is skipped without `OPENROUTER_API_KEY`.
 
-CI passes the `openrouter_sk` repository secret in `.github/workflows/test.yml` for pushes, pull requests and a weekly run. Override models with:
+CI passes the `openrouter_sk` repository secret to the live-test job in `.github/workflows/test.yml` for pushes and the weekly schedule. The live test is skipped for pull requests. Override models with:
 
 - `OPENROUTER_CHAT_MODEL`
 - `OPENROUTER_EMBEDDING_MODEL`

@@ -29,7 +29,7 @@
     "@eslint/js": "^10.0.1",
     "esbuild": "0.28.2",
     "esbuild-svelte": "^0.9.5",
-    "eslint": "^9.39.5",
+    "eslint": "^10.17.0",
     "globals": "^17.15.0",
     "playwright-core": "1.58.0",
     "svelte": "^5.57.3"

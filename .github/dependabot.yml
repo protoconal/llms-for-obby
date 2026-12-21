@@ -20,3 +20,9 @@ updates:
     # Check for updates once a week
     schedule:
       interval: "weekly"
+
+  # Keep GitHub Actions up to date
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"

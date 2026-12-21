@@ -131,20 +131,17 @@ async function fullContextSmoke(page) {
   await page.getByRole("button", { name: "Conversation actions" }).click();
   await page.getByRole("menuitem", { name: /Export full context/ }).click();
   const modalPages = await Promise.all(page.context().pages().map(async candidate =>
-    await candidate.getByLabel("Archive password", { exact: true }).count() ? candidate : null));
+    await candidate.locator(".modal").getByRole("button", { name: "Export", exact: true }).count() ? candidate : null));
   const modalPage = modalPages.find(Boolean);
-  assert.ok(modalPage, "Archive password dialog was not opened");
-  await modalPage.getByLabel("Archive password", { exact: true }).fill("synthetic-test-password", { timeout: 5000 });
-  await modalPage.getByLabel("Confirm archive password").fill("synthetic-test-password");
+  assert.ok(modalPage, "Export dialog was not opened");
   await modalPage.locator(".modal").getByRole("button", { name: "Export", exact: true }).click();
-  await page.waitForFunction(() => globalThis.app.vault.getFiles().some(file => file.extension === "7z"));
-  const archivePath = await page.evaluate(() => globalThis.app.vault.getFiles().find(file => file.extension === "7z").path);
+  await page.waitForFunction(() => globalThis.app.vault.getFiles().some(file => file.extension === "zip"));
+  const archivePath = await page.evaluate(() => globalThis.app.vault.getFiles().find(file => file.extension === "zip").path);
   const archiveBytes = await readFile(path.join(vault, archivePath));
-  assert.equal(archiveBytes.includes(Buffer.from("Synthetic private context")), false);
+  assert.equal(archiveBytes.subarray(0, 2).toString(), "PK");
   await page.getByRole("button", { name: "Conversation actions" }).click();
   await page.getByRole("menuitem", { name: /Import full context/ }).click();
-  await modalPage.getByLabel("Encrypted 7z archive").setInputFiles(path.join(vault, archivePath));
-  await modalPage.getByLabel("Archive password", { exact: true }).fill("synthetic-test-password");
+  await modalPage.getByLabel("Full-context zip archive").setInputFiles(path.join(vault, archivePath));
   await modalPage.locator(".modal").getByRole("button", { name: "Import", exact: true }).click();
   await page.waitForFunction(() => {
     const manager = globalThis.app.plugins.plugins["llms-for-obsidian"].chatManager;
@@ -158,8 +155,7 @@ async function fullContextSmoke(page) {
 async function main() {
   await mkdir(plugin, { recursive: true });
   await mkdir(path.join(config, "obsidian"), { recursive: true });
-  for (const file of ["main.js", "re2.wasm", "7z-7zz.umd.js", "7z-7zz.wasm", "7z-License.txt", "7z-unRarLicense.txt",
-    "manifest.json", "styles.css"]) await copyFile(path.join(root, file), path.join(plugin, file));
+  for (const file of ["main.js", "re2.wasm", "manifest.json", "styles.css"]) await copyFile(path.join(root, file), path.join(plugin, file));
   await writeFile(path.join(vault, ".obsidian", "community-plugins.json"), JSON.stringify(["llms-for-obsidian"]));
   await writeFile(path.join(config, "obsidian", "obsidian.json"), JSON.stringify({
     vaults: { e2e: { path: vault, ts: Date.now(), open: true } }

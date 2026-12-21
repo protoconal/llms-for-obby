@@ -286,9 +286,9 @@
           <button role="menuitem" disabled={state.busy || state.queue.length || state.loading || state.storageError || !state.hasMessages} onclick={() => menu(() => session.saveCopy())}>Save as new copy</button>
           <button role="menuitem" disabled={state.busy || state.queue.length || state.loading || state.storageError || !state.hasMessages} onclick={() => menu(() => session.exportMarkdown())}>Export chat to Markdown</button>
           <button role="menuitem" disabled={archiveWorking || state.busy || state.loading || state.storageError}
-            onclick={() => menu(() => fullContext(onFullExport))}>Export full context (encrypted 7z)…</button>
+            onclick={() => menu(() => fullContext(onFullExport))}>Export full context (zip)…</button>
           <button role="menuitem" disabled={archiveWorking || state.loading}
-            onclick={() => menu(() => fullContext(onFullImport))}>Import full context (encrypted 7z)…</button>
+            onclick={() => menu(() => fullContext(onFullImport))}>Import full context (zip)…</button>
           <button role="menuitem" disabled={branching || state.busy || state.queue.length || state.loading || state.storageError || state.dirty || !state.hasMessages}
             onclick={() => menu(() => branch())}>Branch conversation</button>
           <button role="menuitem" disabled={state.busy || state.queue.length || state.loading || state.storageError} onclick={() => menu(() => session.restore())}>Restore archive…</button>

@@ -45,16 +45,16 @@
   async function exportContext(session, name) {
     const choice = await promptFullContext(app, "export", session.fullContextGap);
     if (!choice) return;
-    const file = await exportFullContext(session, name, choice.password);
-    new Notice(`Encrypted chat context exported to ${file.path}`);
+    const file = await exportFullContext(session, name);
+    new Notice(`Chat context exported to ${file.path}`);
   }
 
   async function importContext() {
     const choice = await promptFullContext(app, "import");
     if (!choice) return;
     if (choice.file.size > 64 * 1024 * 1024) throw new Error("Archive exceeds the 64 MiB limit.");
-    await importFullContext(manager, owner.plugin, new Uint8Array(await choice.file.arrayBuffer()), choice.password);
-    new Notice("Encrypted chat context imported as a new chat.");
+    await importFullContext(manager, owner.plugin, new Uint8Array(await choice.file.arrayBuffer()));
+    new Notice("Chat context imported as a new chat.");
   }
 </script>
 

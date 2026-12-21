@@ -1,20 +1,19 @@
 const { ARCHIVE_FOLDER } = require("../../vault/archive-path");
 const { uniquePath } = require("../../vault/unique-path");
 const { ATTACHMENT_FOLDER } = require("./chat-attachments");
-const { createEncryptedArchive, readEncryptedArchive } = require("./full-context-7z");
+const { createArchive, readArchive } = require("./full-context-zip");
 const { fullContextData, parseFullContext } = require("./full-context-data");
-const { sevenZipLoader } = require("./seven-zip-loader");
 
-async function exportFullContext(session, name, password) {
+async function exportFullContext(session, name) {
   if (session.loading || session.busy || session.processing || session.storageError) {
     throw new Error("Wait for the chat to finish before exporting.");
   }
   const vault = session.plugin.app.vault;
   const data = fullContextData(session, name);
-  const bytes = await createEncryptedArchive(data, password, sevenZipLoader(vault, session.plugin.manifest.id));
+  const bytes = createArchive(data);
   if (!vault.getAbstractFileByPath(ARCHIVE_FOLDER)) await vault.createFolder(ARCHIVE_FOLDER);
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const path = uniquePath(vault, `${ARCHIVE_FOLDER}/${stamp}-full-context`, "7z");
+  const path = uniquePath(vault, `${ARCHIVE_FOLDER}/${stamp}-full-context`, "zip");
   return vault.createBinary(path, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
 }
 
@@ -35,9 +34,9 @@ function attachmentSnapshots(events) {
   return files;
 }
 
-async function importFullContext(manager, plugin, bytes, password) {
+async function importFullContext(manager, plugin, bytes) {
   const vault = plugin.app.vault;
-  const raw = await readEncryptedArchive(bytes, password, sevenZipLoader(vault, plugin.manifest.id));
+  const raw = readArchive(bytes);
   const data = parseFullContext(raw);
   const files = attachmentSnapshots(data.events);
   for (const [path, content] of files) {

@@ -36,6 +36,3 @@ await esbuild.build({
 });
 
 copyFileSync("node_modules/re2-wasm/build/wasm/re2.wasm", "re2.wasm");
-for (const file of ["7zz.umd.js", "7zz.wasm", "License.txt", "unRarLicense.txt"]) {
-  copyFileSync(`node_modules/7z-wasm/${file}`, `7z-${file}`);
-}

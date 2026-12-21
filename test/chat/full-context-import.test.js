@@ -1,17 +1,14 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const SevenZip = require("7z-wasm");
+const { unzipSync, strFromU8 } = require("fflate");
 const { createObsidianMock, requireWithMocks } = require("../../test-support/obsidian-mock");
 
 const obsidian = createObsidianMock();
-const load = print => SevenZip({ noInitialRun: true, print: print || (() => {}), printErr: print || (() => {}) });
-const { exportFullContext, importFullContext } = requireWithMocks("src/chat/session/full-context-service", {
-  obsidian, "seven-zip-loader": { sevenZipLoader: () => load }
-});
+const { exportFullContext, importFullContext } = requireWithMocks("src/chat/session/full-context-service", { obsidian });
 const { ChatSession } = requireWithMocks("src/chat/session/chat-session", { obsidian });
 const { ChatSessionManager } = requireWithMocks("src/chat/session/chat-session-manager", { obsidian });
 const { fullContextData } = require("../../src/chat/session/full-context-data");
-const { createEncryptedArchive } = require("../../src/chat/session/full-context-7z");
+const { createArchive } = require("../../src/chat/session/full-context-zip");
 
 function setup() {
   const snapshots = new Map();
@@ -34,7 +31,7 @@ function setup() {
       return file;
     },
     createBinary: async (path, content) => {
-      const file = { path, extension: "7z", content: new Uint8Array(content) };
+      const file = { path, extension: "zip", content: new Uint8Array(content) };
       files.set(path, file);
       return file;
     },
@@ -46,7 +43,7 @@ function setup() {
   return { manager: new ChatSessionManager(vault, "llms", create), plugin, files, snapshots, create };
 }
 
-test("encrypted full-context export imports as a new chat without granting permissions", async () => {
+test("full-context zip export imports as a new chat without granting permissions", async () => {
   const { manager, plugin, files, snapshots, create } = setup();
   await manager.ready;
   const original = manager.current;
@@ -65,11 +62,12 @@ test("encrypted full-context export imports as a new chat without granting permi
     { type: "request", payload: { messages: [{ role: "system", content: "private trace" }] } },
     { type: "attachment", path: "LLM Chat Attachments/test.md", content: "attachment snapshot" }
   );
-  const archive = await exportFullContext(original, "Test chat", "correct-password");
-  assert.equal(Buffer.from(archive.content).includes(Buffer.from("private trace")), false);
-  await assert.rejects(importFullContext(manager, plugin, archive.content, "wrong-password"), /password|integrity/i);
+  const archive = await exportFullContext(original, "Test chat");
+  assert.match(archive.path, /\.zip$/);
+  assert.match(strFromU8(unzipSync(archive.content)["context.json"]), /private trace/);
+  await assert.rejects(importFullContext(manager, plugin, new Uint8Array([1, 2, 3])), /valid zip/);
   assert.equal(manager.items.length, 1);
-  await importFullContext(manager, plugin, archive.content, "correct-password");
+  await importFullContext(manager, plugin, archive.content);
   const imported = manager.current;
   assert.notEqual(imported, original);
   assert.deepEqual(imported.messages, original.messages);
@@ -94,9 +92,9 @@ test("import rejects conflicting attachments without changing chats or files", a
   const session = manager.current;
   await session.ready;
   session.fullContextEvents.push({ type: "attachment", path: "LLM Chat Attachments/test.md", content: "original" });
-  const archive = await exportFullContext(session, "Test", "correct-password");
+  const archive = await exportFullContext(session, "Test");
   files.set("LLM Chat Attachments/test.md", { path: "LLM Chat Attachments/test.md", extension: "md", content: "changed" });
-  await assert.rejects(importFullContext(manager, plugin, archive.content, "correct-password"), /conflicts/i);
+  await assert.rejects(importFullContext(manager, plugin, archive.content), /conflicts/i);
   assert.equal(manager.items.length, 1);
   assert.equal(files.get("LLM Chat Attachments/test.md").content, "changed");
 });
@@ -108,9 +106,9 @@ test("imports version-1 archives created before selection and decision history w
   const data = fullContextData(manager.current, "Older archive");
   delete data.selection;
   delete data.priorDecisions;
-  const archive = await createEncryptedArchive(data, "correct-password", () => load());
+  const archive = await createArchive(data);
 
-  await importFullContext(manager, plugin, archive, "correct-password");
+  await importFullContext(manager, plugin, archive);
   assert.equal(manager.current.contextMode, "active");
   assert.deepEqual(manager.current.fullContextPriorDecisions, [data.decisions]);
 });

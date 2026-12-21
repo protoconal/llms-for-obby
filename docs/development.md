@@ -11,7 +11,7 @@ npm test
 
 Use Node.js 18.17 or newer, an extension-enabled `sqlite3` CLI, Poppler (`pdftotext` and `pdftoppm`) and Tesseract with English language data on `PATH`. The latter tools are required for PDF/image extraction tests.
 
-The source modules are in `src/`. `npm run build` runs esbuild with Svelte for the chat and settings panels and generates the git-ignored `main.js`, `re2.wasm`, and `7z-*` runtime and license files. They must sit together in the plugin folder; the build rewrites re2-wasm so it looks there instead of in Obsidian's own `electron.asar` folder, and fails if the package text it patches changes. `npm test` rebuilds the plugin before running the Node test suite. The 7-Zip runtime is distributed under LGPL and the unRAR restriction; its accompanying license files apply.
+The source modules are in `src/`. `npm run build` runs esbuild with Svelte for the chat and settings panels and generates the git-ignored `main.js` and `re2.wasm`. They must sit together in the plugin folder; the build rewrites re2-wasm so it looks there instead of in Obsidian's own `electron.asar` folder, and fails if the package text it patches changes. `npm test` rebuilds the plugin before running the Node test suite.
 
 `npm run lint` runs ESLint over the sources, tests and scripts. Empty `catch` blocks must carry a comment explaining why the error is safe to ignore.
 
@@ -88,6 +88,12 @@ per-call guard, not a security boundary against malicious code.
 The reusable [test vault](../test/fixtures/vault/) contains public-domain book imports and synthetic PII notes. Privacy tests scan these fixtures without network access. `npm run test:setup` copies the vault into `.e2e/vault` without overwriting existing fixture files; see [fixture sources](../test/fixtures/README.md) for attribution and licensing. If an optional `test-data/` directory is supplied, EPUBs in it are copied and converted separately.
 
 SQLite integration tests use the real database and sqlite-vec binary. Obsidian and HTTP services are mocked. Run a manual smoke test in Obsidian with the selected storage backend and model services.
+
+## Fuzzing and security scanning
+
+`test/fuzz/` holds property-based tests ([fast-check](https://fast-check.dev/)) for code that handles untrusted input: vault and skill path validation, MCP schema compilation, privacy-rule patterns and scanning, note search, and full-context zip archive import. They run with `npm test`; `npm run test:fuzz` runs only them. Set `FUZZ_RUNS` to search more deeply (the weekly CI `fuzz` job uses 20000) and `FUZZ_SEED` to replay the seed reported by a failing run. Helpers are in `test-support/fuzz.js`. Add a deterministic regression test next to the module's existing tests when a fuzz run finds a bug.
+
+CI also runs CodeQL (`codeql.yml`), `npm audit --omit=dev --audit-level=high` (`test.yml`) and dependency review on pull requests (`dependency-review.yml`). Dependabot updates npm packages, Docker and GitHub Actions. Report vulnerabilities as described in [SECURITY.md](../SECURITY.md).
 
 ## Manual smoke test
 

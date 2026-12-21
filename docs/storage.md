@@ -25,7 +25,7 @@ SQLite needs the SQLite command-line executable and the pinned sqlite-vec 0.1.9 
 1. Install a trusted `sqlite3` CLI with JSON output and loadable extension support (SQLite 3.33 or later), available on the PATH inherited by Obsidian.
 2. On macOS, use an extension-enabled SQLite build if the system build disables extension loading.
 3. On Windows, install a matching-architecture SQLite CLI and ensure it is on Obsidian's PATH. Restart Obsidian after changing PATH.
-4. Copy `package.json` and `package-lock.json` into `<vault>/.obsidian/plugins/llms-for-obsidian/` alongside `main.js`, `re2.wasm`, the generated `7z-*` files and `manifest.json`, then run `npm ci --omit=dev` from that directory.
+4. Copy `package.json` and `package-lock.json` into `<vault>/.obsidian/plugins/llms-for-obsidian/` alongside `main.js`, `re2.wasm` and `manifest.json`, then run `npm ci --omit=dev` from that directory.
 
 Alternatively, download a platform release zip that includes the pinned sqlite-vec 0.1.9 packages and unzip it into `<vault>/.obsidian/plugins/`.
 

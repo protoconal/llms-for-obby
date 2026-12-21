@@ -45,7 +45,7 @@ async function processQueue(session) {
             skill: job.skill,
             activeNotePath: job.activeNotePath,
             attachmentPaths: job.attachments || [],
-            onSearch: tools ? query => { session.toolActivity = `Searching vault: ${query}`; session.emit(); } : null,
+            onSearch: tools ? activity => { session.toolActivity = activity; session.emit(); } : null,
             askUser: tools ? question => session.askQuestion(question, interactions) : null,
             requestToolPermission: tools ? query => session.requestSearchPermission(query) : null,
             requestExternalToolPermission: tools ? request => session.requestExternalToolPermission(request) : null,

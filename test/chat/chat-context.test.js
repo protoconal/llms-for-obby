@@ -356,7 +356,7 @@ test("combined context sends the active note first and allows follow-up vault se
   assert.equal(await plugin.answer("initial", {
     contextMode: "both", onSearch: query => activity.push(query), requestToolPermission: async () => true }), "answer");
   assert.deepEqual(queries, ["initial", "follow-up"]);
-  assert.deepEqual(activity, ["follow-up"]);
+  assert.deepEqual(activity, ["Searching vault: follow-up"]);
   const first = JSON.parse(h.requests[0].body);
   assert.ok(first.messages.findIndex(m => m.content?.includes("focused text")) <
     first.messages.findIndex(m => m.content?.includes("excerpt initial")));

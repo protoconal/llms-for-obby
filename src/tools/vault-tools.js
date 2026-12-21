@@ -42,7 +42,7 @@ function vaultTools({ vault, knowledge, attachmentPaths, onSearch, requestToolPe
   if (!requestToolPermission) return {};
   return {
     ...(knowledge && { searchVault: async query => {
-      if (onSearch) onSearch(query);
+      if (onSearch) onSearch(`Searching vault: ${query}`);
       const sources = [];
       const content = contextMessage(await knowledge.search(query), sources);
       return includeSourceMetadata ? { content, sources } : content;

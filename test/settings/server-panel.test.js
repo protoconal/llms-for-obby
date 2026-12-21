@@ -33,7 +33,7 @@ class Setting {
 }
 Setting.instances = [];
 class Notice {}
-const { serverPanel } = requireWithMocks("src/mcp/server-panel", { obsidian: { Setting, Notice } });
+const { serverPanel } = requireWithMocks("src/settings/server-panel", { obsidian: { Setting, Notice } });
 const el = { createDiv() {} };
 const find = name => Setting.instances.find(setting => setting.name === name);
 

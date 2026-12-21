@@ -1,4 +1,4 @@
-const { TOOL_DEFINITIONS, toolByName } = require("../tools/tools");
+const { TOOL_DEFINITIONS, toolByName } = require("../tools/tool-catalog");
 const { contextMessage, vaultTools } = require("../tools/vault-tools");
 const { findSensitiveContent, summarizeSensitiveContent } = require("../policy/pii-scan");
 const { validatePiiRules } = require("../policy/pii-rules");

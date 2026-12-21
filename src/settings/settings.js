@@ -1,13 +1,13 @@
 const { PluginSettingTab, Setting, Notice } = require("obsidian");
 const { ModelClient } = require("../models/client");
-const { getToolDefinitions } = require("../tools/tools");
+const { getToolDefinitions } = require("../tools/tool-catalog");
 const { DEFAULTS, parsePositiveNumber } = require("./settings-schema");
 const { getToolPolicy } = require("../policy/tool-policy");
 const { toolPolicyOrAsk } = require("../policy/policy-values");
 const { mount, unmount } = require("svelte");
 const StoragePanel = require("./StoragePanel.svelte").default;
 const { providersTab, modelSelector } = require("./providers-panel");
-const { serverPanel } = require("../mcp/server-panel");
+const { serverPanel } = require("./server-panel");
 const { mcpClientPanel } = require("./mcp-panel");
 const { privacyPanel } = require("./privacy-panel");
 const { saveSetting } = require("./save-setting");

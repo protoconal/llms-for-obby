@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { createObsidianMock, requireWithMocks } = require("../../test-support/obsidian-mock");
 
 const mocks = { obsidian: createObsidianMock() };
-const { availableTools, toolByName, getToolDefinitions, chatInputEstimate } = requireWithMocks("src/tools/tools", mocks);
+const { availableTools, toolByName, getToolDefinitions, chatInputEstimate } = requireWithMocks("src/tools/tool-catalog", mocks);
 const { ToolRegistry } = require("../../src/tools/registry");
 const { DEFAULTS, parsePositiveNumber } = requireWithMocks("src/settings/settings-schema", mocks);
 const { CollectionMismatchError, signatureOf, describeEmbedding } = requireWithMocks("src/retrieval/collection-signature", mocks);

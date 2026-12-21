@@ -66,6 +66,10 @@ This credential is not OAuth and cannot identify individual local clients.
 
 The chat panel has independent **Active note** and **Vault embeddings** toggles. Active note is enabled by default. Active note sends the entire current Markdown note to the chat endpoint. Vault embeddings performs an automatic retrieval search.
 
+![Chat panel showing default tool actions and session-specific policies](images/chat-controls.png)
+
+*Example using fictional note content and an illustrative chat response.*
+
 When both are enabled, both are sent and the model is instructed to prioritize the active note. Large notes may exceed the model's context limit. With no note open, Active note has nothing to send and the message goes out without it. A non-Markdown file or an archive-folder note cannot be used as active-note context, and the message is rejected. Toggle changes affect subsequent messages, not jobs already queued.
 
 The model has separate read-only tools for semantic **vault embeddings search**, filename lookup, directory listing (`vault_list_files`), literal text search, and bounded Markdown reads. Filename lookup returns up to 50 paths; directory listing returns files and folders (with trailing `/` on folders) in the requested directory, optionally recursively, up to 200 entries; literal text search returns up to 50 paths with short excerpts. It uses the same case-insensitive text matching as **Search vault text**, not embeddings or Obsidian's advanced search operators. File reads return up to 4,000 characters at a time and can continue from the returned offset. Archive-folder notes are excluded.

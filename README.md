@@ -7,6 +7,10 @@
 
 A local-first Obsidian plugin for chat, retrieval-augmented search and wiki page generation. It does not download or run models inside Obsidian. The plugin includes a built-in local vector index; ChromaDB and SQLite are optional advanced backends. **Obsidian desktop 1.11.4 or later is required.**
 
+![A sample note and an illustrative chat in LLMs for Vaults](docs/images/chat-example.png)
+
+*Example using fictional note content and an illustrative response.*
+
 ## Features
 
 - Chat with local Ollama models or remote OpenAI-compatible providers.

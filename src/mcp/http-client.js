@@ -205,7 +205,7 @@ class McpHttpClient {
       this.#state = "closed";
       this.#tools = undefined;
       try { this.#onClose?.(); }
-      catch { console.error("[LLMs for Obby] MCP close callback failed."); }
+      catch { console.error("[LLMs for Vaults] MCP close callback failed."); }
     };
     this.#client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
       this.#generation++;
@@ -320,9 +320,9 @@ class McpHttpClient {
   }
 
   #reportError(error) {
-    if (!this.#onError) return console.error(`[LLMs for Obby] ${error.message}.`);
+    if (!this.#onError) return console.error(`[LLMs for Vaults] ${error.message}.`);
     try { this.#onError(error); }
-    catch { console.error("[LLMs for Obby] MCP error callback failed."); }
+    catch { console.error("[LLMs for Vaults] MCP error callback failed."); }
   }
 
   #failResponseLimit(error) {
@@ -331,7 +331,7 @@ class McpHttpClient {
     this.#state = "closed";
     this.#tools = undefined;
     this.#closing = this.#client.close().catch(() => { throw failure("CLEANUP", "MCP connection cleanup failed"); });
-    this.#closing.catch(() => console.error("[LLMs for Obby] MCP connection cleanup failed."));
+    this.#closing.catch(() => console.error("[LLMs for Vaults] MCP connection cleanup failed."));
     this.#reportError(error);
   }
 }

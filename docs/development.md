@@ -52,7 +52,7 @@ identities, JSON Schema input definitions and handlers:
 ```js
 const host = this.app.plugins.plugins["llms-for-vaults"];
 if (!host || typeof host.registerToolProvider !== "function") {
-  throw new Error("LLMs for Obby tool API is unavailable");
+  throw new Error("LLMs for Vaults tool API is unavailable");
 }
 
 const unregister = host.registerToolProvider({

@@ -254,7 +254,7 @@ test("surfaces sanitized session shutdown errors and still stops listening", asy
     StreamableHTTPServerTransport.prototype.close = originalClose;
     console.error = originalError;
   }
-  assert.deepEqual(logged, ["[LLMs for Obby] Local MCP session shutdown failed."]);
+  assert.deepEqual(logged, ["[LLMs for Vaults] Local MCP session shutdown failed."]);
   await assert.rejects(fetch(started.url));
   await client.close();
 });

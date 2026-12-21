@@ -44,7 +44,7 @@ class LLMSettings extends PluginSettingTab {
     this.hide();
     el.empty();
     el.addClass("llms-settings");
-    el.createEl("h2", { text: "LLMs for Obby" });
+    el.createEl("h2", { text: "LLMs for Vaults" });
     const nav = el.createDiv({ cls: "llms-tabs", attr: { role: "tablist" } });
     const body = el.createDiv({ cls: "llms-tab-body" });
     for (const [id, label] of TABS) {

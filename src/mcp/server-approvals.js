@@ -72,7 +72,7 @@ class ServerApprovals {
       } catch (error) {
         clearTimeout(timer);
         this.pending.delete(modal);
-        console.error("[LLMs for Obby] Local MCP approval could not be displayed:", error.message);
+        console.error("[LLMs for Vaults] Local MCP approval could not be displayed:", error.message);
         new Notice("Local MCP approval could not be displayed; the request was denied.");
         resolve(false);
       }

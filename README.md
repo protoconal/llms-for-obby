@@ -1,4 +1,4 @@
-# LLMs for Obby
+# LLMs for Vaults
 
 [![Tests](https://github.com/protoconal/llms-for-vaults/actions/workflows/test.yml/badge.svg)](https://github.com/protoconal/llms-for-vaults/actions/workflows/test.yml)
 [![Latest release](https://img.shields.io/github/v/release/protoconal/llms-for-vaults)](https://github.com/protoconal/llms-for-vaults/releases/latest)
@@ -26,8 +26,8 @@ A local-first Obsidian plugin for chat, retrieval-augmented search and wiki page
    ```
 
    Ollama must be running on the same device as Obsidian, or use a compatible provider and configure its endpoint in the plugin settings.
-2. Install **LLMs for Obby** from **Settings → Community plugins → Browse**. To install manually instead, download the zip for your platform from [Releases](https://github.com/protoconal/llms-for-vaults/releases/latest) and extract it into `<vault>/.obsidian/plugins/`; confirm `<vault>/.obsidian/plugins/llms-for-vaults/manifest.json` exists. The platform zip also carries the optional SQLite add-on. A source build needs only `main.js`, `manifest.json` and `styles.css` in that folder: run `npm ci && npm run build`.
-3. In Obsidian, enable **LLMs for Obby** under **Settings → Community plugins**.
+2. Install **LLMs for Vaults** from **Settings → Community plugins → Browse**. To install manually instead, download the zip for your platform from [Releases](https://github.com/protoconal/llms-for-vaults/releases/latest) and extract it into `<vault>/.obsidian/plugins/`; confirm `<vault>/.obsidian/plugins/llms-for-vaults/manifest.json` exists. The platform zip also carries the optional SQLite add-on. A source build needs only `main.js`, `manifest.json` and `styles.css` in that folder: run `npm ci && npm run build`.
+3. In Obsidian, enable **LLMs for Vaults** under **Settings → Community plugins**.
 4. In plugin settings, set the chat and embedding models to `llama3.2` and `nomic-embed-text`. The built-in vector store needs no additional service.
 5. Run **Index vault for retrieval** from the command palette, then open **LLM Chat** from the ribbon or command palette.
 

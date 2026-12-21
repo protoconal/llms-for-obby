@@ -105,11 +105,11 @@ module.exports = class LLMPlugin extends Plugin {
     sqliteManager.stopAll();
     if (this.indexJobs) this.indexJobs.cancelApprovals();
     if (this.localMcpServer) this.localMcpServer.close().catch(error => {
-      console.error("[LLMs for Obby] Local MCP shutdown failed:", error.message);
+      console.error("[LLMs for Vaults] Local MCP shutdown failed:", error.message);
       new Notice("The local MCP server could not be shut down cleanly.");
     });
     if (this.mcpConnections) this.mcpConnections.close().catch(error => {
-      console.error("[LLMs for Obby] MCP shutdown failed:", error.message);
+      console.error("[LLMs for Vaults] MCP shutdown failed:", error.message);
       new Notice("MCP connections could not be closed.");
     });
   }

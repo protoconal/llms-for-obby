@@ -1,7 +1,7 @@
 # Example Obsidian subplugin
 
 This is a minimal loadable example of a trusted in-process tool provider for
-LLMs for Obby.
+LLMs for Vaults.
 
 It registers one provider:
 
@@ -13,7 +13,7 @@ It registers one provider:
 
 Copy this directory into
 `<vault>/.obsidian/plugins/llms-for-vaults-example/`, enable
-**LLMs for Obby Tool Example** in Obsidian community plugin settings, and
+**LLMs for Vaults Tool Example** in Obsidian community plugin settings, and
 enable the LLM plugin as well.
 
 ## Use

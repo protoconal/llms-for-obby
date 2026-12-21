@@ -289,6 +289,9 @@
     flex-direction: column;
     gap: 10px;
   }
+  .drawer-body > :global(*) {
+    flex-shrink: 0;
+  }
 
   .overview-card {
     display: flex;

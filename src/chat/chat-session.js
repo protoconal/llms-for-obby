@@ -9,6 +9,7 @@ const { processQueue } = require("./queue-runner");
 const { applyModelSelection } = require("../settings/model-providers");
 const { DEFAULT_PII_RULES, TOOL_POLICY_VALUES, getToolPolicy } = require("../policy/tool-policy");
 const { getToolDefinitions } = require("../tools/tools");
+const { parseSlashSkill } = require("../vault/skills");
 
 const EXTERNAL_ARGS_BYTE_LIMIT = 8192;
 
@@ -939,14 +940,25 @@ class ChatSession {
     }
     if (typeof question !== "string" || (!question.trim() && !attachments.length)) return false;
     if (question.length > MESSAGE_LIMIT) { new Notice(`Messages are limited to ${MESSAGE_LIMIT} characters.`); return false; }
-    const contextMode = attachments.length
+    const slash = parseSlashSkill(question, this.skills);
+    const skill = slash ? slash.skill : (this.skills.find(s => s.id === this.skillId) || null);
+    let contextMode = attachments.length
       ? (this.contextMode === "active" || this.contextMode === "both" ? "both" : "retrieval")
       : this.contextMode;
-    const skill = this.skills.find(s => s.id === this.skillId) || null;
+    if (slash) {
+      if (skill.context === "active" && contextMode !== "active" && contextMode !== "both") {
+        contextMode = contextMode === "retrieval" ? "both" : "active";
+      } else if (skill.context === "retrieval" && contextMode !== "retrieval" && contextMode !== "both") {
+        contextMode = contextMode === "active" ? "both" : "retrieval";
+      }
+    }
     const file = (contextMode === "active" || contextMode === "both") && this.plugin.app.workspace && this.plugin.app.workspace.getActiveFile();
-    const attachedQuestion = attachments.length
-      ? `${question}${question.trim() ? "\n\n" : ""}Attached notes: ${attachments.map(path => `[[${path}]]`).join(", ")}`
+    const promptText = slash
+      ? (slash.rest || (file ? `Apply the "${skill.name}" skill to [[${file.path}]].` : `Apply the "${skill.name}" skill.`))
       : question;
+    const attachedQuestion = attachments.length
+      ? `${promptText}${promptText.trim() ? "\n\n" : ""}Attached notes: ${attachments.map(path => `[[${path}]]`).join(", ")}`
+      : promptText;
     const job = { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, question: attachedQuestion, contextMode, attachments,
       skill: skill ? JSON.parse(JSON.stringify(skill)) : null, activeNotePath: file ? file.path : null,
       toolsEnabled: true, status: "queued", error: "", started: false };

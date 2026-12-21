@@ -1,5 +1,5 @@
 <script>
-  import { SKILLS_FOLDER } from "../vault/skills";
+  import { SKILLS_FOLDER, skillCommand } from "../vault/skills";
 
   let {
     pluginDir = "",
@@ -170,6 +170,7 @@
       <p>
         A <strong>skill</strong> adds reusable instructions to the chat system prompt and pairs them with a default context mode
         (<code>active</code> for the current note, <code>retrieval</code> for vault embeddings, or <code>none</code>).
+        Type <code>/skill-name</code> in chat to invoke any skill directly on the currently opened note.
         Vault notes and excerpts are still treated as data, not instructions.
       </p>
       <ul>
@@ -264,6 +265,7 @@ Write your reusable instructions here.</pre>
           <div class="skill-head">
             <div class="skill-title">
               <strong>{skill.name}</strong>
+              <code class="pill">/{skillCommand(skill)}</code>
               <span class="pill source-{skillSource}">{sourceLabels[skillSource] || skillSource}</span>
               <span class="pill">{contextLabels[skill.context] || skill.context}</span>
             </div>

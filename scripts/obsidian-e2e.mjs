@@ -172,7 +172,7 @@ async function main() {
     await ribbon.or(trust).first().waitFor({ timeout: 30000 });
     if (await trust.isVisible()) await trust.click();
     await ribbon.click({ timeout: 30000 });
-    await page.getByRole("button", { name: "Search notes", exact: true }).waitFor({ timeout: 30000 });
+    await page.getByRole("textbox", { name: "Chat message", exact: true }).waitFor({ timeout: 30000 });
   } catch (error) {
     await page.screenshot({ path: path.join(state, "failure.png") });
     console.error("Obsidian window text:", (await page.locator("body").innerText()).slice(0, 2000));

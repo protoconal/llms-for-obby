@@ -6,6 +6,7 @@
   import NoteDefaultsPanel from "./NoteDefaultsPanel.svelte";
   import { MESSAGE_LIMIT } from "./chat-attachments";
   import { groupMatchesByText } from "../policy/tool-policy";
+  import { skillCommand } from "../vault/skills";
 
   let { session, app, owner, recommendModel, draft = $bindable(""), attachments = $bindable([]) } = $props();
   const tooltipId = $props.id();
@@ -15,6 +16,8 @@
   let menuOpen = $state(false);
   let toolActionsOpen = $state(false);
   let noteDefaultsOpen = $state(false);
+  let slashIndex = $state(0);
+  let slashDismissed = $state(false);
   let scroller;
   let input;
   let copied = $state(-1);
@@ -82,6 +85,36 @@
   const advice = $derived(draft.trim() ? recommendModel(draft) : "");
   const liveContextBytes = $derived(state.conversationBytes + utf8Bytes(draft));
 
+  const slashQuery = $derived.by(() => {
+    const match = /^\s*\/([a-zA-Z0-9._-]*)$/.exec(draft);
+    return match ? match[1].toLowerCase() : null;
+  });
+
+  const slashMatches = $derived.by(() => {
+    if (slashQuery === null || slashDismissed) return [];
+    return (state.skills || []).filter(skill => {
+      const cmd = skillCommand(skill);
+      return !slashQuery || cmd.includes(slashQuery) || skill.name.toLowerCase().includes(slashQuery);
+    });
+  });
+
+  $effect(() => {
+    slashQuery;
+    slashDismissed = false;
+    slashIndex = 0;
+  });
+
+  function applySlashSkill(skill, autoSubmit = false) {
+    const cmd = skillCommand(skill);
+    draft = autoSubmit ? `/${cmd}` : `/${cmd} `;
+    slashDismissed = true;
+    if (autoSubmit) {
+      submit();
+    } else {
+      input?.focus();
+    }
+  }
+
   async function saveAttachment(attachment) {
     attachment.saving = true;
     attachment.error = "";
@@ -115,6 +148,36 @@
     finally { submitting = false; }
   }
   function onKey(event) {
+    if (slashMatches.length) {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        slashIndex = (slashIndex + 1) % slashMatches.length;
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        slashIndex = (slashIndex - 1 + slashMatches.length) % slashMatches.length;
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        slashDismissed = true;
+        return;
+      }
+      if (event.key === "Tab") {
+        event.preventDefault();
+        applySlashSkill(slashMatches[slashIndex] || slashMatches[0], false);
+        return;
+      }
+      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+        const selected = slashMatches[slashIndex] || slashMatches[0];
+        if (selected && skillCommand(selected) !== slashQuery) {
+          event.preventDefault();
+          applySlashSkill(selected, false);
+          return;
+        }
+      }
+    }
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); submit(); }
   }
   // Assistant replies are Markdown; render them with Obsidian so links, code and lists match the vault theme.
@@ -141,6 +204,13 @@
   function toolActivityLabel() {
     return toolActivityMode === "visible" ? "Tool calls: visible"
       : toolActivityMode === "collapsed" ? "Tool calls: collapsed" : "Tool calls: hidden";
+  }
+  function isToolCallNotice(message) {
+    return message?.role === "notice" && typeof message.content === "string" && /^Tool\s+/.test(message.content);
+  }
+  function toolNoticeSummary(content) {
+    const match = /^Tool\s+(.+?)\s+(?:automatically approved|approved|allowed|denied)\b/.exec(content);
+    return match ? `Tool call: ${match[1]}` : "Tool call";
   }
   function contextLabel(usage) {
     if (!usage.requests) return "No completed chat request";
@@ -219,6 +289,13 @@
       </div>
     {/if}
     {#each state.transcript as message, i (i)}
+      {#if isToolCallNotice(message)}
+        {#if toolActivityMode === "visible"}
+          <div class="row notice"><div class="bubble notice"><div class="plain">{message.content}</div></div></div>
+        {:else if toolActivityMode === "collapsed"}
+          <details class="tool-activity"><summary>{toolNoticeSummary(message.content)}</summary><div class="plain">{message.content}</div></details>
+        {/if}
+      {:else}
       <div class="row {message.role}">
         <div class="bubble {message.role}">
           {#if message.role === "assistant"}
@@ -260,6 +337,7 @@
           {/if}
         {/if}
       </div>
+      {/if}
     {/each}
     {#if state.busy}
       {#if state.streamingReasoning}
@@ -448,16 +526,36 @@
         {/each}
       </div>
       {#if state.contextMode === "none"}<span class="muted">No new vault context</span>{/if}
-      <button class="guard-toggle" class:bypassed={state.ignoreSearchGuards} aria-pressed={state.ignoreSearchGuards}
-        title="Automatically approve built-in tools whose policy is Ask for this session. Does not override MCP approvals, Deny policies or personal-information approval."
-        onclick={() => session.toggleSearchGuards()}>{state.ignoreSearchGuards ? "Ask policies bypassed" : "Ignore Ask policies"}</button>
-      <select aria-label="Skill" value={state.skillId} onchange={e => session.setSkill(e.currentTarget.value)}>
-        <option value="">No skill</option>
-        {#each state.skills as skill (skill.id)}<option value={skill.id} title={skill.description}>{skill.name}</option>{/each}
-      </select>
-      <button class="guard-toggle" title="Manage and register skills" onclick={() => owner.plugin.openSkills()}>Manage skills</button>
+      {#if state.skillId}
+        {@const activeSkill = state.skills.find(item => item.id === state.skillId)}
+        {#if activeSkill}
+          <button class="active-skill" title="Clear selected skill" onclick={() => session.setSkill("")}>
+            /{skillCommand(activeSkill)} ✕
+          </button>
+        {/if}
+      {/if}
+      <button class="skills-btn" title="Manage and register skills" onclick={() => owner.plugin.openSkills()}>Skills</button>
     </div>
     <div class="composer">
+      {#if slashMatches.length}
+        <div class="slash-menu" role="listbox" aria-label="Skill slash commands">
+          {#each slashMatches as skill, idx (skill.id)}
+            <button
+              type="button"
+              role="option"
+              aria-selected={idx === slashIndex}
+              class="slash-option"
+              class:selected={idx === slashIndex}
+              onmousedown={e => e.preventDefault()}
+              onclick={() => applySlashSkill(skill, true)}
+            >
+              <code class="slash-cmd">/{skillCommand(skill)}</code>
+              <span class="slash-name">{skill.name}</span>
+              <span class="slash-desc muted">{skill.description}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
       {#each attachments as attachment, index}
         <div class="attachment">
           {#if attachment.path}
@@ -474,7 +572,7 @@
       {#if attachments.length}
         <span class="attachment-notice">Attachments will be indexed with your configured embedding provider before sending. Retrieval is enabled for this message.</span>
       {/if}
-      <textarea rows="1" aria-label="Chat message" placeholder="Message your vault…" maxlength={MESSAGE_LIMIT} bind:value={draft} onpaste={onPaste} onkeydown={onKey} bind:this={input}></textarea>
+      <textarea rows="1" aria-label="Chat message" placeholder="Message your vault… (type / for skills)" maxlength={MESSAGE_LIMIT} bind:value={draft} onpaste={onPaste} onkeydown={onKey} bind:this={input}></textarea>
       <div class="actions">
         <span class="character-count">{draft.length} / {MESSAGE_LIMIT}</span>
         <button class="send" disabled={submitting || state.loading || state.storageError || (!draft.trim() && !attachments.length) || attachments.some(item => !item.path)} onclick={submit}>{state.busy || state.queue.length ? "Queue" : "Send"}</button>
@@ -595,10 +693,19 @@
   .segmented { display: inline-flex; background: var(--background-secondary); border-radius: 8px; padding: 2px; }
   .segmented button { background: transparent; box-shadow: none; border: none; height: auto; padding: 3px 9px; font-size: var(--font-ui-smaller); color: var(--text-muted); border-radius: 6px; cursor: pointer; }
   .segmented button.active { background: var(--color-green, #4caf50); color: var(--text-on-accent); box-shadow: var(--shadow-s); }
-  .guard-toggle { height: auto; padding: 3px 9px; font-size: var(--font-ui-smaller); }
-  .guard-toggle.bypassed { color: var(--text-error); border: 1px solid currentColor; }
-  .chips select { font-size: var(--font-ui-smaller); height: auto; padding: 3px 24px 3px 8px; max-width: 140px; }
-  .composer { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--background-modifier-border); border-radius: 12px; background: var(--background-primary); }
+  .skills-btn, .active-skill { height: auto; padding: 3px 9px; font-size: var(--font-ui-smaller); }
+  .skills-btn { margin-left: auto; }
+  .active-skill { color: var(--text-accent); border: 1px solid currentColor; }
+  .composer { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--background-modifier-border); border-radius: 12px; background: var(--background-primary); }
+  .slash-menu { position: absolute; bottom: calc(100% + 6px); left: 0; right: 0; z-index: 20; max-height: 220px; overflow-y: auto;
+    display: flex; flex-direction: column; gap: 2px; padding: 4px;
+    background: var(--background-primary); border: 1px solid var(--background-modifier-border); border-radius: 8px; box-shadow: var(--shadow-s); }
+  .slash-option { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; width: 100%; height: auto; padding: 5px 8px;
+    text-align: left; background: transparent; border: none; border-radius: 6px; box-shadow: none; color: var(--text-normal); cursor: pointer; }
+  .slash-option:hover, .slash-option.selected { background: var(--background-modifier-hover); }
+  .slash-cmd { color: var(--text-accent); font-size: var(--font-ui-small); }
+  .slash-name { font-size: var(--font-ui-small); font-weight: var(--font-semibold); }
+  .slash-desc { flex: 1 1 100%; font-size: var(--font-ui-smaller); }
   .composer:focus-within { border-color: var(--interactive-accent); box-shadow: 0 0 0 2px var(--background-modifier-active-hover, transparent); }
   textarea { width: 100%; resize: none; border: none; background: transparent; box-shadow: none; padding: 2px 4px; max-height: 200px; }
   textarea:focus { box-shadow: none; }

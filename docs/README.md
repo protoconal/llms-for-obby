@@ -6,6 +6,7 @@
 - [Development](development.md)
 - [Privacy and limitations](privacy.md)
 - [MCP and tool extension implementation plan](mcp-implementation-plan.md)
+- [Refactor plan: duplication and legibility](refactor-plan.md)
 
 ## Documentation conventions
 

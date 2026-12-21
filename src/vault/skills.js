@@ -51,6 +51,23 @@ function parseSkill(path, text, source = "vault") {
   return { id: `${source}:${path}`, name, description, context, instructions: body, custom: true, source, path };
 }
 
+function skillCommand(skill) {
+  if (!skill) return "";
+  if (!skill.custom && typeof skill.id === "string" && skill.id) return skill.id.toLowerCase();
+  const base = typeof skill.name === "string" ? skill.name : "";
+  return base.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "skill";
+}
+
+function parseSlashSkill(text, skills = []) {
+  if (typeof text !== "string" || !Array.isArray(skills) || !skills.length) return null;
+  const match = /^\s*\/([a-zA-Z0-9._-]+)(?:\s+([\s\S]*))?$/.exec(text);
+  if (!match) return null;
+  const token = match[1].toLowerCase();
+  const skill = skills.find(item => skillCommand(item) === token || String(item.id || "").toLowerCase() === token);
+  if (!skill) return null;
+  return { skill, command: skillCommand(skill), rest: (match[2] || "").trim() };
+}
+
 function validateSkillName(raw) {
   if (typeof raw !== "string") throw new Error("Skill name is required.");
   const name = raw.trim().replace(/\.md$/i, "").trim();
@@ -178,6 +195,6 @@ class SkillPicker extends FuzzySuggestModal {
 }
 
 module.exports = {
-  SKILLS_FOLDER, CONTEXTS, BUILTIN_SKILLS, parseSkill, validateSkillName, formatSkillMarkdown,
-  saveSkill, deleteSkill, loadSkills, skillSystemPrompt, SkillPicker
+  SKILLS_FOLDER, CONTEXTS, BUILTIN_SKILLS, parseSkill, skillCommand, parseSlashSkill,
+  validateSkillName, formatSkillMarkdown, saveSkill, deleteSkill, loadSkills, skillSystemPrompt, SkillPicker
 };

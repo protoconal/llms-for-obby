@@ -892,3 +892,31 @@ test("noteDefaultsSummary groups per-note privacy defaults and supports updating
   assert.equal(session.noteDefaultsSummary().noteCount, 0);
   assert.equal(session.noteDefaultsSummary().ruleCount, 0);
 });
+
+test("slash skill commands resolve skill, infer active note context, and pass optional instructions", async () => {
+  const calls = [];
+  const { session, plugin } = setup(async (question, options) => {
+    calls.push({ question, options });
+    return "Summary done.";
+  });
+  plugin.app.workspace.getActiveFile = () => ({ path: "Meeting Notes.md", extension: "md" });
+  session.skills = [
+    { id: "summarize-note", name: "Summarize note", context: "active", instructions: "Summarize." },
+    { id: "vault:LLM Skills/Weekly Digest.md", name: "Weekly Digest", context: "retrieval", instructions: "Digest.", custom: true }
+  ];
+  await session.ready;
+  session.setContext("none");
+
+  assert.equal(await session.send("/summarize-note"), true);
+  await until(() => calls.length === 1 && !session.busy);
+  assert.equal(calls[0].options.skill.id, "summarize-note");
+  assert.equal(calls[0].options.contextMode, "active");
+  assert.equal(calls[0].options.activeNotePath, "Meeting Notes.md");
+  assert.match(calls[0].question, /Summarize note.*\[\[Meeting Notes\.md\]\]/);
+
+  assert.equal(await session.send("/weekly-digest focus on launches"), true);
+  await until(() => calls.length === 2 && !session.busy);
+  assert.equal(calls[1].options.skill.id, "vault:LLM Skills/Weekly Digest.md");
+  assert.equal(calls[1].options.contextMode, "retrieval");
+  assert.equal(calls[1].question, "focus on launches");
+});

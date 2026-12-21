@@ -1,4 +1,6 @@
 <script>
+  import { tick } from "svelte";
+
   let {
     summary,
     open = $bindable(false),
@@ -12,6 +14,80 @@
 
   const panelId = $props.id();
   let selectedNote = $state("");
+  let configureOpen = $state(false);
+  let configureEl = $state(null);
+  let blinkingRuleId = $state("");
+  let blinkTimer = null;
+  let noteSearch = $state("");
+  let noteMenuOpen = $state(false);
+  let noteHighlight = $state(0);
+
+  const MAX_VISIBLE_NOTES = 50;
+
+  const filteredNotes = $derived.by(() => {
+    const notes = summary?.availableNotes || [];
+    const query = noteSearch.trim().toLowerCase();
+    if (!query) return notes;
+    return notes.filter(path => path.toLowerCase().includes(query));
+  });
+
+  const visibleNotes = $derived(filteredNotes.slice(0, MAX_VISIBLE_NOTES));
+
+  function openNoteMenu() {
+    noteSearch = "";
+    noteHighlight = Math.max(0, visibleNotes.indexOf(activeSelection));
+    noteMenuOpen = true;
+  }
+
+  function selectNote(path) {
+    selectedNote = path;
+    noteSearch = "";
+    noteMenuOpen = false;
+  }
+
+  function onNoteSearchKeydown(event) {
+    if (!noteMenuOpen && (event.key === "ArrowDown" || event.key === "Enter")) {
+      event.preventDefault();
+      openNoteMenu();
+      return;
+    }
+    if (!noteMenuOpen) return;
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (visibleNotes.length) noteHighlight = (noteHighlight + 1) % visibleNotes.length;
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      if (visibleNotes.length) noteHighlight = (noteHighlight - 1 + visibleNotes.length) % visibleNotes.length;
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      const chosen = visibleNotes[noteHighlight] || visibleNotes[0];
+      if (chosen) selectNote(chosen);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      noteMenuOpen = false;
+      noteSearch = "";
+    }
+  }
+
+  async function openRuleInConfigure(path, ruleId = "") {
+    selectedNote = path;
+    configureOpen = true;
+    blinkingRuleId = "";
+    if (blinkTimer) clearTimeout(blinkTimer);
+    await tick();
+    if (!configureEl) return;
+    const target = ruleId
+      ? configureEl.querySelector(`[data-rule-id="${CSS.escape(ruleId)}"]`)
+      : configureEl;
+    target?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    const select = ruleId ? target?.querySelector("select") : null;
+    select?.focus();
+    if (ruleId) {
+      blinkingRuleId = ruleId;
+      blinkTimer = setTimeout(() => { blinkingRuleId = ""; blinkTimer = null; }, 1600);
+    }
+  }
 
   const activeSelection = $derived.by(() => {
     const notes = summary?.availableNotes || [];
@@ -57,6 +133,12 @@
 
   function onKeydown(event) {
     if (event.key === "Escape" && open) {
+      if (noteMenuOpen) {
+        event.stopPropagation();
+        noteMenuOpen = false;
+        noteSearch = "";
+        return;
+      }
       event.stopPropagation();
       close();
     }
@@ -114,42 +196,6 @@
       <button type="button" class="collapse-btn" onclick={close}>Collapse</button>
     </div>
 
-    {#if summary.notes.length}
-      <div class="pinned-notes">
-        <div class="section-heading">
-          <strong>Notes with saved defaults</strong>
-          <span class="muted">{summary.notes.length} note{summary.notes.length === 1 ? "" : "s"}</span>
-        </div>
-        <div class="note-list">
-          {#each summary.notes as note (note.path)}
-            <div class="note-card" class:selected={note.path === activeSelection}>
-              <div class="note-card-header">
-                <button
-                  type="button"
-                  class="note-link"
-                  onclick={() => { selectedNote = note.path; }}
-                >
-                  <code class="note-path">{note.path}</code>
-                </button>
-                <button
-                  type="button"
-                  class="reset-btn"
-                  onclick={() => onResetNoteDefaultsForPath(note.path)}
-                >
-                  Reset note
-                </button>
-              </div>
-              <div class="saved-rule-pills">
-                {#each note.rules as rule (rule.ruleId)}
-                  <span class="pill {actionClass(rule.action)}">{rule.ruleName}: {actionLabel(rule.action)}</span>
-                {/each}
-              </div>
-            </div>
-          {/each}
-        </div>
-      </div>
-    {/if}
-
     <div class="drawer-body">
       <div class="overview-card">
         <div class="overview-row">
@@ -174,93 +220,191 @@
         </p>
       </div>
 
-      <div class="section-heading">
-        <strong>Configure note defaults</strong>
-        {#if activeSelection}<span class="muted">{selectedNoteEntry?.rules.length || 0} saved</span>{/if}
-      </div>
-
-      {#if summary.availableNotes?.length}
-        <div class="note-picker-card">
-          <div class="note-picker-row">
-            <select
-              class="note-select"
-              aria-label="Select note for session privacy defaults"
-              value={activeSelection}
-              onchange={e => { selectedNote = e.currentTarget.value; }}
-            >
-              {#each summary.availableNotes as path (path)}
-                {@const savedCount = summary.notes.find(n => n.path === path)?.rules.length || 0}
-                <option value={path}>
-                  {path}{path === summary.activeNotePath ? " (active note)" : ""}{savedCount ? ` · ${savedCount} saved` : ""}
-                </option>
-              {/each}
-            </select>
-          </div>
-          {#if activeSelection}
-            <div class="bulk-actions">
-              <button type="button" class="reset-btn" onclick={() => onSetAllNotePiiActions(activeSelection, "redact")}>Redact all</button>
-              <button type="button" class="reset-btn" onclick={() => onSetAllNotePiiActions(activeSelection, "allow")}>Allow all</button>
-              <button type="button" class="reset-btn" onclick={() => onSetAllNotePiiActions(activeSelection, "block")}>Block all</button>
-              {#if selectedNoteEntry?.rules.length}
-                <button type="button" class="reset-btn" onclick={() => onResetNoteDefaultsForPath(activeSelection)}>Reset note</button>
-              {/if}
-            </div>
-            {#if selectedNoteEntry?.unredactedOrigins.length}
-              <div class="disclosure-warning">
-                Already sent unredacted to {selectedNoteEntry.unredactedOrigins.join(", ")} in this session.
-              </div>
-            {/if}
-            <div class="rule-list">
-              {#each summary.availableRules || [] as rule (rule.id)}
-                {@const currentAction = selectedRuleMap.get(rule.id) || ""}
-                <div class="rule-row" class:overridden={!!currentAction}>
-                  <div class="rule-info">
-                    <strong class="rule-name">{rule.name}</strong>
-                    <span class="rule-sep muted">-</span>
-                    <em class="rule-id muted">{rule.id}</em>
-                  </div>
-                  <div class="rule-controls">
-                    <select
-                      class="action-select {actionClass(currentAction)}"
-                      aria-label="Session privacy action for {rule.id} on {activeSelection}"
-                      value={currentAction}
-                      onchange={e => onSetNotePiiAction(activeSelection, rule.id, e.currentTarget.value)}
-                    >
-                      <option value="">Ask (default)</option>
-                      <option value="redact">Redact</option>
-                      <option value="allow">Allow</option>
-                      <option value="block">Block</option>
-                    </select>
-                  </div>
+      <div class="saved-notes-card">
+        <div class="section-heading">
+          <strong>Configured decisions</strong>
+          <span class="muted">{summary.notes.length} note{summary.notes.length === 1 ? "" : "s"}</span>
+        </div>
+        {#if summary.notes.length}
+          <div class="note-list">
+            {#each summary.notes as note (note.path)}
+              <div class="note-card" class:selected={configureOpen && note.path === activeSelection}>
+                <div class="note-card-header">
+                  <button
+                    type="button"
+                    class="note-link"
+                    onclick={() => openRuleInConfigure(note.path)}
+                  >
+                    <code class="note-path">{note.path}</code>
+                  </button>
+                  <button
+                    type="button"
+                    class="reset-btn"
+                    onclick={() => onResetNoteDefaultsForPath(note.path)}
+                  >
+                    Reset note
+                  </button>
                 </div>
-              {/each}
-              {#each extraSelectedRules as rule (rule.ruleId)}
-                <div class="rule-row overridden">
-                  <div class="rule-info">
-                    <strong class="rule-name">{rule.ruleName}</strong>
-                    <span class="pill {actionClass(rule.action)}">{actionLabel(rule.action)}</span>
-                    <span class="rule-sep muted">-</span>
-                    <em class="rule-id muted">{rule.ruleId}</em>
-                  </div>
-                  <div class="rule-controls">
+                <div class="saved-rule-pills">
+                  {#each note.rules as rule (rule.ruleId)}
                     <button
                       type="button"
-                      class="reset-btn"
-                      onclick={() => onResetNotePiiAction(rule.ruleId, activeSelection)}
+                      class="pill pill-btn {actionClass(rule.action)}"
+                      title="Edit {rule.ruleName} for {note.path}"
+                      onclick={() => openRuleInConfigure(note.path, rule.ruleId)}
                     >
-                      Reset
+                      {rule.ruleName}: {actionLabel(rule.action)}
                     </button>
-                  </div>
+                  {/each}
                 </div>
-              {/each}
-            </div>
+              </div>
+            {/each}
+          </div>
+        {:else}
+          <p class="muted empty-saved">No notes configured. If you'd like to configure a note, use the configurer below.</p>
+        {/if}
+      </div>
+
+      <div class="configure-card" bind:this={configureEl}>
+        <button
+          type="button"
+          class="configure-toggle"
+          aria-expanded={configureOpen}
+          onclick={() => { configureOpen = !configureOpen; }}
+        >
+          <span class="chevron" aria-hidden="true">{configureOpen ? "▾" : "▸"}</span>
+          <strong>Configure note defaults</strong>
+          {#if activeSelection}
+            <span class="muted configure-meta">{activeSelection} · {selectedNoteEntry?.rules.length || 0} saved</span>
           {/if}
-        </div>
-      {:else}
-        <div class="empty-state muted">
-          No notes found in this vault yet. Open or create a note to configure per-note session defaults.
-        </div>
-      {/if}
+        </button>
+
+        {#if configureOpen}
+          <div class="configure-body">
+            {#if summary.availableNotes?.length}
+              <div class="note-combobox">
+                <div class="note-picker-row">
+                  <input
+                    type="text"
+                    class="note-search"
+                    role="combobox"
+                    aria-label="Search and select note for privacy defaults"
+                    aria-expanded={noteMenuOpen}
+                    aria-controls="{panelId}-notes"
+                    aria-autocomplete="list"
+                    placeholder="Search notes…"
+                    value={noteMenuOpen ? noteSearch : activeSelection}
+                    onfocus={openNoteMenu}
+                    oninput={e => { noteSearch = e.currentTarget.value; noteMenuOpen = true; noteHighlight = 0; }}
+                    onkeydown={onNoteSearchKeydown}
+                    onblur={() => { noteMenuOpen = false; noteSearch = ""; }}
+                  />
+                  <button
+                    type="button"
+                    class="note-dropdown-btn"
+                    aria-label="Toggle note list"
+                    onmousedown={e => e.preventDefault()}
+                    onclick={() => { if (noteMenuOpen) { noteMenuOpen = false; noteSearch = ""; } else openNoteMenu(); }}
+                  >
+                    {noteMenuOpen ? "▴" : "▾"}
+                  </button>
+                </div>
+                {#if noteMenuOpen}
+                  <div id="{panelId}-notes" class="note-menu" role="listbox" aria-label="Vault notes">
+                    {#each visibleNotes as path, idx (path)}
+                      {@const savedCount = summary.notes.find(n => n.path === path)?.rules.length || 0}
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={path === activeSelection}
+                        class="note-option"
+                        class:highlighted={idx === noteHighlight}
+                        class:current={path === activeSelection}
+                        onmousedown={e => e.preventDefault()}
+                        onclick={() => selectNote(path)}
+                      >
+                        <span class="note-option-path">{path}</span>
+                        <span class="note-option-badges">
+                          {#if path === summary.activeNotePath}<span class="pill allow">active</span>{/if}
+                          {#if savedCount}<span class="pill override">{savedCount} saved</span>{/if}
+                        </span>
+                      </button>
+                    {:else}
+                      <div class="note-empty muted">No matching notes.</div>
+                    {/each}
+                    {#if filteredNotes.length > MAX_VISIBLE_NOTES}
+                      <div class="note-empty muted">Showing first {MAX_VISIBLE_NOTES} of {filteredNotes.length} matches — keep typing to narrow.</div>
+                    {/if}
+                  </div>
+                {/if}
+              </div>
+              {#if activeSelection}
+                <div class="bulk-actions">
+                  <button type="button" class="reset-btn" onclick={() => onSetAllNotePiiActions(activeSelection, "redact")}>Redact all</button>
+                  <button type="button" class="reset-btn" onclick={() => onSetAllNotePiiActions(activeSelection, "allow")}>Allow all</button>
+                  <button type="button" class="reset-btn" onclick={() => onSetAllNotePiiActions(activeSelection, "block")}>Block all</button>
+                  {#if selectedNoteEntry?.rules.length}
+                    <button type="button" class="reset-btn" onclick={() => onResetNoteDefaultsForPath(activeSelection)}>Reset note</button>
+                  {/if}
+                </div>
+                {#if selectedNoteEntry?.unredactedOrigins.length}
+                  <div class="disclosure-warning">
+                    Already sent unredacted to {selectedNoteEntry.unredactedOrigins.join(", ")} in this session.
+                  </div>
+                {/if}
+                <div class="rule-list">
+                  {#each summary.availableRules || [] as rule (rule.id)}
+                    {@const currentAction = selectedRuleMap.get(rule.id) || ""}
+                    <div class="rule-row" data-rule-id={rule.id} class:overridden={!!currentAction} class:blinking={blinkingRuleId === rule.id}>
+                      <div class="rule-info">
+                        <strong class="rule-name">{rule.name}</strong>
+                        <span class="rule-sep muted">-</span>
+                        <em class="rule-id muted">{rule.id}</em>
+                      </div>
+                      <div class="rule-controls">
+                        <select
+                          class="action-select {actionClass(currentAction)}"
+                          aria-label="Session privacy action for {rule.id} on {activeSelection}"
+                          value={currentAction}
+                          onchange={e => onSetNotePiiAction(activeSelection, rule.id, e.currentTarget.value)}
+                        >
+                          <option value="">Ask (default)</option>
+                          <option value="redact">Redact</option>
+                          <option value="allow">Allow</option>
+                          <option value="block">Block</option>
+                        </select>
+                      </div>
+                    </div>
+                  {/each}
+                  {#each extraSelectedRules as rule (rule.ruleId)}
+                    <div class="rule-row overridden" data-rule-id={rule.ruleId} class:blinking={blinkingRuleId === rule.ruleId}>
+                      <div class="rule-info">
+                        <strong class="rule-name">{rule.ruleName}</strong>
+                        <span class="pill {actionClass(rule.action)}">{actionLabel(rule.action)}</span>
+                        <span class="rule-sep muted">-</span>
+                        <em class="rule-id muted">{rule.ruleId}</em>
+                      </div>
+                      <div class="rule-controls">
+                        <button
+                          type="button"
+                          class="reset-btn"
+                          onclick={() => onResetNotePiiAction(rule.ruleId, activeSelection)}
+                        >
+                          Reset
+                        </button>
+                      </div>
+                    </div>
+                  {/each}
+                </div>
+              {/if}
+            {:else}
+              <div class="empty-state muted">
+                No notes found in this vault yet. Open or create a note to configure per-note session defaults.
+              </div>
+            {/if}
+          </div>
+        {/if}
+      </div>
     </div>
   </section>
 {/if}
@@ -348,17 +492,6 @@
     padding: 3px 8px;
     font-size: var(--font-ui-smaller);
   }
-  .pinned-notes {
-    flex: none;
-    max-height: 30%;
-    overflow-y: auto;
-    padding: 8px 10px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    background: var(--background-secondary);
-    border-bottom: 1px solid var(--background-modifier-border);
-  }
   .drawer-body {
     flex: 1;
     min-height: 0;
@@ -368,8 +501,12 @@
     flex-direction: column;
     gap: 8px;
   }
+  .drawer-body > :global(*) {
+    flex-shrink: 0;
+  }
 
   .overview-card {
+    flex: none;
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -403,6 +540,20 @@
     margin: 0;
   }
 
+  .saved-notes-card {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 8px;
+    background: var(--background-secondary);
+  }
+  .empty-saved {
+    margin: 0;
+    line-height: 1.4;
+  }
   .section-heading {
     display: flex;
     align-items: baseline;
@@ -411,25 +562,120 @@
     padding-top: 2px;
     font-size: var(--font-ui-small);
   }
-  .note-picker-card {
+  .configure-card {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 8px;
+    background: var(--background-secondary);
+  }
+  .configure-toggle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    height: auto;
+    padding: 7px 10px;
+    text-align: left;
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    color: var(--text-normal);
+    font-size: var(--font-ui-small);
+    cursor: pointer;
+  }
+  .configure-toggle:hover {
+    background: var(--background-modifier-hover);
+  }
+  .configure-meta {
+    margin-left: auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .configure-body {
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 8px 10px;
-    border: 1px solid var(--background-modifier-border);
-    border-radius: 8px;
+    padding: 8px 10px 10px;
+    border-top: 1px solid var(--background-modifier-border);
     background: var(--background-primary);
+  }
+  .note-combobox {
+    position: relative;
   }
   .note-picker-row {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
   }
-  .note-select {
+  .note-search {
+    flex: 1;
+    min-width: 0;
+    height: auto;
+    padding: 4px 8px;
+    font-size: var(--font-ui-small);
+  }
+  .note-dropdown-btn {
+    flex: none;
+    height: auto;
+    padding: 4px 8px;
+    font-size: var(--font-ui-smaller);
+  }
+  .note-menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    right: 0;
+    z-index: 20;
+    max-height: 200px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 4px;
+    background: var(--background-primary);
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 8px;
+    box-shadow: var(--shadow-s);
+  }
+  .note-option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
     width: 100%;
     height: auto;
-    padding: 4px 24px 4px 8px;
+    padding: 4px 8px;
+    text-align: left;
+    background: transparent;
+    border: none;
+    border-radius: 5px;
+    box-shadow: none;
+    color: var(--text-normal);
     font-size: var(--font-ui-small);
+    cursor: pointer;
+  }
+  .note-option:hover, .note-option.highlighted {
+    background: var(--background-modifier-hover);
+  }
+  .note-option.current {
+    font-weight: var(--font-semibold);
+  }
+  .note-option-path {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .note-option-badges {
+    display: inline-flex;
+    gap: 4px;
+    flex: none;
+  }
+  .note-empty {
+    padding: 6px 8px;
   }
   .bulk-actions {
     display: flex;
@@ -588,5 +834,28 @@
   .pill.override {
     color: var(--text-accent);
     border-color: currentColor;
+  }
+  .pill-btn {
+    height: auto;
+    box-shadow: none;
+    cursor: pointer;
+  }
+  .pill-btn:hover, .pill-btn:focus-visible {
+    background: var(--background-modifier-hover);
+  }
+  .rule-row.blinking,
+  .rule-row.blinking select,
+  .rule-row.blinking .reset-btn {
+    animation: outline-blink 0.5s ease-in-out 3;
+  }
+  @keyframes outline-blink {
+    0%, 100% {
+      outline: 2px solid transparent;
+      outline-offset: 1px;
+    }
+    50% {
+      outline: 2px solid var(--interactive-accent);
+      outline-offset: 1px;
+    }
   }
 </style>

@@ -1,11 +1,16 @@
 {
   "name": "llms-for-obby",
-  "version": "0.2.8",
+  "version": "0.8.5",
   "private": true,
   "description": "Local-first chat, retrieval and wiki generation for Obsidian",
-  "repository": { "type": "git", "url": "git+https://github.com/protoconal/llms-for-obby.git" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/protoconal/llms-for-obby.git"
+  },
   "homepage": "https://github.com/protoconal/llms-for-obby#readme",
-  "bugs": { "url": "https://github.com/protoconal/llms-for-obby/issues" },
+  "bugs": {
+    "url": "https://github.com/protoconal/llms-for-obby/issues"
+  },
   "main": "main.js",
   "scripts": {
     "build": "node esbuild.config.mjs",

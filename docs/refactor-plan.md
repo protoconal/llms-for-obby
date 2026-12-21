@@ -15,7 +15,7 @@ Tick a box in the same commit that completes the task.
 Phase 0, restore the baseline
 - [x] 0.1 Lint passes under ESLint 10
 - [x] 0.2 Tests can load the plugin bundle built with Svelte 5.61
-- [ ] 0.3 Four tests match the features they check
+- [x] 0.3 Four tests match the features they check
 
 Phase A, bug fixes
 - [ ] A1 MCP schema sanitizer keeps parameters named `title`, `description`, …

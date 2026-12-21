@@ -36,7 +36,8 @@ test("release workflow creates missing releases and uploads assets", () => {
   assert.equal(status, 0);
   assert.deepEqual(calls, [
     ["release", "view", "v1.0.0", "--repo", "owner/repo"],
-    ["release", "create", "v1.0.0", "--repo", "owner/repo", "--generate-notes"],
+    ["api", "-X", "POST", "repos/owner/repo/releases/generate-notes", "-f", "tag_name=v1.0.0", "--jq", ".body"],
+    ["release", "create", "v1.0.0", "--repo", "owner/repo", "--notes-file", "release-notes.md"],
     ["release", "upload", "v1.0.0", "release/bundle.zip", "--repo", "owner/repo", "--clobber"]
   ]);
 });
@@ -51,7 +52,7 @@ test("release workflow replaces assets without recreating an existing release", 
 test("release workflow propagates create and upload failures", () => {
   const create = runRelease(false, "create");
   assert.notEqual(create.status, 0);
-  assert.deepEqual(create.calls.map(call => call[1]), ["view", "create"]);
+  assert.deepEqual(create.calls.map(call => call[1]), ["view", "-X", "create"]);
   const upload = runRelease(true, "upload");
   assert.notEqual(upload.status, 0);
   assert.deepEqual(upload.calls.map(call => call[1]), ["view", "upload"]);

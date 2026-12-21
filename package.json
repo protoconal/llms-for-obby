@@ -32,6 +32,6 @@
     "eslint": "^10.17.0",
     "globals": "^17.15.0",
     "playwright-core": "1.66.1",
-    "svelte": "^5.57.3"
+    "svelte": "^5.61.1"
   }
 }

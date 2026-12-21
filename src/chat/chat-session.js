@@ -3,15 +3,14 @@ const { ChatArchives, ArchivePicker } = require("./archive");
 const { searchNotes } = require("../vault/search");
 const { ChatQueueStore } = require("./chat-queue-store");
 const { MESSAGE_LIMIT, createAttachment } = require("./chat-attachments");
-const { QUESTION_ANSWER_LIMIT } = require("../constants");
+const { QUESTION_ANSWER_LIMIT, EXTERNAL_ARGS_BYTE_LIMIT } = require("../constants");
 const { compactConversation } = require("./compaction");
 const { processQueue } = require("./queue-runner");
 const { applyModelSelection } = require("../settings/model-providers");
-const { DEFAULT_PII_RULES, TOOL_POLICY_VALUES, getToolPolicy } = require("../policy/tool-policy");
+const { DEFAULT_PII_RULES, getToolPolicy } = require("../policy/tool-policy");
+const { TOOL_POLICY_VALUES, NOTE_PII_ACTIONS, toolPolicyOrAsk } = require("../policy/policy-values");
 const { getToolDefinitions } = require("../tools/tools");
 const { parseSlashSkill } = require("../vault/skills");
-
-const EXTERNAL_ARGS_BYTE_LIMIT = 8192;
 
 function displayExternalArgs(args) {
   try {
@@ -127,7 +126,7 @@ class ChatSession {
           for (const [path, rules] of Object.entries(state.notePiiActions)) {
             const actions = new Map();
             for (const [ruleId, action] of Object.entries(rules || {})) {
-              if (!["allow", "redact", "block"].includes(action)) continue;
+              if (!NOTE_PII_ACTIONS.includes(action)) continue;
               actions.set(ruleId, action);
               if (action === "allow") {
                 const silenced = this.silencedPiiRules.get(path) || new Set();
@@ -410,7 +409,7 @@ class ChatSession {
       this.resetNotePiiAction(ruleId, path);
       return;
     }
-    if (!["allow", "redact", "block"].includes(action)) return;
+    if (!NOTE_PII_ACTIONS.includes(action)) return;
     const actions = this.notePiiActions.get(path) || new Map();
     actions.set(ruleId, action);
     this.notePiiActions.set(path, actions);
@@ -439,7 +438,7 @@ class ChatSession {
       this.resetNoteDefaultsForPath(path);
       return;
     }
-    if (!["allow", "redact", "block"].includes(action)) return;
+    if (!NOTE_PII_ACTIONS.includes(action)) return;
     const settings = this.plugin?.settings || {};
     const configuredRules = Array.isArray(settings.piiRules) ? settings.piiRules : DEFAULT_PII_RULES;
     const actions = this.notePiiActions.get(path) || new Map();
@@ -575,8 +574,7 @@ class ChatSession {
   }
   toolActionsSummary() {
     const settings = this.plugin?.settings || {};
-    const defaultToolPolicy = TOOL_POLICY_VALUES.includes(settings.defaultToolPolicy)
-      ? settings.defaultToolPolicy : "ask";
+    const defaultToolPolicy = toolPolicyOrAsk(settings.defaultToolPolicy);
     const builtinTools = getToolDefinitions().map(tool => {
       const name = tool.function.name;
       const globalPolicy = getToolPolicy(settings, name);
@@ -607,7 +605,7 @@ class ChatSession {
           provider: server.name || server.id,
           name: tool.name,
           description: "",
-          policy: TOOL_POLICY_VALUES.includes(tool.policy) ? tool.policy : "ask",
+          policy: toolPolicyOrAsk(tool.policy),
           status
         });
       }
@@ -624,7 +622,7 @@ class ChatSession {
         provider: tool.subplugin?.providerName || "Subplugin",
         name: tool.subplugin?.toolName || fullName,
         description: tool.definition?.function?.description || "",
-        policy: TOOL_POLICY_VALUES.includes(configured.policy) ? configured.policy : "ask",
+        policy: toolPolicyOrAsk(configured.policy),
         status: "connected"
       });
     }

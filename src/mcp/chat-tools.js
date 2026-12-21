@@ -1,9 +1,9 @@
 const { createHash } = require("node:crypto");
 const { compileMcpInputSchema } = require("./schema");
 const { validateServer } = require("./connections");
+const { TOOL_POLICY_VALUES } = require("../policy/policy-values");
+const { EXTERNAL_ARGS_BYTE_LIMIT } = require("../constants");
 
-const POLICIES = ["ask", "allow", "deny"];
-const MAX_ARGUMENT_BYTES = 8192;
 
 function mcpToolName(serverId, toolName) {
   return "mcp_" + createHash("sha256").update(JSON.stringify([serverId, toolName])).digest("hex").slice(0, 48);
@@ -16,7 +16,7 @@ function validateToolSettings(server) {
   const names = new Set();
   for (const entry of entries) {
     if (!entry || typeof entry.name !== "string" || !entry.name || entry.name.length > 128 ||
-        typeof entry.enabled !== "boolean" || !POLICIES.includes(entry.policy) || names.has(entry.name)) {
+        typeof entry.enabled !== "boolean" || !TOOL_POLICY_VALUES.includes(entry.policy) || names.has(entry.name)) {
       throw new Error("Invalid MCP tool settings.");
     }
     names.add(entry.name);
@@ -98,7 +98,7 @@ function mcpChatTools(settings, connections, localServerUrl = null) {
           return current.policy;
         },
         parse: args => {
-          if (new TextEncoder().encode(JSON.stringify(args)).byteLength > MAX_ARGUMENT_BYTES) {
+          if (new TextEncoder().encode(JSON.stringify(args)).byteLength > EXTERNAL_ARGS_BYTE_LIMIT) {
             throw new Error("MCP tool arguments exceed the 8 KiB limit.");
           }
           return parseSchema(args);

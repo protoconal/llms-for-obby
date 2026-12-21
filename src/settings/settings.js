@@ -2,7 +2,8 @@ const { Modal, PluginSettingTab, Setting, Notice } = require("obsidian");
 const { ModelClient } = require("../models/models");
 const { getToolDefinitions } = require("../tools/tools");
 const { DEFAULTS, TOOL_NAMES, parsePositiveNumber } = require("./settings-schema");
-const { ALL_VAULT_CONTENT, TOOL_POLICY_VALUES, exportPiiRules, getToolPolicy, importPiiRules, validatePiiRules } = require("../policy/tool-policy");
+const { ALL_VAULT_CONTENT, exportPiiRules, getToolPolicy, importPiiRules, validatePiiRules } = require("../policy/tool-policy");
+const { toolPolicyOrAsk } = require("../policy/policy-values");
 const { mount, unmount } = require("svelte");
 const StoragePanel = require("./StoragePanel.svelte").default;
 const { randomUUID } = require("node:crypto");
@@ -465,7 +466,7 @@ class LLMSettings extends PluginSettingTab {
     const fallback = new Setting(el).setName("Default policy")
       .setDesc("Used for new and unconfigured built-in tools. MCP and Obsidian subplugin tools have separate per-tool policies. Deny policies cannot be bypassed by the chat-session approval bypass.")
       .addDropdown(d => policyOptions(d)
-        .setValue(TOOL_POLICY_VALUES.includes(plugin.settings.defaultToolPolicy) ? plugin.settings.defaultToolPolicy : "ask")
+        .setValue(toolPolicyOrAsk(plugin.settings.defaultToolPolicy))
         .onChange(async value => {
           plugin.settings.defaultToolPolicy = value;
           await plugin.saveSettings();
@@ -518,11 +519,11 @@ class LLMSettings extends PluginSettingTab {
         }));
       setting.addDropdown(dropdown => {
         policyDropdown = policyOptions(dropdown)
-          .setValue(TOOL_POLICY_VALUES.includes(configured.policy) ? configured.policy : "ask")
+          .setValue(toolPolicyOrAsk(configured.policy))
           .setDisabled(configured.enabled !== true)
           .onChange(async policy => {
           if (!await saveToolSetting({ policy })) {
-            dropdown.setValue(TOOL_POLICY_VALUES.includes(configured.policy) ? configured.policy : "ask");
+            dropdown.setValue(toolPolicyOrAsk(configured.policy));
           }
           });
       });

@@ -7,6 +7,7 @@
   import { MESSAGE_LIMIT } from "./chat-attachments";
   import { groupMatchesByText } from "../policy/tool-policy";
   import { skillCommand } from "../vault/skills";
+  import { SUBPLUGIN_SOURCE } from "../constants";
 
   let { session, app, owner, recommendModel, draft = $bindable(""), attachments = $bindable([]) } = $props();
   const tooltipId = $props.id();
@@ -386,7 +387,7 @@
         <div>Destination: <span class="plain">{state.pendingPermission.destination}</span></div>
         <div>Tool: <span class="plain">{state.pendingPermission.toolName}</span></div>
         <p class="muted">
-          {state.pendingPermission.source === "trusted Obsidian subplugin"
+          {state.pendingPermission.source === SUBPLUGIN_SOURCE
             ? "This calls trusted code running inside Obsidian with the plugin's privileges."
             : "These arguments will be sent to an external MCP server."}
           Potential personal information is checked separately.

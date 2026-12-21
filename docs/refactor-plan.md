@@ -27,7 +27,7 @@ Phase A, bug fixes
 
 Phase B, shared helpers
 - [x] B1 One `freezeJson`
-- [ ] B2 One home for policy values and limits
+- [x] B2 One home for policy values and limits
 - [ ] B3 Context-mode helpers
 - [ ] B4 Plugin data paths
 - [ ] B5 `SnapshotFile` for the two alternating-snapshot stores

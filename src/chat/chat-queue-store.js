@@ -1,3 +1,5 @@
+const { TOOL_POLICY_VALUES, NOTE_PII_ACTIONS } = require("../policy/policy-values");
+
 // Alternating snapshots leave the last successful write intact if a write is interrupted.
 class ChatQueueStore {
   constructor(vault, pluginId, sessionId = "default") {
@@ -22,7 +24,7 @@ class ChatQueueStore {
       const validNotePiiActions = value => value === undefined || (
         value && typeof value === "object" && !Array.isArray(value) &&
         Object.values(value).every(rules => rules && typeof rules === "object" && !Array.isArray(rules) &&
-          Object.values(rules).every(action => ["allow", "redact", "block"].includes(action)))
+          Object.values(rules).every(action => NOTE_PII_ACTIONS.includes(action)))
       );
       const validNoteAllowStamps = value => value === undefined || (
         value && typeof value === "object" && !Array.isArray(value) &&
@@ -30,7 +32,7 @@ class ChatQueueStore {
       );
       const validSessionToolPolicies = value => value === undefined || (
         value && typeof value === "object" && !Array.isArray(value) &&
-        Object.values(value).every(policy => ["ask", "allow", "deny"].includes(policy))
+        Object.values(value).every(policy => TOOL_POLICY_VALUES.includes(policy))
       );
       if (!record || record.version !== 1 || !Number.isSafeInteger(record.sequence) || record.sequence < 1 ||
           !record.state || !Array.isArray(record.state.queue) ||

@@ -1,7 +1,7 @@
 const { annotateFileSources, checkToolCallPolicy, DEFAULT_PII_RULES, findSensitiveContent, redactSensitiveContent, summarizeSensitiveContent, validatePiiRules } = require("../policy/tool-policy");
 const { endpoint, jsonRequest, streamChatRequest, isOpenRouter } = require("../models/http");
 const { estimatedTokens, positiveInteger } = require("../models/limits");
-const { DEFAULT_MAX_TOOL_CALLS } = require("../constants");
+const { DEFAULT_MAX_TOOL_CALLS, SUBPLUGIN_SOURCE } = require("../constants");
 const { TOOL_DEFINITIONS, availableToolEntries, chatInputEstimate, toolArguments } = require("../tools/tools");
 const { mcpToolName } = require("../mcp/chat-tools");
 
@@ -129,7 +129,7 @@ async function runChat(settings, limitsTracker, messages, options = {}) {
     const approval = typeof onExternalSensitiveContent === "function" &&
       await onExternalSensitiveContent(summarizeSensitiveContent(findings), task.tool.external.destination);
     if (approval !== true) {
-      const source = task.tool.external.source === "trusted Obsidian subplugin" ? "Obsidian subplugin" : "MCP";
+      const source = task.tool.external.source === SUBPLUGIN_SOURCE ? "Obsidian subplugin" : "MCP";
       throw new Error(`${source} request blocked: privacy rules matched and the content was not approved.`);
     }
   };
@@ -259,7 +259,7 @@ async function runChat(settings, limitsTracker, messages, options = {}) {
       let sources = [];
       const external = task.tool.external;
       if (external && !task.tool.available()) {
-        const source = external.source === "trusted Obsidian subplugin" ? "Obsidian tool provider" : "MCP tool";
+        const source = external.source === SUBPLUGIN_SOURCE ? "Obsidian tool provider" : "MCP tool";
         throw new Error(`${source} is no longer available.`);
       }
       const externalPolicy = external ? task.tool.policy() : null;
@@ -305,11 +305,11 @@ async function runChat(settings, limitsTracker, messages, options = {}) {
       } else if (external) {
         await approveExternalArguments(task);
         if (!task.tool.available()) {
-          const source = external.source === "trusted Obsidian subplugin" ? "Obsidian tool provider" : "MCP tool";
+          const source = external.source === SUBPLUGIN_SOURCE ? "Obsidian tool provider" : "MCP tool";
           throw new Error(`${source} is no longer available.`);
         }
         if (task.tool.policy() !== externalPolicy) {
-          const source = external.source === "trusted Obsidian subplugin" ? "Obsidian subplugin" : "MCP";
+          const source = external.source === SUBPLUGIN_SOURCE ? "Obsidian subplugin" : "MCP";
           throw new Error(`${source} tool policy changed; request the tool again.`);
         }
         content = await task.tool.execute(task.args);

@@ -1,8 +1,8 @@
 const { RE2 } = require("re2-wasm");
 const { persistedDynamicTargets } = require("./privacy-targets");
+const { toolPolicyOrAsk } = require("./policy-values");
 
 const ALL_VAULT_CONTENT = "all_vault_content";
-const TOOL_POLICY_VALUES = ["ask", "allow", "deny"];
 const MAX_PII_RULES = 100;
 const MAX_RULE_PATTERN_LENGTH = 500;
 const LEGACY_EMAIL_PATTERN = String.raw`\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b`;
@@ -65,9 +65,9 @@ function getToolPolicy(settings, toolName) {
   if (configured === undefined) {
     if (toolName === "ask_user") return "allow";
     const fallback = settings && settings.defaultToolPolicy;
-    return TOOL_POLICY_VALUES.includes(fallback) ? fallback : "ask";
+    return toolPolicyOrAsk(fallback);
   }
-  return TOOL_POLICY_VALUES.includes(configured) ? configured : "ask";
+  return toolPolicyOrAsk(configured);
 }
 
 async function checkToolCallPolicy(settings, toolName, args, requestPermission) {
@@ -537,7 +537,6 @@ module.exports = {
   ALL_VAULT_CONTENT,
   annotateFileSources,
   DEFAULT_PII_RULES,
-  TOOL_POLICY_VALUES,
   checkToolCallPolicy,
   exportPiiRules,
   findSensitiveContent,

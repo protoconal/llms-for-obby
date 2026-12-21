@@ -336,8 +336,8 @@ class ChatSession {
         }
         if (!actions.size) this.notePiiActions.delete(path);
       }
-      if (this.silencedPiiRules.delete(path)) changed = true;
-      else changed = true;
+      this.silencedPiiRules.delete(path);
+      changed = true;
     }
     if (changed) this.emit();
   }

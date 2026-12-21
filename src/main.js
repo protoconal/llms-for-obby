@@ -25,6 +25,7 @@ const { SubpluginToolRegistry } = require("./tools/subplugin-registry");
 const { LocalMcpController } = require("./mcp/server-controller");
 const { CONTEXT_MODES, usesActiveNote, usesVault } = require("./chat/context-mode");
 const { pluginDataPath } = require("./plugin-paths");
+const { uniquePath } = require("./vault/unique-path");
 
 const CHUNK_VERSION = 2;
 
@@ -185,6 +186,12 @@ module.exports = class LLMPlugin extends Plugin {
       new SkillPicker(this.app, await this.skills(), skill => this.runSkill(skill)).open();
     } catch (error) { new Notice(`Could not load skills: ${error.message}`); }
   }
+  async createAndOpenNote(base, content) {
+    const path = uniquePath(this.app.vault, base, "md", " ");
+    const created = await this.app.vault.create(path, content);
+    await this.app.workspace.getLeaf(false).openFile(created);
+    new Notice(`Created ${path}`);
+  }
   async runSkill(skill) {
     try {
       const file = this.app.workspace.getActiveFile();
@@ -192,11 +199,7 @@ module.exports = class LLMPlugin extends Plugin {
       new Notice(`Running ${skill.name}...`);
       const content = await this.answer(`Apply the "${skill.name}" skill.`, { contextMode: skill.context, skill });
       const base = (file ? file.path.replace(/\.md$/i, "") : skill.name) + ` - ${skill.name}`;
-      let path = `${base}.md`, i = 1;
-      while (this.app.vault.getAbstractFileByPath(path)) path = `${base} ${i++}.md`;
-      const created = await this.app.vault.create(path, content);
-      await this.app.workspace.getLeaf(false).openFile(created);
-      new Notice(`Created ${path}`);
+      await this.createAndOpenNote(base, content);
     } catch (error) { new Notice(`Skill failed: ${error.message}`); }
   }
   async activateView(type, label) {
@@ -387,11 +390,7 @@ module.exports = class LLMPlugin extends Plugin {
         { role: "user", content: `Source note: ${file.path}\n${source}\n\n${contextMessage(results)}` }
       ], { onSensitiveContent: rules => this.confirmSensitiveContent(rules) });
       const base = file.path.replace(/\.md$/i, "") + " - Wiki";
-      let path = `${base}.md`, i = 1;
-      while (this.app.vault.getAbstractFileByPath(path)) path = `${base} ${i++}.md`;
-      const created = await this.app.vault.create(path, content);
-      await this.app.workspace.getLeaf(false).openFile(created);
-      new Notice(`Created ${path}`);
+      await this.createAndOpenNote(base, content);
     } catch (error) { new Notice(`Wiki generation failed: ${error.message}`); }
   }
 };

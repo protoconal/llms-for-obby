@@ -1,5 +1,6 @@
 const { FuzzySuggestModal } = require("obsidian");
 const { ARCHIVE_FOLDER, isArchivePath } = require("../vault/archive-path");
+const { uniquePath } = require("../vault/unique-path");
 
 function parseArchive(content) {
   const data = JSON.parse(content);
@@ -17,8 +18,7 @@ class ChatArchives {
   async create(content, extension) {
     if (!this.vault.getAbstractFileByPath(ARCHIVE_FOLDER)) await this.vault.createFolder(ARCHIVE_FOLDER);
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-    let path = `${ARCHIVE_FOLDER}/${stamp}.${extension}`, suffix = 1;
-    while (this.vault.getAbstractFileByPath(path)) path = `${ARCHIVE_FOLDER}/${stamp}-${suffix++}.${extension}`;
+    const path = uniquePath(this.vault, `${ARCHIVE_FOLDER}/${stamp}`, extension);
     return this.vault.create(path, content);
   }
   async exportMarkdown(messages, { includeToolCalls = false, transcript = null } = {}) {

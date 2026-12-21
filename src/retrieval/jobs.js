@@ -94,7 +94,9 @@ class JobsView extends ItemView {
     head.createEl("h3", { text: "Embedding jobs" });
     if (this.jobs.destination) head.createEl("div", { text: `Destination: ${this.jobs.destination}`, cls: "llms-jobs-destination" });
     if (this.jobs.items.length) {
-      this.progressText = head.createEl("div", { text: "", cls: "llms-jobs-progress-text" });
+      const line = head.createEl("div", { cls: "llms-jobs-progress-line" });
+      this.progressText = line.createEl("span", { text: "", cls: "llms-jobs-progress-text" });
+      this.progressPercent = line.createEl("span", { text: "", cls: "llms-jobs-percent" });
       const track = head.createEl("div", { cls: "llms-jobs-track", attr: { role: "progressbar", "aria-label": "Embedding progress", "aria-valuemin": "0" } });
       this.progressTrack = track;
       this.progressBar = track.createEl("div", { cls: "llms-jobs-bar" });
@@ -133,10 +135,13 @@ class JobsView extends ItemView {
   }
   renderSummary() {
     const { total, done, counts } = this.jobs.progress();
+    const percent = total ? Math.round(done / total * 100) : 0;
     this.progressText.setText(`${done} of ${total} notes processed`);
+    this.progressPercent.setText(`${percent}%`);
+    this.progressTrack.setAttr("data-state", done < total ? "active" : counts.failed > 0 ? "failed" : "complete");
     this.progressTrack.setAttr("aria-valuemax", String(total));
     this.progressTrack.setAttr("aria-valuenow", String(done));
-    this.progressBar.style.width = `${total ? Math.round(done / total * 100) : 0}%`;
+    this.progressBar.style.width = `${percent}%`;
     this.summary.empty();
     for (const status of STATUS_ORDER) {
       if (counts[status] > 0) this.summary.createEl("span", { text: `${counts[status]} ${status}`, cls: `llms-jobs-chip ${statusClass(status)}` });

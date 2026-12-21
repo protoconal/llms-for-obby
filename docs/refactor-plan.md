@@ -21,7 +21,7 @@ Phase A, bug fixes
 - [x] A1 MCP schema sanitizer keeps parameters named `title`, `description`, …
 - [x] A2 Tool-activity line is not prefixed twice
 - [x] A3 Usage tooltip shows a separator instead of a literal `<br>`
-- [ ] A4 Streaming request errors are redacted
+- [x] A4 Streaming request errors are redacted
 - [ ] A5 Ollama `thinking` counts as reasoning in the max-tokens error
 - [ ] A6 Remove the no-op branch in `pruneStaleNoteDefaults`
 

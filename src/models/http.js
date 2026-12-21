@@ -2,6 +2,45 @@ const { requestUrl } = require("obsidian");
 const { diagnostic } = require("../diagnostics");
 
 const MIN_REDACTED_LENGTH = 4;
+const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
+
+// Strings to redact from error text. Built only when a request fails; very short fragments are skipped
+// because redacting them would garble the message without protecting anything.
+function sensitiveValues(key, body) {
+  return [key, ...(body && Array.isArray(body.input) ? body.input : [body && body.input]),
+    ...(body && Array.isArray(body.documents) ? body.documents : []),
+    ...(body && Array.isArray(body.messages) ? body.messages.flatMap(m => [
+      m.content, ...(Array.isArray(m.tool_calls) ? m.tool_calls.map(call =>
+        typeof call?.function?.arguments === "string" ? call.function.arguments : JSON.stringify(call?.function?.arguments)) : [])
+    ]) : [])]
+    .filter(value => typeof value === "string" && value.length && (value === key || value.length >= MIN_REDACTED_LENGTH))
+    .sort((a, b) => b.length - a.length);
+}
+
+function redactError(value, key, body) {
+  let text = String(value);
+  for (const sensitive of sensitiveValues(key, body)) {
+    text = text.split(sensitive).join("[redacted]");
+    const escaped = JSON.stringify(sensitive).slice(1, -1);
+    if (escaped !== sensitive) text = text.split(escaped).join("[redacted]");
+  }
+  return text.replace(/\s+/g, " ").slice(0, 2000);
+}
+
+function requestContext(method, target, body) {
+  return `${method} ${target.origin}${target.pathname}${body && body.model ? ` (model: ${body.model})` : ""}`;
+}
+
+function requestHeaders(target, key) {
+  const headers = { "Content-Type": "application/json" };
+  if (key) {
+    if (target.protocol !== "https:" && !LOOPBACK_HOSTS.includes(target.hostname)) {
+      throw new Error("Refusing to send an API key over plain HTTP to a non-local host. Use HTTPS.");
+    }
+    headers.Authorization = "Bearer " + key;
+  }
+  return headers;
+}
 
 function endpoint(base, path) {
   const url = new URL(base);
@@ -15,39 +54,14 @@ function endpoint(base, path) {
 
 async function jsonRequest(url, method = "GET", body, key = "") {
   const target = new URL(url);
-  const context = `${method} ${target.origin}${target.pathname}${body && body.model ? ` (model: ${body.model})` : ""}`;
-  // Strings to redact from error text. Built only when a request fails; very short fragments are skipped
-  // because redacting them would garble the message without protecting anything.
-  const sensitiveValues = () => [key, ...(body && Array.isArray(body.input) ? body.input : [body && body.input]),
-    ...(body && Array.isArray(body.documents) ? body.documents : []),
-    ...(body && Array.isArray(body.messages) ? body.messages.flatMap(m => [
-      m.content, ...(Array.isArray(m.tool_calls) ? m.tool_calls.map(call =>
-        typeof call?.function?.arguments === "string" ? call.function.arguments : JSON.stringify(call?.function?.arguments)) : [])
-    ]) : [])]
-    .filter(value => typeof value === "string" && value.length && (value === key || value.length >= MIN_REDACTED_LENGTH))
-    .sort((a, b) => b.length - a.length);
-  const sanitize = value => {
-    let text = String(value);
-    for (const value of sensitiveValues()) {
-      text = text.split(value).join("[redacted]");
-      const escaped = JSON.stringify(value).slice(1, -1);
-      if (escaped !== value) text = text.split(escaped).join("[redacted]");
-    }
-    return text.replace(/\s+/g, " ").slice(0, 2000);
-  };
+  const context = requestContext(method, target, body);
   const fail = (message, status) => {
-    const error = new Error(sanitize(message));
+    const error = new Error(redactError(message, key, body));
     if (status !== undefined) error.status = status;
     console.error("[LLMs for Obsidian]", error.message);
     return error;
   };
-  const headers = { "Content-Type": "application/json" };
-  if (key) {
-    const { protocol, hostname } = new URL(url);
-    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
-    if (protocol !== "https:" && !loopback) throw new Error("Refusing to send an API key over plain HTTP to a non-local host. Use HTTPS.");
-    headers.Authorization = "Bearer " + key;
-  }
+  const headers = requestHeaders(target, key);
   let response;
   const started = Date.now();
   const count = Array.isArray(body?.input) ? body.input.length : undefined;
@@ -86,14 +100,8 @@ const MAX_STREAM_BYTES = 16 * 1024 * 1024;
 async function streamChatRequest(url, body, key = "", ollama = false, onDelta = null) {
   if (typeof fetch !== "function") throw new Error("Streaming requires fetch, which is unavailable in this environment.");
   const target = new URL(url);
-  const context = `POST ${target.origin}${target.pathname}${body && body.model ? ` (model: ${body.model})` : ""}`;
-  const headers = { "Content-Type": "application/json" };
-  if (key) {
-    const { protocol, hostname } = target;
-    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
-    if (protocol !== "https:" && !loopback) throw new Error("Refusing to send an API key over plain HTTP to a non-local host. Use HTTPS.");
-    headers.Authorization = "Bearer " + key;
-  }
+  const context = requestContext("POST", target, body);
+  const headers = requestHeaders(target, key);
   const started = Date.now();
   diagnostic("API stream started", {});
   let response;
@@ -102,11 +110,11 @@ async function streamChatRequest(url, body, key = "", ollama = false, onDelta = 
   } catch (error) {
     diagnostic("API stream failed", { durationMs: Date.now() - started });
     // eslint-disable-next-line preserve-caught-error -- like jsonRequest, pass on only the message, not the original error object
-    throw new Error(`Request could not complete: ${context}. ${error.message}`);
+    throw new Error(redactError(`Request could not complete: ${context}. ${error.message}`, key, body));
   }
   if (!response.ok) {
     let detail = "";
-    try { detail = (await response.text()).replace(/\s+/g, " ").slice(0, 500); }
+    try { detail = redactError(await response.text(), key, body).slice(0, 500); }
     catch (_) { /* ignore unreadable error body */ }
     const error = new Error(`Request failed (HTTP ${response.status}): ${context}. ${detail || "No response body."}`);
     error.status = response.status;

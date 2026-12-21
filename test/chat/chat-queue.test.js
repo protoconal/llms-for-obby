@@ -337,20 +337,20 @@ test("previously queued jobs retain their original no-tools behavior", async () 
 test("searches require a decision unless the session-only guard is bypassed", async () => {
   const { session, files } = setup(async () => "unused");
   await session.ready;
-  const denied = session.requestSearchPermission({ toolName: "vault_read_file", args: { path: "Notes/a.md", offset: 0 } });
+  const denied = session.requestToolPermission({ toolName: "vault_read_file", args: { path: "Notes/a.md", offset: 0 } });
   await until(() => !!session.pendingPermission);
   assert.equal(session.pendingPermission.argsDisplay, "File: Notes/a.md");
-  session.decideSearchPermission(false);
+  session.decideToolPermission(false);
   assert.equal(await denied, false);
   assert.match(session.transcript.at(-1).content, /Tool vault_read_file denied\./);
-  const queryApproved = session.requestSearchPermission({ toolName: "vault_obsidian_search", args: "meeting notes" });
+  const queryApproved = session.requestToolPermission({ toolName: "vault_obsidian_search", args: "meeting notes" });
   await until(() => !!session.pendingPermission);
   assert.equal(session.pendingPermission.argsDisplay, "Query: meeting notes");
-  session.decideSearchPermission(true);
+  session.decideToolPermission(true);
   assert.equal(await queryApproved, true);
   assert.equal(session.transcript.at(-1).content, "Tool vault_obsidian_search approved (Query: meeting notes).");
-  session.toggleSearchGuards();
-  assert.equal(await session.requestSearchPermission({ toolName: "vault_read_file", args: { path: "Notes/a.md", offset: 4000 } }), true);
+  session.toggleAskBypass();
+  assert.equal(await session.requestToolPermission({ toolName: "vault_read_file", args: { path: "Notes/a.md", offset: 4000 } }), true);
   assert.equal(session.transcript.at(-1).content, "Tool vault_read_file automatically approved (Ask-policy bypass) (File: Notes/a.md (offset 4000)).");
   await session.reportToolPolicyDecision({ toolName: "vault_read_file", policy: "allow", allowed: true, args: { path: "Notes/b.md", offset: 0 } });
   assert.equal(session.transcript.at(-1).content, "Tool vault_read_file allowed by allow policy (File: Notes/b.md).");
@@ -362,11 +362,11 @@ test("searches require a decision unless the session-only guard is bypassed", as
   assert.equal(session.transcript.some(m => m.content === "Request limit: Another limit warning."), false);
   const restored = setup(async () => "unused", files);
   await restored.session.ready;
-  assert.equal(restored.session.ignoreSearchGuards, false);
-  session.toggleSearchGuards();
-  const pending = session.requestSearchPermission({ toolName: "vault_read_file" });
+  assert.equal(restored.session.bypassAskPolicies, false);
+  session.toggleAskBypass();
+  const pending = session.requestToolPermission({ toolName: "vault_read_file" });
   await until(() => !!session.pendingPermission);
-  session.toggleSearchGuards();
+  session.toggleAskBypass();
   assert.equal(await pending, true);
 });
 
@@ -448,9 +448,9 @@ test("default actions remember per-note privacy choices and session/global tool 
   assert.equal(session.notePiiActions.has("pii test.md"), false);
   assert.equal(session.activeNoticeActions(blockNotice).length, 0);
 
-  const sessionTool = session.requestSearchPermission({ toolName: "vault_obsidian_search", args: "notes" });
+  const sessionTool = session.requestToolPermission({ toolName: "vault_obsidian_search", args: "notes" });
   await until(() => !!session.pendingPermission);
-  session.decideSearchPermission(true, "session");
+  session.decideToolPermission(true, "session");
   assert.equal(await sessionTool, true);
   assert.equal(session.sessionToolPolicies.get("vault_obsidian_search"), "allow");
   const sessionNotice = session.transcript.at(-1);
@@ -459,9 +459,9 @@ test("default actions remember per-note privacy choices and session/global tool 
   assert.equal(session.sessionToolPolicies.has("vault_obsidian_search"), false);
   assert.equal(session.activeNoticeActions(sessionNotice).length, 0);
 
-  const globalTool = session.requestSearchPermission({ toolName: "vault_read_file", args: { path: "a.md", offset: 0 } });
+  const globalTool = session.requestToolPermission({ toolName: "vault_read_file", args: { path: "a.md", offset: 0 } });
   await until(() => !!session.pendingPermission);
-  session.decideSearchPermission(false, "global");
+  session.decideToolPermission(false, "global");
   assert.equal(await globalTool, false);
   assert.equal(saved, 1);
   assert.equal(session.plugin.settings.toolPolicies.vault_read_file, "deny");
@@ -495,7 +495,7 @@ test("default actions remember per-note privacy choices and session/global tool 
 test("external tool permission always requires a decision and never saves arguments", async () => {
   const { session, files } = setup(async () => "unused");
   await session.ready;
-  session.toggleSearchGuards();
+  session.toggleAskBypass();
   const request = { toolName: "lookup", provider: "server", destination: "https://example.test/mcp",
     args: { secret: "private-argument", long: "x".repeat(5000) } };
   const pending = session.requestExternalToolPermission(request);
@@ -507,12 +507,12 @@ test("external tool permission always requires a decision and never saves argume
   await session.persist();
   let settled = false;
   pending.then(() => { settled = true; });
-  session.toggleSearchGuards();
-  session.toggleSearchGuards();
+  session.toggleAskBypass();
+  session.toggleAskBypass();
   await Promise.resolve();
   assert.equal(settled, false);
   assert.ok(session.pendingPermission);
-  session.decideSearchPermission(false);
+  session.decideToolPermission(false);
   assert.equal(await pending, false);
   assert.equal(session.pendingPermission, null);
   assert.equal(JSON.stringify(session.transcript).includes("private-argument"), false);
@@ -526,7 +526,7 @@ test("external tool permission always requires a decision and never saves argume
   assert.equal(Buffer.byteLength(JSON.stringify(boundaryArgs)), 8192);
   const boundary = session.requestExternalToolPermission({ ...request, args: boundaryArgs });
   assert.equal(session.pendingPermission.argsDisplay, JSON.stringify(boundaryArgs));
-  session.decideSearchPermission(true);
+  session.decideToolPermission(true);
   assert.equal(await boundary, true);
 });
 
@@ -543,7 +543,7 @@ test("queue forwards distinct external tool and recipient-specific privacy appro
   });
   await session.send("question");
   await until(() => !!session.pendingPermission);
-  session.decideSearchPermission(true);
+  session.decideToolPermission(true);
   await until(() => !!session.pendingSensitiveContent);
   assert.equal(session.pendingSensitiveContent.destination, undefined);
   session.decideSensitiveContentPermission(true);
@@ -795,7 +795,7 @@ test("toolActionsSummary reflects global defaults, session overrides, Ask bypass
   session.setSessionToolPolicy("vault_read_file", "allow");
   session.setSessionToolPolicy("ask_user", "ask");
   session.setSessionToolPolicy("nonexistent_tool", "allow");
-  session.toggleSearchGuards();
+  session.toggleAskBypass();
   const updated = session.toolActionsSummary();
   assert.equal(updated.overrideCount, 2);
   assert.equal(updated.builtinTools.find(t => t.name === "vault_read_file").effectiveAction, "allow");

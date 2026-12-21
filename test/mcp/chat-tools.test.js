@@ -22,14 +22,14 @@ const server = () => ({ id: "mcp-test", name: "Test server", url: "http://127.0.
 const settings = () => ({ chatProvider: "openai", chatUrl: "https://example.com/v1", chatModel: "model",
   piiScanEnabled: false, defaultToolPolicy: "allow", mcpServers: [server()] });
 
-async function setup(s, result = { content: [{ type: "text", text: "hello" }] }) {
+async function setup(s, result = { content: [{ type: "text", text: "hello" }] }, tools = [tool]) {
   const calls = [];
   let callbacks;
   const manager = new McpConnections(options => {
     callbacks = options;
     return {
       connect: async () => {},
-      listTools: async () => [tool],
+      listTools: async () => tools,
       callTool: async (...args) => { calls.push(args); return result; },
       close: async () => {}
     };
@@ -69,6 +69,26 @@ test("chat exposes only enabled MCP tools and sends validated calls after extern
     { content: [{ type: "text", text: "hello" }] });
   s.mcpServers[0].toolSettings[0].enabled = false;
   assert.deepEqual(h.entries(), []);
+  await h.manager.close();
+});
+
+test("MCP schema annotations do not remove parameter names", async () => {
+  const namedTool = { name: "echo", description: "Echo a value", inputSchema: {
+    type: "object",
+    properties: {
+      title: { type: "string", description: "A title" },
+      description: { type: "string", description: "A description" },
+      default: { type: "string", description: "A default" },
+      examples: { type: "array", items: { type: "string", title: "t" }, description: "Examples" }
+    },
+    required: ["title"]
+  } };
+  const s = settings();
+  const h = await setup(s, { content: [{ type: "text", text: "hello" }] }, [namedTool]);
+  const parameters = h.entries()[0].definition.function.parameters;
+  assert.deepEqual(Object.keys(parameters.properties), ["title", "description", "default", "examples"]);
+  assert.equal(parameters.properties.title.description, undefined);
+  assert.equal(parameters.properties.examples.items.title, undefined);
   await h.manager.close();
 });
 

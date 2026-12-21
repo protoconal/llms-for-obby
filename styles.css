@@ -50,7 +50,7 @@
 .llms-storage th { text-align: left; color: var(--text-muted); font-weight: normal; padding: 4px 0; }
 .llms-storage td { text-align: right; padding: 4px 0; }
 .llms-storage tr + tr { border-top: 1px solid var(--background-modifier-border); }
-.llms-storage-error { color: var(--text-error); }
+.llms-error { color: var(--text-error); }
 .llms-mcp-server {
   margin: 12px 0;
   padding: 8px 12px;

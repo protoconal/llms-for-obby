@@ -1,31 +1,31 @@
 const { Notice, Setting } = require("obsidian");
 const { getToolDefinitions } = require("../tools/tools");
-const { SERVER_TOOL_NAMES } = require("./server-vault");
+const { READ_ONLY_TOOL_NAMES } = require("../tools/definitions");
+const { saveSetting } = require("../settings/save-setting");
 
 function serverPanel(el, plugin, redraw) {
   const controller = plugin.localMcpServer;
   new Setting(el).setName("Local MCP server").setHeading();
   el.createDiv({ cls: "llms-notice", text: "Off by default. Local clients need a session-only credential. Every call requires approval, and sensitive results require separate approval before disclosure." });
   if (!controller) {
-    el.createDiv({ cls: "llms-storage-error", text: "Local MCP server is unavailable on this platform." });
+    el.createDiv({ cls: "llms-error", text: "Local MCP server is unavailable on this platform." });
     return;
   }
   const selected = plugin.settings.localMcpTools;
-  if (!Array.isArray(selected) || selected.some(name => !SERVER_TOOL_NAMES.includes(name)) ||
+  if (!Array.isArray(selected) || selected.some(name => !READ_ONLY_TOOL_NAMES.includes(name)) ||
       new Set(selected).size !== selected.length) {
-    el.createDiv({ cls: "llms-storage-error", text: "Local MCP server tool settings are invalid. Repair plugin data before starting the server." });
+    el.createDiv({ cls: "llms-error", text: "Local MCP server tool settings are invalid. Repair plugin data before starting the server." });
     return;
   }
   const state = controller.state();
-  for (const definition of getToolDefinitions().filter(item => SERVER_TOOL_NAMES.includes(item.function.name))) {
+  for (const definition of getToolDefinitions().filter(item => READ_ONLY_TOOL_NAMES.includes(item.function.name))) {
     const { name, description } = definition.function;
     new Setting(el).setName(name).setDesc(description).addToggle(toggle => toggle
       .setValue(selected.includes(name)).setDisabled(state.running).onChange(async enabled => {
         const previous = plugin.settings.localMcpTools;
-        plugin.settings.localMcpTools = enabled ? [...previous, name] : previous.filter(item => item !== name);
-        try { await plugin.saveSettings(); }
+        const next = enabled ? [...previous, name] : previous.filter(item => item !== name);
+        try { await saveSetting(plugin, "localMcpTools", next); }
         catch (error) {
-          plugin.settings.localMcpTools = previous;
           toggle.setValue(!enabled);
           new Notice(`Local MCP tool selection not saved: ${error.message}`, 10000);
         }

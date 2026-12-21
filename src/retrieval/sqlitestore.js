@@ -56,8 +56,8 @@ class SQLiteStore {
         extension = createRequire(path.join(path.dirname(this.databasePath), "main.js"))("sqlite-vec").getLoadablePath();
       } catch (first) {
         try { extension = require("sqlite-vec").getLoadablePath(); }
-        catch (_) {
-          throw new Error(`sqlite-vec extension unavailable: ${first.message}. Install it in ${path.dirname(this.databasePath)} with "npm ci --omit=dev", or use a release zip. See setup instructions.`);
+        catch {
+          throw new Error(`sqlite-vec extension unavailable: ${first.message}. Install it in ${path.dirname(this.databasePath)} with "npm ci --omit=dev", or use a release zip. See setup instructions.`, { cause: first });
         }
       }
     }
@@ -85,10 +85,10 @@ class SQLiteStore {
       const message = error.stderr || "";
       if (message.includes("CHECK constraint failed: ok=1")) throw new CollectionMismatchError();
       if (/^Unable to start|^SQLite output exceeds|^SQLite server was stopped/.test(error.message)) throw error;
-      throw new Error(`SQLite operation failed: ${message || error.message}`);
+      throw new Error(`SQLite operation failed: ${message || error.message}`, { cause: error });
     }
     try { return output.trim() ? JSON.parse(output) : []; }
-    catch (_) { throw new Error("SQLite returned invalid JSON."); }
+    catch { throw new Error("SQLite returned invalid JSON."); }
   }
   async list() {
     return this.execute(`SELECT id, path FROM chunks WHERE collection=${this.collection};`);

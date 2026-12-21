@@ -133,7 +133,7 @@ test("connection tests use sample input, report dimensions and restore buttons o
   await chat.button.click();
   assert.match(chat.description, /Chat API test succeeded/);
   const body = JSON.parse(h.requests.at(-1).body);
-  assert.equal(body.options.num_predict, 16);
+  assert.equal(body.options.num_predict, 256);
   assert.deepEqual(body.messages, [{ role: "user", content: "Reply with the word OK." }]);
   assert.equal(plugin.settings.chatMaxTokens, 1000);
   h.respond = () => ({ status: 400, json: { error: { message: "Unknown model" } } });

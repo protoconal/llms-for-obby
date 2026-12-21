@@ -1,4 +1,5 @@
 <script>
+  import Drawer from "./Drawer.svelte";
   import { tick } from "svelte";
 
   let {
@@ -12,7 +13,6 @@
     onResetAllNotePiiActions
   } = $props();
 
-  const panelId = $props.id();
   let selectedNote = $state("");
   let configureOpen = $state(false);
   let configureEl = $state(null);
@@ -121,83 +121,24 @@
     if (action === "redact") return "override";
     return "ask";
   }
-
-  function toggle() {
-    if (onToggle) onToggle();
-    open = !open;
-  }
-
-  function close() {
-    open = false;
-  }
-
-  function onKeydown(event) {
-    if (event.key === "Escape" && open) {
-      if (noteMenuOpen) {
-        event.stopPropagation();
-        noteMenuOpen = false;
-        noteSearch = "";
-        return;
-      }
-      event.stopPropagation();
-      close();
-    }
-  }
 </script>
 
-<svelte:window onkeydown={onKeydown} />
-
-{#if !open}
-  <div class="note-defaults-collapsed">
-    <button
-      type="button"
-      class="note-defaults-toggle"
-      aria-expanded="false"
-      aria-controls={panelId}
-      onclick={toggle}
-    >
-      <span class="chevron" aria-hidden="true">▸</span>
-      <span class="toggle-title">Privacy scanner decisions</span>
-      <span class="summary-pills">
-        {#if summary?.noteCount}
-          <span class="pill">{summary.noteCount} note{summary.noteCount === 1 ? "" : "s"}</span>
-          {#if summary.counts.allow}<span class="pill allow">Allow {summary.counts.allow}</span>{/if}
-          {#if summary.counts.redact}<span class="pill override">Redact {summary.counts.redact}</span>{/if}
-          {#if summary.counts.block}<span class="pill deny">Block {summary.counts.block}</span>{/if}
-        {:else}
-          <span class="pill">None</span>
-        {/if}
-      </span>
-    </button>
-  </div>
-{:else}
-  <div class="note-defaults-scrim" aria-hidden="true" onclick={close}></div>
-  <section
-    id={panelId}
-    class="note-defaults-drawer"
-    aria-label="Privacy scanner decisions"
-  >
-    <div class="drawer-header">
-      <button
-        type="button"
-        class="note-defaults-toggle expanded"
-        aria-expanded="true"
-        aria-controls={panelId}
-        onclick={close}
-      >
-        <span class="chevron" aria-hidden="true">▾</span>
-        <span class="toggle-title">Privacy scanner decisions</span>
-        <span class="summary-pills">
-          {#if summary?.noteCount}
-            <span class="pill">{summary.noteCount} note{summary.noteCount === 1 ? "" : "s"}</span>
-          {/if}
-        </span>
-      </button>
-      <button type="button" class="collapse-btn" onclick={close}>Collapse</button>
-    </div>
-
-    <div class="drawer-body">
-      <div class="overview-card">
+<Drawer title="Privacy scanner decisions" bind:open {onToggle} bodyGap="8px">
+  {#snippet pills()}
+    {#if summary?.noteCount}
+      <span class="pill">{summary.noteCount} note{summary.noteCount === 1 ? "" : "s"}</span>
+      {#if summary.counts.allow}<span class="pill allow">Allow {summary.counts.allow}</span>{/if}
+      {#if summary.counts.redact}<span class="pill override">Redact {summary.counts.redact}</span>{/if}
+      {#if summary.counts.block}<span class="pill deny">Block {summary.counts.block}</span>{/if}
+    {:else}
+      <span class="pill">None</span>
+    {/if}
+  {/snippet}
+  {#snippet openPills()}
+    {#if summary?.noteCount}<span class="pill">{summary.noteCount} note{summary.noteCount === 1 ? "" : "s"}</span>{/if}
+  {/snippet}
+  {#snippet children()}
+<div class="overview-card">
         <div class="overview-row">
           <div class="overview-item">
             <span class="overview-label">Privacy scan</span>
@@ -405,9 +346,8 @@
           </div>
         {/if}
       </div>
-    </div>
-  </section>
-{/if}
+  {/snippet}
+</Drawer>
 
 <style>
   .note-defaults-collapsed {

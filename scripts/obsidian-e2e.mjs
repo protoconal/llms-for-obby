@@ -92,7 +92,7 @@ async function waitForDesktop(vnc, web) {
       await checkDesktopSocket();
       return;
     } catch (error) {
-      if (attempt === 49) throw new Error(`Browser desktop did not become ready: ${error.message}`);
+      if (attempt === 49) throw new Error(`Browser desktop did not become ready: ${error.message}`, { cause: error });
       await delay(200);
     }
   }
@@ -108,7 +108,7 @@ async function connect(app) {
       const browser = await chromium.connectOverCDP(endpoint, { timeout: 1000 });
       return { browser, endpoint };
     } catch (error) {
-      if (attempt === 119) throw new Error(`Obsidian debugging endpoint did not become ready: ${error.message}`);
+      if (attempt === 119) throw new Error(`Obsidian debugging endpoint did not become ready: ${error.message}`, { cause: error });
       await delay(500);
     }
   }

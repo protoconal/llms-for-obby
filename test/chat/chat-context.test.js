@@ -43,7 +43,7 @@ test("plugin bootstraps commands and chat session can send and clear a message",
   plugin.addCommand = command => commands.push(command.id);
   plugin.app = { vault: mockVault() };
   await plugin.onload();
-  assert.deepEqual(commands, ["open-chat", "open-chat-sessions", "open-index-jobs", "index-vault", "full-reindex-vault", "run-skill", "generate-wiki"]);
+  assert.deepEqual(commands, ["open-chat", "open-chat-sessions", "open-skills", "open-index-jobs", "index-vault", "full-reindex-vault", "run-skill", "generate-wiki"]);
   const view = factory({}).session;
   assert.equal(view.contextMode, "active");
   view.setContext("none");
@@ -356,7 +356,7 @@ test("combined context sends the active note first and allows follow-up vault se
   assert.equal(await plugin.answer("initial", {
     contextMode: "both", onSearch: query => activity.push(query), requestToolPermission: async () => true }), "answer");
   assert.deepEqual(queries, ["initial", "follow-up"]);
-  assert.deepEqual(activity, ["follow-up"]);
+  assert.deepEqual(activity, ["Searching vault: follow-up"]);
   const first = JSON.parse(h.requests[0].body);
   assert.ok(first.messages.findIndex(m => m.content?.includes("focused text")) <
     first.messages.findIndex(m => m.content?.includes("excerpt initial")));

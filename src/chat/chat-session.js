@@ -6,41 +6,21 @@ const { MESSAGE_LIMIT, createAttachment } = require("./chat-attachments");
 const { QUESTION_ANSWER_LIMIT } = require("../constants");
 const { compactConversation } = require("./compaction");
 const { processQueue } = require("./queue-runner");
-const { applyModelSelection } = require("../settings/model-providers");
-const { DEFAULT_PII_RULES, TOOL_POLICY_VALUES, getToolPolicy } = require("../policy/tool-policy");
+const { modelChoiceValue, selectModel } = require("../settings/model-providers");
+const { saveSetting } = require("../settings/save-setting");
+const { DEFAULT_PII_RULES } = require("../policy/pii-rules");
+const { TOOL_POLICY_VALUES, NOTE_PII_ACTIONS } = require("../policy/policy-values");
 const { getToolDefinitions } = require("../tools/tools");
 const { parseSlashSkill } = require("../vault/skills");
+const { usesActiveNote, usesVault, toContextMode } = require("./context-mode");
+const { NotePrivacyDefaults } = require("./note-privacy-defaults");
+const { displayExternalArgs, displayToolArgs, toolTrace } = require("./tool-display");
+const { toolActionsSummary: summarizeToolActions, noteDefaultsSummary: summarizeNoteDefaults,
+  chatModelOptions } = require("./session-summaries");
 
-const EXTERNAL_ARGS_BYTE_LIMIT = 8192;
-
-function displayExternalArgs(args) {
-  try {
-    const json = JSON.stringify(args);
-    return typeof json === "string" && new TextEncoder().encode(json).length <= EXTERNAL_ARGS_BYTE_LIMIT ? json : null;
-  } catch (_) {
-    return null;
-  }
-}
-
-function displayToolArgs(args) {
-  if (args === undefined || args === null) return "";
-  if (typeof args === "string") return `Query: ${args.length > 500 ? args.slice(0, 500) + "…" : args}`;
-  if (typeof args === "object" && !Array.isArray(args) && typeof args.path === "string") {
-    if (typeof args.recursive === "boolean") {
-      const folder = args.path || "/";
-      return args.recursive ? `Folder: ${folder} (recursive)` : `Folder: ${folder}`;
-    }
-    return args.offset > 0 ? `File: ${args.path} (offset ${args.offset})` : `File: ${args.path}`;
-  }
-  return displayExternalArgs(args) || "";
-}
-
-function toolTrace(args) {
-  const display = displayToolArgs(args);
-  if (!display) return "";
-  const singleLine = display.replace(/\s+/g, " ").trim();
-  const bounded = singleLine.length > 120 ? singleLine.slice(0, 119) + "…" : singleLine;
-  return ` (${bounded})`;
+function emptyUsage() {
+  return { promptTokens: 0, completionTokens: 0, totalTokens: 0, reportedCost: null, requests: 0,
+    contextEstimate: 0, contextLimit: null, lastPromptTokens: null };
 }
 
 // Chat state and actions, independent of rendering. The Svelte panel subscribes and re-reads state on change.
@@ -62,17 +42,17 @@ class ChatSession {
     this.pendingQuestion = null;
     this.pendingPermission = null;
     this.pendingSensitiveContent = null;
-    this.silencedPiiRules = new Map();
-    this.notePiiActions = new Map();
-    this.noteAllowStamps = new Map();
+    this.noteDefaults = new NotePrivacyDefaults(path => this.fileStamp(path));
+    this.notePiiActions = this.noteDefaults.actions;
+    this.silencedPiiRules = this.noteDefaults.silenced;
+    this.noteAllowStamps = this.noteDefaults.stamps;
     this.unredactedDisclosures = new Map();
     this.sessionToolPolicies = new Map();
     this.requestTraces = new WeakMap();
     this.reasoningTraces = new WeakMap();
     this.noticeActions = new WeakMap();
-    this.ignoreSearchGuards = false;
-    this.usage = { promptTokens: 0, completionTokens: 0, totalTokens: 0, reportedCost: null, requests: 0,
-      contextEstimate: 0, contextLimit: null, lastPromptTokens: null };
+    this.bypassAskPolicies = false;
+    this.usage = emptyUsage();
     this.skillId = "";
     this.skills = [];
     this.results = null;
@@ -89,13 +69,28 @@ class ChatSession {
   }
   subscribe(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   emit() { for (const listener of this.listeners) listener(); }
+  // Call inside this.exclusive(). `actions` links the notice to the defaults it created, if any.
+  async appendNotice(content, actions = null) {
+    const notice = { role: "notice", content };
+    if (actions?.length) this.noticeActions.set(notice, actions);
+    this.transcript = [...this.transcript, notice];
+    await this.persist();
+  }
+  finishSensitiveContentPermission(pending, resolved, verb, applied) {
+    pending.resolve(resolved);
+    this.exclusive(async () => {
+      const suffix = applied.length ? " (saved as default for note)" : "";
+      const summary = pending.rules.map(rule => `${rule.name} (${rule.count})`).join(", ");
+      await this.appendNotice(`Privacy scan ${verb}: ${summary}${suffix}.`, applied);
+      this.emit();
+    }).catch(error => new Notice(`Could not save privacy ${verb === "redacted" ? "redaction" : "approval"} notice: ${error.message}`));
+  }
   setBusy(busy) { this.busy = busy; this.emit(); if (!busy) this.processQueue(); }
   state() {
     return {
       queue: this.queue, history: this.history, messages: this.messages, transcript: this.transcript,
       summary: this.summary, dirty: this.dirty, usage: this.usage,
-      notePiiActions: Object.fromEntries([...this.notePiiActions].map(([path, actions]) => [path, Object.fromEntries(actions)])),
-      noteAllowStamps: Object.fromEntries(this.noteAllowStamps),
+      ...this.noteDefaults.toJSON(),
       sessionToolPolicies: Object.fromEntries(this.sessionToolPolicies),
       archive: this.archive ? { path: this.archive.file.path, content: this.archive.content } : null
     };
@@ -123,26 +118,7 @@ class ChatSession {
           };
         }
         this.dirty = !!state.dirty;
-        if (state.notePiiActions && typeof state.notePiiActions === "object") {
-          for (const [path, rules] of Object.entries(state.notePiiActions)) {
-            const actions = new Map();
-            for (const [ruleId, action] of Object.entries(rules || {})) {
-              if (!["allow", "redact", "block"].includes(action)) continue;
-              actions.set(ruleId, action);
-              if (action === "allow") {
-                const silenced = this.silencedPiiRules.get(path) || new Set();
-                silenced.add(ruleId);
-                this.silencedPiiRules.set(path, silenced);
-              }
-            }
-            if (actions.size) this.notePiiActions.set(path, actions);
-          }
-        }
-        if (state.noteAllowStamps && typeof state.noteAllowStamps === "object") {
-          for (const [path, stamp] of Object.entries(state.noteAllowStamps)) {
-            if (typeof stamp === "string") this.noteAllowStamps.set(path, stamp);
-          }
-        }
+        this.noteDefaults.restore(state.notePiiActions, state.noteAllowStamps);
         if (state.sessionToolPolicies && typeof state.sessionToolPolicies === "object") {
           for (const [toolName, policy] of Object.entries(state.sessionToolPolicies)) {
             if (TOOL_POLICY_VALUES.includes(policy)) this.sessionToolPolicies.set(toolName, policy);
@@ -211,11 +187,11 @@ class ChatSession {
   }
   setContext(mode) { this.contextMode = mode; this.emit(); }
   toggleContext(kind) {
-    const active = this.contextMode === "active" || this.contextMode === "both";
-    const vault = this.contextMode === "retrieval" || this.contextMode === "both";
+    const active = usesActiveNote(this.contextMode);
+    const vault = usesVault(this.contextMode);
     const nextActive = kind === "active" ? !active : active;
     const nextVault = kind === "retrieval" ? !vault : vault;
-    this.setContext(nextActive ? (nextVault ? "both" : "active") : (nextVault ? "retrieval" : "none"));
+    this.setContext(toContextMode(nextActive, nextVault));
   }
   async askQuestion(question, interactions) {
     this.toolActivity = "";
@@ -253,10 +229,10 @@ class ChatSession {
     this.emit();
     pending.reject(new Error("Question cancelled; the chat job is paused."));
   }
-  async requestSearchPermission({ toolName, args } = {}) {
+  async requestToolPermission({ toolName, args } = {}) {
     this.toolActivity = "";
     const argsDisplay = displayToolArgs(args);
-    const bypassed = this.ignoreSearchGuards;
+    const bypassed = this.bypassAskPolicies;
     const rawDecision = bypassed ? { approved: true, scope: "once" } : await new Promise(resolve => {
       this.pendingPermission = { toolName, ...(argsDisplay && { argsDisplay }), resolve };
       this.emit();
@@ -270,28 +246,20 @@ class ChatSession {
       this.sessionToolPolicies.set(toolName, policy);
       savedScope = "session";
     } else if (scope === "global" && this.plugin?.settings) {
-      const previous = this.plugin.settings.toolPolicies;
-      this.plugin.settings.toolPolicies = { ...(previous || {}), [toolName]: policy };
+      const next = { ...(this.plugin.settings.toolPolicies || {}), [toolName]: policy };
       try {
-        await this.plugin.saveSettings();
+        await saveSetting(this.plugin, "toolPolicies", next);
         savedScope = "global";
       } catch (error) {
-        this.plugin.settings.toolPolicies = previous;
         new Notice(`Tool policy not saved: ${error.message}`, 10000);
       }
     }
     await this.exclusive(async () => {
       const trace = approved ? toolTrace(args) : "";
       const scopeSuffix = savedScope === "session" ? " (session default)" : savedScope === "global" ? " (global default)" : "";
-      const notice = {
-        role: "notice",
-        content: `Tool ${toolName} ${bypassed ? "automatically approved (Ask-policy bypass)" : approved ? "approved" : "denied"}${scopeSuffix}${trace}.`
-      };
-      if (savedScope !== "once") {
-        this.noticeActions.set(notice, [{ kind: "tool", scope: savedScope, toolName, policy }]);
-      }
-      this.transcript = [...this.transcript, notice];
-      await this.persist();
+      const content = `Tool ${toolName} ${bypassed ? "automatically approved (Ask-policy bypass)" : approved ? "approved" : "denied"}${scopeSuffix}${trace}.`;
+      await this.appendNotice(content, savedScope !== "once"
+        ? [{ kind: "tool", scope: savedScope, toolName, policy }] : null);
     });
     this.emit();
     return approved;
@@ -312,7 +280,7 @@ class ChatSession {
       this.emit();
     });
   }
-  decideSearchPermission(approved, scope = "once") {
+  decideToolPermission(approved, scope = "once") {
     if (!this.pendingPermission || typeof approved !== "boolean") return;
     const pending = this.pendingPermission;
     this.pendingPermission = null;
@@ -325,20 +293,7 @@ class ChatSession {
     return file?.stat ? `${file.stat.mtime}:${file.stat.size}` : null;
   }
   pruneStaleNoteDefaults() {
-    let changed = false;
-    for (const [path, stamp] of [...this.noteAllowStamps]) {
-      if (this.fileStamp(path) === stamp) continue;
-      this.noteAllowStamps.delete(path);
-      const actions = this.notePiiActions.get(path);
-      if (actions) {
-        for (const [ruleId, action] of [...actions]) {
-          if (action === "allow") actions.delete(ruleId);
-        }
-        if (!actions.size) this.notePiiActions.delete(path);
-      }
-      if (this.silencedPiiRules.delete(path)) changed = true;
-      else changed = true;
-    }
+    const changed = this.noteDefaults.pruneStale();
     if (changed) this.emit();
   }
   recordUnredactedDisclosure(paths, providerOrigin) {
@@ -358,25 +313,7 @@ class ChatSession {
     const applied = [];
     for (const rule of rules || []) {
       for (const path of rule.paths || []) {
-        const actions = this.notePiiActions.get(path) || new Map();
-        actions.set(rule.ruleId, action);
-        this.notePiiActions.set(path, actions);
-        if (action === "allow") {
-          const silenced = this.silencedPiiRules.get(path) || new Set();
-          silenced.add(rule.ruleId);
-          this.silencedPiiRules.set(path, silenced);
-          const stamp = this.fileStamp(path);
-          if (stamp !== null) this.noteAllowStamps.set(path, stamp);
-        } else {
-          const silenced = this.silencedPiiRules.get(path);
-          if (silenced) {
-            silenced.delete(rule.ruleId);
-            if (!silenced.size) {
-              this.silencedPiiRules.delete(path);
-              this.noteAllowStamps.delete(path);
-            }
-          }
-        }
+        this.noteDefaults.set(path, rule.ruleId, action);
         if (!applied.some(item => item.path === path && item.ruleId === rule.ruleId)) {
           applied.push({ kind: "privacy", action, path, ruleId: rule.ruleId, ruleName: rule.name });
         }
@@ -388,19 +325,7 @@ class ChatSession {
     this.exclusive(() => this.persistQuietly());
   }
   resetNotePiiAction(ruleId, path) {
-    const actions = this.notePiiActions.get(path);
-    if (actions) {
-      actions.delete(ruleId);
-      if (!actions.size) this.notePiiActions.delete(path);
-    }
-    const silenced = this.silencedPiiRules.get(path);
-    if (silenced) {
-      silenced.delete(ruleId);
-      if (!silenced.size) {
-        this.silencedPiiRules.delete(path);
-        this.noteAllowStamps.delete(path);
-      }
-    }
+    this.noteDefaults.reset(path, ruleId);
     this.emit();
     this.persistDefaultsQuietly();
   }
@@ -410,26 +335,8 @@ class ChatSession {
       this.resetNotePiiAction(ruleId, path);
       return;
     }
-    if (!["allow", "redact", "block"].includes(action)) return;
-    const actions = this.notePiiActions.get(path) || new Map();
-    actions.set(ruleId, action);
-    this.notePiiActions.set(path, actions);
-    if (action === "allow") {
-      const silenced = this.silencedPiiRules.get(path) || new Set();
-      silenced.add(ruleId);
-      this.silencedPiiRules.set(path, silenced);
-      const stamp = this.fileStamp(path);
-      if (stamp !== null) this.noteAllowStamps.set(path, stamp);
-    } else {
-      const silenced = this.silencedPiiRules.get(path);
-      if (silenced) {
-        silenced.delete(ruleId);
-        if (!silenced.size) {
-          this.silencedPiiRules.delete(path);
-          this.noteAllowStamps.delete(path);
-        }
-      }
-    }
+    if (!NOTE_PII_ACTIONS.includes(action)) return;
+    this.noteDefaults.set(path, ruleId, action);
     this.emit();
     this.persistDefaultsQuietly();
   }
@@ -439,103 +346,27 @@ class ChatSession {
       this.resetNoteDefaultsForPath(path);
       return;
     }
-    if (!["allow", "redact", "block"].includes(action)) return;
+    if (!NOTE_PII_ACTIONS.includes(action)) return;
     const settings = this.plugin?.settings || {};
     const configuredRules = Array.isArray(settings.piiRules) ? settings.piiRules : DEFAULT_PII_RULES;
-    const actions = this.notePiiActions.get(path) || new Map();
-    for (const rule of configuredRules) {
-      if (typeof rule?.id !== "string" || !rule.id) continue;
-      actions.set(rule.id, action);
-    }
-    if (!actions.size) return;
-    this.notePiiActions.set(path, actions);
-    if (action === "allow") {
-      this.silencedPiiRules.set(path, new Set(actions.keys()));
-      const stamp = this.fileStamp(path);
-      if (stamp !== null) this.noteAllowStamps.set(path, stamp);
-    } else {
-      this.silencedPiiRules.delete(path);
-      this.noteAllowStamps.delete(path);
-    }
+    const ruleIds = configuredRules.map(rule => rule?.id);
+    if (!this.noteDefaults.setAll(path, ruleIds, action)) return;
     this.emit();
     this.persistDefaultsQuietly();
   }
   resetNoteDefaultsForPath(path) {
-    if (!this.notePiiActions.has(path) && !this.silencedPiiRules.has(path)) return;
-    this.notePiiActions.delete(path);
-    this.silencedPiiRules.delete(path);
-    this.noteAllowStamps.delete(path);
+    if (!this.noteDefaults.resetPath(path)) return;
     this.emit();
     this.persistDefaultsQuietly();
   }
   resetAllNotePiiActions() {
     if (!this.notePiiActions.size && !this.silencedPiiRules.size) return;
-    this.notePiiActions.clear();
-    this.silencedPiiRules.clear();
-    this.noteAllowStamps.clear();
+    this.noteDefaults.clear();
     this.emit();
     this.persistDefaultsQuietly();
   }
   noteDefaultsSummary() {
-    const settings = this.plugin?.settings || {};
-    const configuredRules = Array.isArray(settings.piiRules) ? settings.piiRules : DEFAULT_PII_RULES;
-    const ruleNames = new Map(configuredRules.map(rule => [rule.id, rule.name]));
-    const byPath = new Map();
-    const addEntry = (path, ruleId, action) => {
-      let group = byPath.get(path);
-      if (!group) {
-        group = {
-          path,
-          unredactedOrigins: [...(this.unredactedDisclosures.get(path) || [])],
-          rules: []
-        };
-        byPath.set(path, group);
-      }
-      if (!group.rules.some(item => item.ruleId === ruleId)) {
-        group.rules.push({
-          ruleId,
-          ruleName: ruleNames.get(ruleId) || ruleId,
-          action
-        });
-      }
-    };
-    for (const [path, actions] of this.notePiiActions || []) {
-      for (const [ruleId, action] of actions) addEntry(path, ruleId, action);
-    }
-    for (const [path, rules] of this.silencedPiiRules || []) {
-      for (const ruleId of rules) addEntry(path, ruleId, "allow");
-    }
-    const notes = [...byPath.values()];
-    const counts = { allow: 0, redact: 0, block: 0 };
-    let ruleCount = 0;
-    for (const note of notes) {
-      for (const rule of note.rules) {
-        ruleCount++;
-        if (rule.action in counts) counts[rule.action]++;
-      }
-    }
-    const activeNotePath = this.plugin?.app?.workspace?.getActiveFile?.()?.path || "";
-    const vaultFiles = typeof this.plugin?.app?.vault?.getMarkdownFiles === "function"
-      ? this.plugin.app.vault.getMarkdownFiles().map(file => file.path).sort((a, b) => a.localeCompare(b))
-      : [];
-    const availableNotes = [...new Set([
-      ...(activeNotePath ? [activeNotePath] : []),
-      ...notes.map(note => note.path),
-      ...vaultFiles
-    ])];
-    const availableRules = configuredRules
-      .filter(rule => typeof rule?.id === "string" && rule.id)
-      .map(rule => ({ id: rule.id, name: rule.name || rule.id }));
-    return {
-      piiScanEnabled: settings.piiScanEnabled === true,
-      noteCount: notes.length,
-      ruleCount,
-      counts,
-      notes,
-      activeNotePath,
-      availableNotes,
-      availableRules
-    };
+    return summarizeNoteDefaults(this);
   }
   async resetToolPolicy(toolName, scope) {
     if (scope === "session") {
@@ -545,11 +376,9 @@ class ChatSession {
       return;
     }
     if (scope === "global" && this.plugin?.settings) {
-      const previous = this.plugin.settings.toolPolicies;
-      this.plugin.settings.toolPolicies = { ...(previous || {}), [toolName]: "ask" };
-      try { await this.plugin.saveSettings(); }
+      const next = { ...(this.plugin.settings.toolPolicies || {}), [toolName]: "ask" };
+      try { await saveSetting(this.plugin, "toolPolicies", next); }
       catch (error) {
-        this.plugin.settings.toolPolicies = previous;
         new Notice(`Tool policy not reset: ${error.message}`, 10000);
       }
       this.emit();
@@ -574,68 +403,7 @@ class ChatSession {
     this.persistDefaultsQuietly();
   }
   toolActionsSummary() {
-    const settings = this.plugin?.settings || {};
-    const defaultToolPolicy = TOOL_POLICY_VALUES.includes(settings.defaultToolPolicy)
-      ? settings.defaultToolPolicy : "ask";
-    const builtinTools = getToolDefinitions().map(tool => {
-      const name = tool.function.name;
-      const globalPolicy = getToolPolicy(settings, name);
-      const rawSession = this.sessionToolPolicies.get(name);
-      const sessionPolicy = TOOL_POLICY_VALUES.includes(rawSession) ? rawSession : null;
-      const effectivePolicy = sessionPolicy || globalPolicy;
-      const bypassed = this.ignoreSearchGuards && effectivePolicy === "ask";
-      return {
-        name,
-        description: tool.function.description || "",
-        globalPolicy,
-        sessionPolicy,
-        effectivePolicy,
-        bypassed,
-        effectiveAction: bypassed ? "allow" : effectivePolicy
-      };
-    });
-    const externalTools = [];
-    const servers = Array.isArray(settings.mcpServers) ? settings.mcpServers : [];
-    for (const server of servers) {
-      if (!server || typeof server.id !== "string" || !Array.isArray(server.toolSettings)) continue;
-      const status = this.plugin?.mcpConnections?.state?.(server.id)?.status || "disconnected";
-      for (const tool of server.toolSettings) {
-        if (!tool || tool.enabled !== true || typeof tool.name !== "string") continue;
-        externalTools.push({
-          id: `mcp:${server.id}:${tool.name}`,
-          source: "mcp",
-          provider: server.name || server.id,
-          name: tool.name,
-          description: "",
-          policy: TOOL_POLICY_VALUES.includes(tool.policy) ? tool.policy : "ask",
-          status
-        });
-      }
-    }
-    const subpluginEntries = typeof this.plugin?.subpluginToolEntries === "function"
-      ? this.plugin.subpluginToolEntries() : [];
-    for (const tool of subpluginEntries) {
-      const fullName = tool?.definition?.function?.name;
-      const configured = fullName ? settings.subpluginTools?.[fullName] : null;
-      if (configured?.enabled !== true) continue;
-      externalTools.push({
-        id: `subplugin:${fullName}`,
-        source: "subplugin",
-        provider: tool.subplugin?.providerName || "Subplugin",
-        name: tool.subplugin?.toolName || fullName,
-        description: tool.definition?.function?.description || "",
-        policy: TOOL_POLICY_VALUES.includes(configured.policy) ? configured.policy : "ask",
-        status: "connected"
-      });
-    }
-    return {
-      defaultToolPolicy,
-      ignoreSearchGuards: this.ignoreSearchGuards,
-      piiScanEnabled: settings.piiScanEnabled === true,
-      overrideCount: builtinTools.filter(tool => tool.sessionPolicy !== null).length,
-      builtinTools,
-      externalTools
-    };
+    return summarizeToolActions(this);
   }
   activeNoticeActions(message) {
     const actions = this.noticeActions.get(message);
@@ -659,18 +427,7 @@ class ChatSession {
     const applied = rememberDefault && pending.destination === undefined
       ? this.setNotePiiDefault(pending.rules, approved ? "allow" : "block") : [];
     this.emit();
-    pending.resolve(approved);
-    this.exclusive(async () => {
-      const suffix = applied.length ? " (saved as default for note)" : "";
-      const notice = {
-        role: "notice",
-        content: `Privacy scan ${approved ? "approved" : "denied"}: ${pending.rules.map(rule => `${rule.name} (${rule.count})`).join(", ")}${suffix}.`
-      };
-      if (applied.length) this.noticeActions.set(notice, applied);
-      this.transcript = [...this.transcript, notice];
-      await this.persist();
-      this.emit();
-    }).catch(error => new Notice(`Could not save privacy approval notice: ${error.message}`));
+    this.finishSensitiveContentPermission(pending, approved, approved ? "approved" : "denied", applied);
   }
   redactSensitiveContentPermission(rememberDefault = false) {
     const pending = this.pendingSensitiveContent;
@@ -678,31 +435,15 @@ class ChatSession {
     this.pendingSensitiveContent = null;
     const applied = rememberDefault ? this.setNotePiiDefault(pending.rules, "redact") : [];
     this.emit();
-    pending.resolve({ action: "redact" });
-    this.exclusive(async () => {
-      const suffix = applied.length ? " (saved as default for note)" : "";
-      const notice = {
-        role: "notice",
-        content: `Privacy scan redacted: ${pending.rules.map(rule => `${rule.name} (${rule.count})`).join(", ")}${suffix}.`
-      };
-      if (applied.length) this.noticeActions.set(notice, applied);
-      this.transcript = [...this.transcript, notice];
-      await this.persist();
-      this.emit();
-    }).catch(error => new Notice(`Could not save privacy redaction notice: ${error.message}`));
+    this.finishSensitiveContentPermission(pending, { action: "redact" }, "redacted", applied);
   }
   async reportSensitiveContentAutoAction({ action, entries }) {
     if (!entries?.length) return;
     const verb = action === "block" ? "blocked" : "redacted";
     const summary = entries.map(item => `${item.ruleName} on ${item.path}`).join(", ");
     await this.exclusive(async () => {
-      const notice = {
-        role: "notice",
-        content: `Privacy scan ${verb} by note default: ${summary}.`
-      };
-      this.noticeActions.set(notice, entries.map(item => ({ kind: "privacy", ...item })));
-      this.transcript = [...this.transcript, notice];
-      await this.persist();
+      await this.appendNotice(`Privacy scan ${verb} by note default: ${summary}.`,
+        entries.map(item => ({ kind: "privacy", ...item })));
     });
     this.emit();
   }
@@ -710,14 +451,7 @@ class ChatSession {
     const pending = this.pendingSensitiveContent;
     if (!pending || pending.destination !== undefined ||
         !pending.rules.some(rule => rule.ruleId === ruleId && rule.paths?.includes(path))) return;
-    const rules = this.silencedPiiRules.get(path) || new Set();
-    rules.add(ruleId);
-    this.silencedPiiRules.set(path, rules);
-    const actions = this.notePiiActions.get(path) || new Map();
-    actions.set(ruleId, "allow");
-    this.notePiiActions.set(path, actions);
-    const stamp = this.fileStamp(path);
-    if (stamp !== null) this.noteAllowStamps.set(path, stamp);
+    this.noteDefaults.set(path, ruleId, "allow");
     this.pendingSensitiveContent = null;
     this.emit();
     pending.resolve({ action: "silence", ruleId, path });
@@ -729,17 +463,9 @@ class ChatSession {
     await this.exclusive(async () => {
       const trace = allowed ? toolTrace(args) : "";
       const policyLabel = scope === "session" ? `session ${policy}` : policy;
-      const notice = {
-        role: "notice",
-        content: `Tool ${toolName} ${allowed ? "allowed" : "denied"} by ${policyLabel} policy${trace}.`
-      };
-      if (!toolName.includes(": ") && (policy === "allow" || policy === "deny")) {
-        this.noticeActions.set(notice, [{
-          kind: "tool", scope: scope === "session" ? "session" : "global", toolName, policy
-        }]);
-      }
-      this.transcript = [...this.transcript, notice];
-      await this.persist();
+      const actions = !toolName.includes(": ") && (policy === "allow" || policy === "deny")
+        ? [{ kind: "tool", scope: scope === "session" ? "session" : "global", toolName, policy }] : null;
+      await this.appendNotice(`Tool ${toolName} ${allowed ? "allowed" : "denied"} by ${policyLabel} policy${trace}.`, actions);
     });
     this.emit();
   }
@@ -749,8 +475,7 @@ class ChatSession {
     let added = false;
     await this.exclusive(async () => {
       if (this.transcript.some(entry => entry.role === "notice" && entry.content === content)) return;
-      this.transcript = [...this.transcript, { role: "notice", content }];
-      await this.persist();
+      await this.appendNotice(content);
       added = true;
     });
     if (added) this.emit();
@@ -774,49 +499,27 @@ class ChatSession {
     });
     this.emit();
   }
-  toggleSearchGuards() {
-    this.ignoreSearchGuards = !this.ignoreSearchGuards;
-    if (this.ignoreSearchGuards && this.pendingPermission && !this.pendingPermission.external) this.decideSearchPermission(true);
+  toggleAskBypass() {
+    this.bypassAskPolicies = !this.bypassAskPolicies;
+    if (this.bypassAskPolicies && this.pendingPermission && !this.pendingPermission.external) this.decideToolPermission(true);
     this.emit();
   }
   setSkill(id) { this.skillId = id; this.emit(); }
   chatModels() {
-    const settings = this.plugin?.settings;
-    const providers = Array.isArray(settings?.modelProviders) ? settings.modelProviders : [];
-    const withChat = providers.filter(provider => Array.isArray(provider.chatModels) && provider.chatModels.length);
-    const multipleProviders = withChat.length > 1;
-    const options = [];
-    for (const provider of withChat) {
-      for (const model of provider.chatModels) {
-        options.push({
-          value: JSON.stringify([provider.id, model]),
-          label: multipleProviders ? `${provider.name}: ${model}` : model,
-          title: `${provider.name}: ${model}`
-        });
-      }
-    }
-    if (!options.length && settings?.chatModel) {
-      options.push({ value: "", label: settings.chatModel, title: settings.chatModel });
-    }
-    return options;
+    return chatModelOptions(this.plugin?.settings);
   }
   selectedChatModel() {
     const selection = this.plugin?.settings?.chatSelection;
     return selection?.providerId && selection?.model !== undefined
-      ? JSON.stringify([selection.providerId, selection.model])
+      ? modelChoiceValue(selection.providerId, selection.model)
       : "";
   }
   async selectChatModel(value) {
     const settings = this.plugin?.settings;
     if (!settings || !value) return;
-    const previous = { ...settings };
     try {
-      const [providerId, model] = JSON.parse(value);
-      settings.chatSelection = { providerId, model };
-      applyModelSelection(settings, "chat");
-      await this.plugin.saveSettings();
+      await selectModel(this.plugin, "chat", value);
     } catch (error) {
-      Object.assign(settings, previous);
       new Notice(`Model not selected: ${error.message}`, 10000);
     }
     this.emit();
@@ -847,13 +550,10 @@ class ChatSession {
     if (this.busy || this.queue.length || this.storageError) return;
     if (this.dirty) { new Notice("Save the conversation before clearing it."); return; }
     this.history = []; this.messages = []; this.transcript = []; this.summary = ""; this.archive = null; this.results = null;
-    this.silencedPiiRules.clear();
-    this.notePiiActions.clear();
-    this.noteAllowStamps.clear();
+    this.noteDefaults.clear();
     this.unredactedDisclosures.clear();
     this.sessionToolPolicies.clear();
-    this.usage = { promptTokens: 0, completionTokens: 0, totalTokens: 0, reportedCost: null, requests: 0,
-      contextEstimate: 0, contextLimit: null, lastPromptTokens: null };
+    this.usage = emptyUsage();
     await this.exclusive(() => this.persistQuietly());
     this.emit();
   }
@@ -943,16 +643,16 @@ class ChatSession {
     const slash = parseSlashSkill(question, this.skills);
     const skill = slash ? slash.skill : (this.skills.find(s => s.id === this.skillId) || null);
     let contextMode = attachments.length
-      ? (this.contextMode === "active" || this.contextMode === "both" ? "both" : "retrieval")
+      ? (usesActiveNote(this.contextMode) ? "both" : "retrieval")
       : this.contextMode;
     if (slash) {
-      if (skill.context === "active" && contextMode !== "active" && contextMode !== "both") {
+      if (skill.context === "active" && !usesActiveNote(contextMode)) {
         contextMode = contextMode === "retrieval" ? "both" : "active";
-      } else if (skill.context === "retrieval" && contextMode !== "retrieval" && contextMode !== "both") {
+      } else if (skill.context === "retrieval" && !usesVault(contextMode)) {
         contextMode = contextMode === "active" ? "both" : "retrieval";
       }
     }
-    const file = (contextMode === "active" || contextMode === "both") && this.plugin.app.workspace && this.plugin.app.workspace.getActiveFile();
+    const file = usesActiveNote(contextMode) && this.plugin.app.workspace && this.plugin.app.workspace.getActiveFile();
     const promptText = slash
       ? (slash.rest || (file ? `Apply the "${skill.name}" skill to [[${file.path}]].` : `Apply the "${skill.name}" skill.`))
       : question;

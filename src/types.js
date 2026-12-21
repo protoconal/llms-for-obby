@@ -49,7 +49,7 @@
  * @property {Skill|null} [skill]
  * @property {string|null} [activeNotePath]  undefined means the active file.
  * @property {string[]} [attachmentPaths]
- * @property {(query: string) => void} [onSearch]
+ * @property {(activity: string) => void} [onSearch] Receives a display-ready line such as "Searching vault: budget".
  * @property {(question: object) => Promise<string|boolean|string[]>} [askUser]
  * @property {(request: object) => Promise<boolean>} [requestToolPermission]
  * @property {(request: {toolName: string, provider: string, destination: string, args: object, source?: string}) => Promise<boolean>} [requestExternalToolPermission] One-time MCP or trusted subplugin call decision. JSON args over 8192 UTF-8 bytes are denied.

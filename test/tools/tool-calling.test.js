@@ -394,7 +394,7 @@ test("redacting PII replaces matches before sending and reports the redacted pay
 
 test("note privacy defaults auto-block or auto-redact attributed files and session tool policies override Ask", async t => {
   quiet(t);
-  const { annotateFileSources } = require("../../src/policy/tool-policy");
+  const { annotateFileSources } = require("../../src/policy/pii-scan");
   const emailRule = { id: "email", name: "Email address", pattern: String.raw`(?i)\b\S+@\S+\.\S+\b`, targets: ["all_vault_content"] };
   const noteMsg = annotateFileSources({ role: "system", content: "Note: secret@example.com" }, [
     { path: "secret.md", start: 6, end: 24 }
@@ -452,8 +452,33 @@ test("chat reports max_tokens exhaustion while reasoning clearly when no text is
   quiet(t);
   respond = () => ({ status: 200, json: { choices: [{ finish_reason: "length", message: { role: "assistant", content: "", reasoning: "Thinking..." } }] } });
   await assert.rejects(new ModelClient(settings).chat([]), /hit the max tokens limit while reasoning/);
+  respond = () => ({ status: 200, json: { done_reason: "length", message: { role: "assistant", content: "", thinking: "Thinking..." } } });
+  await assert.rejects(new ModelClient({ ...settings, chatProvider: "ollama", chatUrl: "http://127.0.0.1:11434" }).chat([]),
+    /hit the max tokens limit while reasoning/);
   respond = () => ({ status: 200, json: { choices: [{ finish_reason: "length", message: { role: "assistant", content: "" } }] } });
   await assert.rejects(new ModelClient(settings).chat([]), /hit the max tokens limit before returning text/);
+});
+
+test("streaming request errors redact API keys and private prompt text", async t => {
+  quiet(t);
+  const originalFetch = global.fetch;
+  t.after(() => { global.fetch = originalFetch; });
+  global.fetch = async () => ({
+    ok: false,
+    status: 401,
+    text: async () => "bad key sk-test-secret for \"my private note text\""
+  });
+  await assert.rejects(
+    new ModelClient({ ...settings, chatKey: "sk-test-secret", streamChatResponses: true })
+      .chat([{ role: "user", content: "my private note text" }]),
+    error => {
+      assert.match(error.message, /HTTP 401/);
+      assert.match(error.message, /\[redacted\]/);
+      assert.doesNotMatch(error.message, /sk-test-secret/);
+      assert.doesNotMatch(error.message, /my private note text/);
+      return true;
+    }
+  );
 });
 
 test("chat reports non-streaming reasoning and streams OpenAI SSE and Ollama NDJSON deltas when enabled", async t => {

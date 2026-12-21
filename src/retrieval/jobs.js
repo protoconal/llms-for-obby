@@ -1,5 +1,5 @@
 const { ItemView } = require("obsidian");
-const { groupMatchesByText } = require("../policy/tool-policy");
+const { renderSensitiveMatches } = require("../policy/sensitive-matches-view");
 
 const JOBS_VIEW_TYPE = "llms-jobs";
 
@@ -73,14 +73,7 @@ class JobsView extends ItemView {
       section.createEl("strong", { text: "Approve sending potential personal information?" });
       const source = pending.source.type === "file" ? `File: ${pending.source.path}` : "Search query";
       section.createEl("p", { text: `${source} · Embedding provider: ${pending.destination}` });
-      const matches = section.createEl("ul");
-      for (const group of groupMatchesByText(pending.rules)) {
-        const item = matches.createEl("li");
-        item.createEl("code", { text: group.text });
-        item.createEl("div", { text: `Breaks: ${group.rules.join(", ")}` });
-        for (const context of group.contexts) item.createEl("div", { text: `Context: ${context}` });
-      }
-      if (pending.rules.some(rule => rule.moreMatches)) section.createEl("p", { text: "More matches were found than are shown here." });
+      renderSensitiveMatches(section, pending.rules);
       section.createEl("button", { text: "Approve once" }).addEventListener("click", () => this.jobs.decideApproval(pending, true));
       section.createEl("button", { text: pending.source.type === "file" ? "Skip file" : "Block query" })
         .addEventListener("click", () => this.jobs.decideApproval(pending, false));

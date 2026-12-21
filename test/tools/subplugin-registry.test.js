@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { createObsidianMock, requireWithMocks } = require("../../test-support/obsidian-mock");
 const { SubpluginToolRegistry, subpluginToolName } = require("../../src/tools/subplugin-registry");
 const { privacyToolTargets, persistedDynamicTargets } = require("../../src/policy/privacy-targets");
-const { validatePiiRules, exportPiiRules, importPiiRules } = require("../../src/policy/tool-policy");
+const { validatePiiRules, exportPiiRules, importPiiRules } = require("../../src/policy/pii-rules");
 const { LLMPlugin, mockVault } = require("../../test-support/plugin-harness");
 const modelRequests = [];
 let respond;

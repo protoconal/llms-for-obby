@@ -1,11 +1,12 @@
 const { createHash } = require("node:crypto");
 const { compileMcpInputSchema } = require("../mcp/schema");
 const { ToolRegistry } = require("./registry");
+const { toolPolicyOrAsk } = require("../policy/policy-values");
+const { SUBPLUGIN_SOURCE } = require("../constants");
 
 const API_VERSION = 1;
 const MAX_TOOLS_PER_PROVIDER = 100;
 const MAX_DEFINITION_BYTES = 1024 * 1024;
-const POLICIES = ["ask", "allow", "deny"];
 
 function subpluginToolName(providerId, toolName) {
   const digest = createHash("sha256").update(JSON.stringify([providerId, toolName])).digest("hex").slice(0, 48);
@@ -16,7 +17,7 @@ function toolSetting(settings, name) {
   const current = settings?.subpluginTools?.[name];
   return {
     enabled: current?.enabled === true,
-    policy: POLICIES.includes(current?.policy) ? current.policy : "ask"
+    policy: toolPolicyOrAsk(current?.policy)
   };
 }
 
@@ -66,7 +67,7 @@ class SubpluginToolRegistry {
         provider: provider.name.trim(),
         destination: "Obsidian (in-process)",
         toolName: tool.name,
-        source: "trusted Obsidian subplugin"
+        source: SUBPLUGIN_SOURCE
       };
       let registered;
       const available = () => !isUnloading() && this.registry.get(modelName) === registered &&

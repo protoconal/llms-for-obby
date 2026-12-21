@@ -2,6 +2,13 @@ const { Notice } = require("obsidian");
 const { diagnostic, failureDetails } = require("../diagnostics");
 const { MESSAGE_LIMIT, createAttachment } = require("./chat-attachments");
 
+function clearActivity(session) {
+  session.busy = false;
+  session.toolActivity = "";
+  session.streamingReasoning = "";
+  session.streamingContent = "";
+}
+
 // Runs queued chat jobs for a ChatSession one at a time, persisting state around each step.
 async function processQueue(session) {
   await session.ready;
@@ -45,9 +52,9 @@ async function processQueue(session) {
             skill: job.skill,
             activeNotePath: job.activeNotePath,
             attachmentPaths: job.attachments || [],
-            onSearch: tools ? query => { session.toolActivity = `Searching vault: ${query}`; session.emit(); } : null,
+            onSearch: tools ? activity => { session.toolActivity = activity; session.emit(); } : null,
             askUser: tools ? question => session.askQuestion(question, interactions) : null,
-            requestToolPermission: tools ? query => session.requestSearchPermission(query) : null,
+            requestToolPermission: tools ? query => session.requestToolPermission(query) : null,
             requestExternalToolPermission: tools ? request => session.requestExternalToolPermission(request) : null,
             onLimitWarning: message => session.reportLimitWarning(message),
             onUsage: usage => session.reportUsage(usage),
@@ -102,9 +109,10 @@ async function processQueue(session) {
           answer = `Response saved and indexed: [[${file.path}]]`;
         }
         await session.exclusive(async () => {
-          session.history = [...result.history, { role: "user", content: job.question }, ...result.interactions, { role: "assistant", content: answer }];
+          const exchange = [{ role: "user", content: job.question }, ...result.interactions, { role: "assistant", content: answer }];
+          session.history = [...result.history, ...exchange];
           session.summary = result.summary;
-          session.messages = [...session.messages, { role: "user", content: job.question }, ...result.interactions, { role: "assistant", content: answer }];
+          session.messages = [...session.messages, ...exchange];
           const assistantEntry = { role: "assistant", content: answer };
           if (result.sentRequests?.length) session.requestTraces.set(assistantEntry, result.sentRequests);
           if (result.reasoning) session.reasoningTraces.set(assistantEntry, result.reasoning);
@@ -126,17 +134,11 @@ async function processQueue(session) {
           await session.persistQuietly();
         });
       }
-      session.busy = false;
-      session.toolActivity = "";
-      session.streamingReasoning = "";
-      session.streamingContent = "";
+      clearActivity(session);
       session.emit();
     }
   } finally {
-    session.busy = false;
-    session.toolActivity = "";
-    session.streamingReasoning = "";
-    session.streamingContent = "";
+    clearActivity(session);
     session.processing = false;
     session.emit();
     if (!session.storageError && session.queue[0]?.status === "queued") processQueue(session);

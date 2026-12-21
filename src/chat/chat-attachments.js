@@ -1,5 +1,6 @@
 const ATTACHMENT_FOLDER = "LLM Chat Attachments";
 const MESSAGE_LIMIT = 25000;
+const { uniquePath } = require("../vault/unique-path");
 
 async function createAttachment(vault, content, kind, id = "") {
   if (!vault.getAbstractFileByPath(ATTACHMENT_FOLDER)) {
@@ -19,8 +20,7 @@ async function createAttachment(vault, content, kind, id = "") {
     }
     return vault.create(path, content);
   }
-  let path = `${ATTACHMENT_FOLDER}/${kind}-${stamp}.md`, suffix = 1;
-  while (vault.getAbstractFileByPath(path)) path = `${ATTACHMENT_FOLDER}/${kind}-${stamp}-${suffix++}.md`;
+  const path = uniquePath(vault, `${ATTACHMENT_FOLDER}/${kind}-${stamp}`, "md");
   return vault.create(path, content);
 }
 

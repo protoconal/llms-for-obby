@@ -1,6 +1,8 @@
 const { isIP } = require("node:net");
-const { ALL_VAULT_CONTENT, DEFAULT_PII_RULES, findSensitiveContent, summarizeSensitiveContent, validatePiiRules } = require("../policy/tool-policy");
+const { ALL_VAULT_CONTENT, DEFAULT_PII_RULES, validatePiiRules } = require("../policy/pii-rules");
+const { findSensitiveContent, summarizeSensitiveContent } = require("../policy/pii-scan");
 const { TOOL_DEFINITIONS } = require("../tools/tools");
+const { parseBaseUrl } = require("../models/http");
 
 function privateIpv4(address) {
   const [a, b] = address.split(".").map(Number);
@@ -8,10 +10,7 @@ function privateIpv4(address) {
 }
 
 function isLocalEmbeddingEndpoint(base) {
-  const url = new URL(base);
-  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
-    throw new Error("Embedding endpoint must be an HTTP(S) URL without credentials, query, or fragment.");
-  }
+  const url = parseBaseUrl(base, "Embedding endpoint");
   const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
   if (host === "localhost" || host === "::1") return true;
   const family = isIP(host);

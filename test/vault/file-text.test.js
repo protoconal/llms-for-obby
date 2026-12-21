@@ -7,7 +7,8 @@ const { searchNotes, searchFilenames } = require("../../src/vault/search");
 const { createObsidianMock, requireWithMocks } = require("../../test-support/obsidian-mock");
 const { KnowledgeBase } = requireWithMocks("src/retrieval/knowledge", { obsidian: createObsidianMock() });
 const { vaultTools } = require("../../src/tools/vault-tools");
-const { ALL_VAULT_CONTENT, annotateFileSources, findSensitiveContent } = require("../../src/policy/tool-policy");
+const { ALL_VAULT_CONTENT } = require("../../src/policy/pii-rules");
+const { annotateFileSources, findSensitiveContent } = require("../../src/policy/pii-scan");
 
 const root = join(__dirname, "../fixtures/vault");
 const file = path => ({ path, extension: path.split(".").pop() });

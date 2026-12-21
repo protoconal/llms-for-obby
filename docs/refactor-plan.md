@@ -13,39 +13,39 @@ and string names given here.
 Tick a box in the same commit that completes the task.
 
 Phase 0, restore the baseline
-- [ ] 0.1 Lint passes under ESLint 10
-- [ ] 0.2 Tests can load the plugin bundle built with Svelte 5.61
-- [ ] 0.3 Four tests match the features they check
+- [x] 0.1 Lint passes under ESLint 10
+- [x] 0.2 Tests can load the plugin bundle built with Svelte 5.61
+- [x] 0.3 Four tests match the features they check
 
 Phase A, bug fixes
-- [ ] A1 MCP schema sanitizer keeps parameters named `title`, `description`, …
-- [ ] A2 Tool-activity line is not prefixed twice
-- [ ] A3 Usage tooltip shows a separator instead of a literal `<br>`
-- [ ] A4 Streaming request errors are redacted
-- [ ] A5 Ollama `thinking` counts as reasoning in the max-tokens error
-- [ ] A6 Remove the no-op branch in `pruneStaleNoteDefaults`
+- [x] A1 MCP schema sanitizer keeps parameters named `title`, `description`, …
+- [x] A2 Tool-activity line is not prefixed twice
+- [x] A3 Usage tooltip shows a separator instead of a literal `<br>`
+- [x] A4 Streaming request errors are redacted
+- [x] A5 Ollama `thinking` counts as reasoning in the max-tokens error
+- [x] A6 Remove the no-op branch in `pruneStaleNoteDefaults`
 
 Phase B, shared helpers
-- [ ] B1 One `freezeJson`
-- [ ] B2 One home for policy values and limits
-- [ ] B3 Context-mode helpers
-- [ ] B4 Plugin data paths
-- [ ] B5 `SnapshotFile` for the two alternating-snapshot stores
-- [ ] B6 Settings helpers (save with rollback, model selection, toggles)
-- [ ] B7 One renderer for privacy matches
-- [ ] B8 Base class for the three chat views
-- [ ] B9 Unique vault paths and "create and open note"
-- [ ] B10 Small helpers in `http.js`, `chat-session.js`, `queue-runner.js`
+- [x] B1 One `freezeJson`
+- [x] B2 One home for policy values and limits
+- [x] B3 Context-mode helpers
+- [x] B4 Plugin data paths
+- [x] B5 `SnapshotFile` for the two alternating-snapshot stores
+- [x] B6 Settings helpers (save with rollback, model selection, toggles)
+- [x] B7 One renderer for privacy matches
+- [x] B8 Base class for the three chat views
+- [x] B9 Unique vault paths and "create and open note"
+- [x] B10 Small helpers in `http.js`, `chat-session.js`, `queue-runner.js`
 
 Phase C, structural changes
-- [ ] C1 `NotePrivacyDefaults` class
-- [ ] C2 Move display and summary code out of `chat-session.js`
-- [ ] C3 Tool definitions in one dependency-free module
-- [ ] C4 Split `tool-policy.js`
-- [ ] C5 Break up `runChat`
-- [ ] C6 Move the MCP and Privacy settings tabs into their own modules
-- [ ] C7 Shared `Drawer.svelte`
-- [ ] C8 Rename the "search permission" names
+- [x] C1 `NotePrivacyDefaults` class
+- [x] C2 Move display and summary code out of `chat-session.js`
+- [x] C3 Tool definitions in one dependency-free module
+- [x] C4 Split `tool-policy.js`
+- [x] C5 Break up `runChat`
+- [x] C6 Move the MCP and Privacy settings tabs into their own modules
+- [x] C7 Shared `Drawer.svelte`
+- [x] C8 Rename the "search permission" names
 
 Phase D lists changes that need the owner's decision. Do not start them.
 

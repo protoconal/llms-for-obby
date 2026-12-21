@@ -5,8 +5,11 @@
   import ToolActionsPanel from "./ToolActionsPanel.svelte";
   import NoteDefaultsPanel from "./NoteDefaultsPanel.svelte";
   import { MESSAGE_LIMIT } from "./chat-attachments";
-  import { groupMatchesByText } from "../policy/tool-policy";
+  import { groupMatchesByText } from "../policy/pii-scan";
   import { skillCommand } from "../vault/skills";
+  import { SUBPLUGIN_SOURCE } from "../constants";
+  import { usesActiveNote, usesVault } from "./context-mode";
+  import { MORE_MATCHES_TEXT } from "../policy/sensitive-matches-view";
 
   let { session, app, owner, recommendModel, draft = $bindable(""), attachments = $bindable([]) } = $props();
   const tooltipId = $props.id();
@@ -53,7 +56,7 @@
       loadFailed: session.loadFailed, toolActivity: session.toolActivity,
       streamingReasoning: session.streamingReasoning, streamingContent: session.streamingContent,
       pendingQuestion: session.pendingQuestion,
-      pendingPermission: session.pendingPermission, ignoreSearchGuards: session.ignoreSearchGuards,
+      pendingPermission: session.pendingPermission, bypassAskPolicies: session.bypassAskPolicies,
       pendingSensitiveContent: session.pendingSensitiveContent,
       noteDefaults,
       unredactedDisclosures: Object.fromEntries([...(session.unredactedDisclosures || [])].map(([path, origins]) => [path, [...origins]])),
@@ -196,7 +199,7 @@
   }
   function menu(action) { menuOpen = false; action(); }
   const contexts = [["active", "Active note"], ["retrieval", "Vault embeddings"]];
-  function enabled(kind) { return state.contextMode === kind || state.contextMode === "both"; }
+  function enabled(kind) { return kind === "active" ? usesActiveNote(state.contextMode) : usesVault(state.contextMode); }
   function cycleToolActivity() {
     toolActivityMode = toolActivityMode === "visible" ? "collapsed"
       : toolActivityMode === "collapsed" ? "hidden" : "visible";
@@ -215,7 +218,7 @@
   function contextLabel(usage) {
     if (!usage.requests) return "No completed chat request";
     if (usage.lastPromptTokens !== null) {
-      return `${usage.lastPromptTokens} prompt tokens reported${usage.contextLimit ? ` <br> ${usage.contextLimit} published token limit` : ""}`;
+      return `${usage.lastPromptTokens} prompt tokens reported${usage.contextLimit ? ` · ${usage.contextLimit} published token limit` : ""}`;
     }
     return `${usage.contextEstimate} prompt bytes (estimate)${usage.contextLimit ? ` · ${usage.contextLimit} published token limit` : ""}`;
   }
@@ -266,7 +269,7 @@
       onToggle={() => { noteDefaultsOpen = false; state = snapshot(); }}
       onSetSessionPolicy={(toolName, policy) => session.setSessionToolPolicy(toolName, policy)}
       onResetAllSessionPolicies={() => session.resetAllSessionToolPolicies()}
-      onToggleSearchGuards={() => session.toggleSearchGuards()}
+      onToggleAskBypass={() => session.toggleAskBypass()}
     />
     <NoteDefaultsPanel
       summary={state.noteDefaultsSummary}
@@ -386,7 +389,7 @@
         <div>Destination: <span class="plain">{state.pendingPermission.destination}</span></div>
         <div>Tool: <span class="plain">{state.pendingPermission.toolName}</span></div>
         <p class="muted">
-          {state.pendingPermission.source === "trusted Obsidian subplugin"
+          {state.pendingPermission.source === SUBPLUGIN_SOURCE
             ? "This calls trusted code running inside Obsidian with the plugin's privileges."
             : "These arguments will be sent to an external MCP server."}
           Potential personal information is checked separately.
@@ -404,10 +407,10 @@
           <label><input type="radio" name="tool-scope-{tooltipId}" value="session" bind:group={permissionScope} /> Session default</label>
         </div>
       {/if}
-      <button onclick={() => session.decideSearchPermission(true, state.pendingPermission.external ? "once" : permissionScope)}>
+      <button onclick={() => session.decideToolPermission(true, state.pendingPermission.external ? "once" : permissionScope)}>
         {state.pendingPermission.external || permissionScope === "once" ? "Allow once" : "Allow for session"}
       </button>
-      <button onclick={() => session.decideSearchPermission(false, state.pendingPermission.external ? "once" : permissionScope)}>
+      <button onclick={() => session.decideToolPermission(false, state.pendingPermission.external ? "once" : permissionScope)}>
         {state.pendingPermission.external || permissionScope === "once" ? "Deny" : "Deny for session"}
       </button>
     </section>
@@ -427,7 +430,7 @@
         {/each}
       </ul>
       {#if state.pendingSensitiveContent.rules.some(rule => rule.moreMatches)}
-        <p class="muted">More matches were found than are shown here.</p>
+        <p class="muted">{MORE_MATCHES_TEXT}</p>
       {/if}
       {#if state.pendingSensitiveContent.destination === undefined}
         {#each [...new Set(state.pendingSensitiveContent.rules.flatMap(rule => rule.paths || []))] as path (path)}
@@ -455,7 +458,7 @@
           <div class="queue-text"><strong>{job.status}</strong>{job.skill ? ` · ${job.skill.name}` : ""}
             <div class="queue-context">
               <span>Active note: {job.activeNotePath || "None"}</span>
-              <span>Vault embeddings: {job.contextMode === "retrieval" || job.contextMode === "both" ? "On" : "Off"}</span>
+              <span>Vault embeddings: {usesVault(job.contextMode) ? "On" : "Off"}</span>
             </div>
             <div class="plain">{job.question}</div>
             {#if job.error}<div class="queue-error">{job.error}</div>{/if}

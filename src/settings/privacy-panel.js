@@ -1,0 +1,153 @@
+const { Modal, Setting, Notice } = require("obsidian");
+const { ALL_VAULT_CONTENT, exportPiiRules, importPiiRules, validatePiiRules } = require("../policy/pii-rules");
+const { privacyToolTargets } = require("../policy/privacy-targets");
+const { TOOL_NAMES } = require("./settings-schema");
+
+class RuleTargetsModal extends Modal {
+  constructor(app, ruleName, options, selected, onSubmit) {
+    super(app);
+    this.ruleName = ruleName;
+    this.options = options;
+    this.all = selected.includes(ALL_VAULT_CONTENT);
+    this.tools = new Set(selected.filter(value => value !== ALL_VAULT_CONTENT));
+    this.onSubmit = onSubmit;
+  }
+  onOpen() {
+    this.titleEl.setText(`Applies to: ${this.ruleName || "rule"}`);
+    this.render();
+  }
+  render() {
+    const { contentEl } = this;
+    contentEl.empty();
+    new Setting(contentEl).setName("All outbound content")
+      .setDesc("Scan outbound chat requests and text sent to non-local embedding providers instead of individual tool calls.")
+      .addToggle(t => t.setValue(this.all).onChange(value => { this.all = value; this.render(); }));
+    if (!this.all) {
+      const list = contentEl.createDiv({ cls: "llms-targets-list" });
+      for (const [value, label] of this.options) {
+        new Setting(list).setName(label).addToggle(t => t.setValue(this.tools.has(value)).onChange(on => {
+          if (on) this.tools.add(value); else this.tools.delete(value);
+          save.setDisabled(!this.tools.size);
+        }));
+      }
+    }
+    const footer = new Setting(contentEl);
+    footer.addButton(b => b.setButtonText("Cancel").onClick(() => this.close()));
+    const save = footer.addButton(b => b.setButtonText("Apply").setCta().onClick(() => {
+      this.onSubmit(this.all ? [ALL_VAULT_CONTENT] : this.options.map(([value]) => value).filter(value => this.tools.has(value)));
+      this.close();
+    })).components[1];
+    save.setDisabled(!this.all && !this.tools.size);
+  }
+  onClose() { this.contentEl.empty(); }
+}
+
+function privacyPanel(el, plugin, { app, redraw }) {
+
+        const privacyTargets = privacyToolTargets(plugin, TOOL_NAMES);
+    const toolNames = privacyTargets.map(([name]) => name);
+    const readRules = () => Array.isArray(plugin.settings.piiRules) ? plugin.settings.piiRules : [];
+    const saveRules = async (rules, validationSetting = null) => {
+      try {
+        plugin.settings.piiRules = validatePiiRules(rules, toolNames, { allowEmptyPatterns: true });
+        await plugin.saveSettings();
+        if (validationSetting) validationSetting.setDesc("RE2 pattern saved.");
+        return true;
+      } catch (error) {
+        if (validationSetting) validationSetting.setDesc(error.message);
+        else new Notice(`Privacy rules not saved: ${error.message}`);
+        return false;
+      }
+    };
+    new Setting(el).setName("Personal-information patterns").setHeading();
+    el.createDiv({ cls: "llms-notice", text: "Each row is one rule: a name, one RE2 pattern, and the targets it applies to (all outbound chat and non-local embedding content, or selected tool calls, including configured MCP and Obsidian subplugin identities even while unavailable). Empty patterns are ignored. Matching text is shown in the approval prompt. Lookarounds and backreferences are not supported." });
+    const importInput = el.createEl("input", { attr: { type: "file", accept: "application/json,.json" } });
+    importInput.hidden = true;
+    importInput.onchange = async () => {
+      const file = importInput.files && importInput.files[0];
+      if (!file) return;
+      try {
+        const merged = importPiiRules(await file.text(), readRules(), toolNames);
+        plugin.settings.piiRules = merged;
+        await plugin.saveSettings();
+        new Notice(`Imported privacy rules. ${merged.length} rule(s) are now configured.`);
+        redraw();
+      } catch (error) {
+        new Notice(`Could not import privacy rules: ${error.message}`);
+      } finally { importInput.value = ""; }
+    };
+    new Setting(el).setName("Import/export rules")
+      .setDesc("Imports JSON version 1 and merges rules by ID; matching IDs are updated.")
+      .addButton(b => b.setButtonText("Import JSON").onClick(() => importInput.click()))
+      .addButton(b => b.setButtonText("Export JSON").onClick(() => {
+        try {
+          const json = exportPiiRules(readRules(), toolNames);
+          const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+          const link = el.createEl("a", { attr: { href: url, download: "llms-privacy-rules.json" } });
+          link.click();
+          link.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch (error) { new Notice(`Could not export privacy rules: ${error.message}`); }
+      }));
+    const targetOptions = [[ALL_VAULT_CONTENT, "All outbound content"], ...privacyTargets];
+    const table = el.createEl("table", { cls: "llms-rules-table" });
+    const headRow = table.createEl("thead").createEl("tr");
+    for (const label of ["Name", "RE2 pattern", "Applies to", ""]) headRow.createEl("th", { text: label });
+    const body = table.createEl("tbody");
+    const rules = readRules();
+    if (!rules.length) body.createEl("tr").createEl("td", { cls: "llms-rules-empty", text: "No rules configured.", attr: { colspan: "4" } });
+    for (const rule of rules) {
+      const row = body.createEl("tr", { cls: "llms-rule-row" });
+      const update = (patch, cell) => saveRules(
+        readRules().map(current => current.id === rule.id ? { ...current, ...patch } : current), cell);
+      const field = (cell, input) => {
+        const status = cell.createDiv({ cls: "llms-rule-status" });
+        return async patch => {
+          const ok = await update(patch, { setDesc: message => status.setText(message === "RE2 pattern saved." ? "" : message) });
+          input.toggleClass("is-invalid", !ok);
+        };
+      };
+
+      const nameCell = row.createEl("td");
+      const nameInput = nameCell.createEl("input", { attr: { type: "text", "aria-label": "Rule name" } });
+      nameInput.value = rule.name;
+      const saveName = field(nameCell, nameInput);
+      nameInput.oninput = () => saveName({ name: nameInput.value });
+
+      const patternCell = row.createEl("td");
+      const patternInput = patternCell.createEl("input", { cls: "llms-rule-pattern", attr: { type: "text", spellcheck: "false", "aria-label": "RE2 pattern" } });
+      patternInput.value = rule.pattern;
+      const savePattern = field(patternCell, patternInput);
+      patternInput.oninput = () => savePattern({ pattern: patternInput.value });
+
+      const targetCell = row.createEl("td");
+      const toolOptions = targetOptions.filter(([value]) => value !== ALL_VAULT_CONTENT);
+      const describeTargets = targets => targets.includes(ALL_VAULT_CONTENT) ? "All outbound content"
+        : `${targets.length} of ${toolOptions.length} tools`;
+      const targetButton = targetCell.createEl("button", { cls: "llms-rule-targets", text: describeTargets(rule.targets), attr: { "aria-label": "Choose what this rule applies to" } });
+      const saveTargets = field(targetCell, targetButton);
+      let currentTargets = rule.targets;
+      targetButton.onclick = () => new RuleTargetsModal(app, rule.name, toolOptions, currentTargets, async targets => {
+        await saveTargets({ targets });
+        currentTargets = targets;
+        targetButton.setText(describeTargets(targets));
+      }).open();
+
+      const actionCell = row.createEl("td", { cls: "llms-rule-actions" });
+      const remove = actionCell.createEl("button", { cls: "mod-warning", text: "Remove", attr: { "aria-label": `Remove rule ${rule.name}` } });
+      remove.onclick = async () => {
+        plugin.settings.piiRules = readRules().filter(current => current.id !== rule.id);
+        await plugin.saveSettings();
+        redraw();
+      };
+    }
+    new Setting(el).setName("Add pattern rule").setDesc("Adds an empty rule. Enter a name, RE2 pattern and one or more targets.")
+      .addButton(b => b.setButtonText("Add rule").onClick(async () => {
+        const id = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        plugin.settings.piiRules = [...readRules(), { id, name: "Custom rule", pattern: "", targets: [ALL_VAULT_CONTENT] }];
+        await plugin.saveSettings();
+        redraw();
+      }));
+}
+
+module.exports = { privacyPanel };

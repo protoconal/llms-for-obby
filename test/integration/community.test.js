@@ -89,7 +89,7 @@ test("release packaging yields the three Community assets and one complete zip p
   for (const name of Object.keys(PLATFORMS)) {
     const bin = path.join(addons, `addon-${name}`, "bin");
     fs.mkdirSync(bin, { recursive: true });
-    fs.writeFileSync(path.join(bin, "sqlite3"), name);
+    fs.writeFileSync(path.join(bin, name.startsWith("windows-") ? "sqlite3.exe" : "sqlite3"), name);
     signedAddon(path.join(addons, `addon-${name}`), key);
   }
 
@@ -106,6 +106,8 @@ test("release packaging yields the three Community assets and one complete zip p
   for (const [platform, arch] of [["linux", "x64"], ["linux", "arm64"], ["darwin", "x64"], ["darwin", "arm64"], ["win32", "x64"], ["win32", "arm64"]]) {
     assert.ok(fs.existsSync(path.join(release, addonAssetName(platform, arch))), `${platform}-${arch} asset name matches the package`);
   }
+  fs.unlinkSync(path.join(addons, "addon-linux-arm64", "bin", "sqlite3"));
+  assert.throws(() => packageRelease(addons, release), /Missing bin\/sqlite3 for linux-arm64/);
 });
 
 test("the bundle workflow is triggered by bare version tags and matches the packaged platforms", () => {

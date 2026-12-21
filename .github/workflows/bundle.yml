@@ -61,7 +61,7 @@ jobs:
         # `name` must match scripts/package-release.js PLATFORMS and src/retrieval/addon-release.js.
         include:
           - { name: linux-x64, os: ubuntu-latest, sqlite: linux-x64, sha: 555635de98534d87a67ee2e6e1b0d79f494b1b33b223477d3e7a8ea0c66e416f }
-          - { name: linux-arm64, os: ubuntu-24.04-arm }
+          - { name: linux-arm64, os: ubuntu-24.04-arm, buildSqlite: true }
           - { name: darwin-x64, os: macos-15-intel, sqlite: osx-x64, sha: 6a65ac5bff00b0b5251239462dffc70e704bcf1a49e603d5af9fb2812556d113 }
           - { name: darwin-arm64, os: macos-latest, sqlite: osx-arm64, sha: a3106c6db3b50ec9ef4fde4edfafe7504179e9bfd7e0816a280b29c4d56a2e7b }
           - { name: windows-x64, os: windows-latest, sqlite: win-x64, sha: e171f3993a992edf076746926dd52b5e2ebfabaee38818e74987e1d8112ab987 }
@@ -102,6 +102,18 @@ jobs:
           chmod +x bin/sqlite3* || true
           rm -rf tools tools.zip
           ls bin
+      - name: Build sqlite3 for Linux ARM64
+        if: matrix.buildSqlite
+        working-directory: dist
+        run: |
+          curl -fsSL -o sqlite-amalgamation.zip "https://www.sqlite.org/2026/sqlite-amalgamation-${SQLITE_VERSION}.zip"
+          node -e "const h = require('crypto').createHash('sha3-256').update(require('fs').readFileSync('sqlite-amalgamation.zip')).digest('hex'); if (h !== process.env.SQLITE_AMALGAMATION_SHA3) throw new Error('sqlite amalgamation hash mismatch: ' + h);"
+          unzip -q sqlite-amalgamation.zip
+          mkdir -p bin
+          cc -O2 -DSQLITE_ENABLE_FTS5 -DSQLITE_ENABLE_RTREE -DSQLITE_ENABLE_MATH_FUNCTIONS \
+            "sqlite-amalgamation-${SQLITE_VERSION}/shell.c" "sqlite-amalgamation-${SQLITE_VERSION}/sqlite3.c" \
+            -o bin/sqlite3 -lm -ldl -lpthread
+          bin/sqlite3 --version
       - name: Build sqlite-vec for Windows ARM64
         if: matrix.buildVec
         working-directory: dist
@@ -148,6 +160,11 @@ jobs:
               const p = v.getLoadablePath();
               if (!require('fs').existsSync(p)) throw new Error('missing ' + p);
               if (require('./node_modules/sqlite-vec/package.json').version !== process.env.SQLITE_VEC_VERSION) throw new Error('version mismatch');
+              if ('${{ matrix.buildSqlite }}' === 'true') {
+                const out = require('child_process').execFileSync(require('path').resolve('bin/sqlite3'),
+                  [':memory:', '.load ' + p, 'SELECT vec_version();'], { encoding: 'utf8' }).trim();
+                if (out !== 'v' + process.env.SQLITE_VEC_VERSION) throw new Error('vec_version mismatch: ' + out);
+              }
               console.log(p);
             "
           fi

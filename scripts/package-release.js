@@ -34,6 +34,8 @@ function addonFolders(addonsDir) {
   return Object.keys(PLATFORMS).map(name => {
     const folder = path.join(addonsDir, `addon-${name}`);
     if (!fs.existsSync(path.join(folder, MANIFEST_NAME))) throw new Error(`Missing ${MANIFEST_NAME} for ${name} in ${folder}.`);
+    const executable = name.startsWith("windows-") ? "sqlite3.exe" : "sqlite3";
+    if (!fs.existsSync(path.join(folder, "bin", executable))) throw new Error(`Missing bin/${executable} for ${name} in ${folder}.`);
     return { name, folder };
   });
 }

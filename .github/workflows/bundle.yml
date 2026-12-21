@@ -16,6 +16,10 @@ on:
         description: Version tag to build and draft a release for (the bare manifest version)
         required: true
         type: string
+    secrets:
+      ADDON_SIGNING_KEY:
+        required: true
+        type: string
 permissions:
   contents: read
 env:

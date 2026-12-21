@@ -202,7 +202,7 @@ async function main() {
   if (!page) throw new Error("Obsidian vault window did not appear.");
   page.on("console", message => {
     const text = message.text();
-    if (text.startsWith("[LLMs for Obsidian]")) console.log(text);
+    if (text.startsWith("[LLMs for Obby]")) console.log(text);
   });
   try {
     const ribbon = page.locator('[aria-label="Open LLM chat"]').first();

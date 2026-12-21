@@ -19,8 +19,10 @@ binaries the plugin runs.
 - Environment variables (`LLM_*_KEY`, `OPENROUTER_API_KEY`) are a testing convenience: they are never saved, and each is
   used only for the endpoint it names.
 - Keys are sent only over HTTPS or to loopback hosts, and authenticated streaming requests refuse redirects.
-- Release builds verify `sqlite3` and the sqlite-vec extension against SHA-256 hashes before running or loading them.
+- The plugin verifies `sqlite3` and the sqlite-vec extension from a release zip against a signed SHA-256 manifest
+  (Ed25519; the public key is committed in the source) before running or loading them.
   Releases are created as drafts with `SHA256SUMS` and build provenance, and published only after verification.
+  `main.js` contains no release-specific data, so it can be rebuilt from source and compared with the release asset.
   See [Storage](docs/storage.md#binary-verification) and [Development](docs/development.md#releasing-to-the-community-directory).
 - Local and "private" mean the loopback hosts `localhost`, `127.0.0.1` and `[::1]` everywhere; LAN addresses are
   treated as remote.

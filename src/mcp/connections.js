@@ -27,7 +27,7 @@ class McpConnections {
   emit(id) {
     for (const listener of this.listeners) {
       try { listener(id); }
-      catch { console.error("[LLMs for Obsidian] MCP status listener failed."); }
+      catch { console.error("[LLMs for Obby] MCP status listener failed."); }
     }
   }
 

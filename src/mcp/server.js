@@ -247,7 +247,7 @@ class LoopbackMcpServer {
   }
 
   #reportSessionShutdownFailure() {
-    console.error("[LLMs for Obsidian] Local MCP session shutdown failed.");
+    console.error("[LLMs for Obby] Local MCP session shutdown failed.");
   }
 
   #validHost(request) {

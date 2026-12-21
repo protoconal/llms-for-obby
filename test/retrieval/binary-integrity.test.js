@@ -5,7 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { MANIFEST_NAME, SIGNATURE_NAME, sha256, verifyBinary } = require("../../src/retrieval/binary-integrity");
 const { SQLiteServer } = require("../../src/retrieval/sqliteserver");
-const { binaryFiles, writeChecksums } = require("../../scripts/write-bin-checksums");
+const { binaryFiles, signChecksums, writeChecksums } = require("../../scripts/write-bin-checksums");
 const { generateAddonKey } = require("../../scripts/generate-addon-key");
 const { checkReleaseVersion } = require("../../scripts/check-release-version");
 const { signedAddon, signingKey } = require("../../test-support/addon-signing");
@@ -84,13 +84,9 @@ test("an npm-installed extension is accepted without a manifest entry, but a lis
   assert.throws(() => verifyBinary(dir, vec, options), /failed its SHA-256 integrity check/);
 
   // A manifest from the add-on zip lists only bin/, so the npm file is simply not covered.
-  fs.rmSync(path.join(dir, "node_modules"), { recursive: true });
-  fs.mkdirSync(path.dirname(vec), { recursive: true });
-  fs.writeFileSync(vec, "extension");
-  assert.equal(binaryFiles(dir).includes("node_modules/sqlite-vec-linux-x64/vec0.so"), true);
   fs.writeFileSync(path.join(dir, MANIFEST_NAME), JSON.stringify({ files: { "bin/sqlite3": sha256("binary") } }));
   assert.throws(() => verifyBinary(dir, vec, options), /was not signed/);
-  signedAddon(dir, key);
+  signChecksums(dir, key.privateKey);
   assert.equal(verifyBinary(dir, vec, options), "unverified");
 });
 

@@ -1,8 +1,8 @@
 {
   "id": "llms-for-obby-example",
-  "name": "LLMs for Obsidian Tool Example",
+  "name": "LLMs for Obby Tool Example",
   "version": "1.0.0",
   "minAppVersion": "1.8.7",
-  "description": "Example trusted subplugin tool provider for LLMs for Obsidian.",
+  "description": "Example trusted subplugin tool provider for LLMs for Obby.",
   "isDesktopOnly": false
 }

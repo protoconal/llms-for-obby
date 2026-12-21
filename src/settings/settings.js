@@ -44,7 +44,7 @@ class LLMSettings extends PluginSettingTab {
     this.hide();
     el.empty();
     el.addClass("llms-settings");
-    el.createEl("h2", { text: "LLMs for Vaults" });
+    el.createEl("h2", { text: "LLMs for Obby" });
     el.createDiv({ cls: "llms-notice", text: "API keys are stored unencrypted in plugin data. Remote endpoints receive your prompts and any retrieved vault excerpts." });
     const nav = el.createDiv({ cls: "llms-tabs", attr: { role: "tablist" } });
     const body = el.createDiv({ cls: "llms-tab-body" });

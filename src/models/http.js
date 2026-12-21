@@ -137,7 +137,7 @@ async function jsonRequest(url, method = "GET", body, key = "", options = {}) {
   const fail = (message, status) => {
     const error = new Error(redactError(message, key, body));
     if (status !== undefined) error.status = status;
-    console.error("[LLMs for Obsidian]", error.message);
+    console.error("[LLMs for Obby]", error.message);
     return error;
   };
   const headers = requestHeaders(target, key);

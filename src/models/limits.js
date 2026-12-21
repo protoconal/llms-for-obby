@@ -43,7 +43,7 @@ class ModelLimits {
 
   async warn(message, onLimitWarning = null) {
     if (this.warnings.includes(message)) return;
-    console.warn(`[LLMs for Obsidian] ${message}`);
+    console.warn(`[LLMs for Obby] ${message}`);
     if (typeof onLimitWarning === "function") await onLimitWarning(message);
     this.warnings.push(message);
   }

@@ -7,7 +7,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { zipSync } = require("fflate");
-const { sha256 } = require("../src/retrieval/binary-integrity");
 
 const MANIFEST_NAME = "bin-checksums.json";
 

@@ -2,7 +2,7 @@ function diagnostic(event, details = {}, failure = false) {
   const fields = Object.entries(details).filter(([, value]) =>
     typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value)));
   const suffix = fields.length ? ` ${JSON.stringify(Object.fromEntries(fields))}` : "";
-  console[failure ? "error" : "info"](`[LLMs for Obsidian] ${event}${suffix}`);
+  console[failure ? "error" : "info"](`[LLMs for Obby] ${event}${suffix}`);
 }
 
 function failureDetails(error) {

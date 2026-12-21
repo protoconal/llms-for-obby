@@ -1,4 +1,6 @@
-const { annotateFileSources, checkToolCallPolicy, DEFAULT_PII_RULES, findSensitiveContent, redactSensitiveContent, summarizeSensitiveContent, validatePiiRules } = require("../policy/tool-policy");
+const { annotateFileSources, findSensitiveContent, redactSensitiveContent, summarizeSensitiveContent } = require("../policy/pii-scan");
+const { DEFAULT_PII_RULES, validatePiiRules } = require("../policy/pii-rules");
+const { checkToolCallPolicy } = require("../policy/tool-policy");
 const { endpoint, jsonRequest, streamChatRequest, isOpenRouter } = require("../models/http");
 const { estimatedTokens, positiveInteger } = require("../models/limits");
 const { DEFAULT_MAX_TOOL_CALLS, SUBPLUGIN_SOURCE } = require("../constants");

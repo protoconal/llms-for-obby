@@ -1,4 +1,5 @@
-const { DEFAULT_PII_RULES, getToolPolicy } = require("../policy/tool-policy");
+const { DEFAULT_PII_RULES } = require("../policy/pii-rules");
+const { getToolPolicy } = require("../policy/tool-policy");
 const { TOOL_POLICY_VALUES, toolPolicyOrAsk } = require("../policy/policy-values");
 const { getToolDefinitions } = require("../tools/tools");
 const { modelChoiceValue } = require("../settings/model-providers");

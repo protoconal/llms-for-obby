@@ -1,5 +1,5 @@
 const { DEFAULT_MAX_TOOL_CALLS } = require("../constants");
-const { DEFAULT_PII_RULES } = require("../policy/tool-policy");
+const { DEFAULT_PII_RULES } = require("../policy/pii-rules");
 const { getToolDefinitions } = require("../tools/tools");
 
 const TOOL_NAMES = getToolDefinitions().map(tool => tool.function.name);

@@ -3,9 +3,12 @@ const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const {
-  ALL_VAULT_CONTENT, DEFAULT_PII_RULES, annotateFileSources, checkToolCallPolicy, exportPiiRules, findSensitiveContent,
-  getToolPolicy, groupMatchesByText, importPiiRules, redactSensitiveContent, summarizeSensitiveContent, upgradeDefaultPiiRules, validatePiiRules
-} = require("../../src/policy/tool-policy");
+  ALL_VAULT_CONTENT, DEFAULT_PII_RULES, exportPiiRules,
+  importPiiRules, upgradeDefaultPiiRules, validatePiiRules
+} = require("../../src/policy/pii-rules");
+const { getToolPolicy, checkToolCallPolicy } = require("../../src/policy/tool-policy");
+const { annotateFileSources, findSensitiveContent, groupMatchesByText,
+  redactSensitiveContent, summarizeSensitiveContent } = require("../../src/policy/pii-scan");
 
 const toolNames = ["vault_read_file", "vault_embeddings_search"];
 

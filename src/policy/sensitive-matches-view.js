@@ -1,4 +1,4 @@
-const { groupMatchesByText } = require("./tool-policy");
+const { groupMatchesByText } = require("./pii-scan");
 
 const MORE_MATCHES_TEXT = "More matches were found than are shown here.";
 

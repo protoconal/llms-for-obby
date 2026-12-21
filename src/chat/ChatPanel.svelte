@@ -5,7 +5,7 @@
   import ToolActionsPanel from "./ToolActionsPanel.svelte";
   import NoteDefaultsPanel from "./NoteDefaultsPanel.svelte";
   import { MESSAGE_LIMIT } from "./chat-attachments";
-  import { groupMatchesByText } from "../policy/tool-policy";
+  import { groupMatchesByText } from "../policy/pii-scan";
   import { skillCommand } from "../vault/skills";
   import { SUBPLUGIN_SOURCE } from "../constants";
   import { usesActiveNote, usesVault } from "./context-mode";

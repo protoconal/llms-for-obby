@@ -394,7 +394,7 @@ test("redacting PII replaces matches before sending and reports the redacted pay
 
 test("note privacy defaults auto-block or auto-redact attributed files and session tool policies override Ask", async t => {
   quiet(t);
-  const { annotateFileSources } = require("../../src/policy/tool-policy");
+  const { annotateFileSources } = require("../../src/policy/pii-scan");
   const emailRule = { id: "email", name: "Email address", pattern: String.raw`(?i)\b\S+@\S+\.\S+\b`, targets: ["all_vault_content"] };
   const noteMsg = annotateFileSources({ role: "system", content: "Note: secret@example.com" }, [
     { path: "secret.md", start: 6, end: 24 }

@@ -1,6 +1,7 @@
 const { TOOL_DEFINITIONS, toolByName } = require("../tools/tools");
 const { contextMessage, vaultTools } = require("../tools/vault-tools");
-const { findSensitiveContent, summarizeSensitiveContent, validatePiiRules } = require("../policy/tool-policy");
+const { findSensitiveContent, summarizeSensitiveContent } = require("../policy/pii-scan");
+const { validatePiiRules } = require("../policy/pii-rules");
 const { READ_ONLY_TOOL_NAMES } = require("../tools/definitions");
 const MAX_RESULT_BYTES = 128 * 1024;
 

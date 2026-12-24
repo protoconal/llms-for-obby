@@ -26,6 +26,10 @@ on:
         description: Publish after verification (untick to stop at the draft release)
         type: boolean
         default: true
+      skip_cache:
+        description: Rebuild SQLite binaries without reading or writing their cache
+        type: boolean
+        default: false
 concurrency:
   group: release
   cancel-in-progress: false
@@ -91,6 +95,7 @@ jobs:
     uses: ./.github/workflows/bundle.yml
     with:
       tag: ${{ needs.prepare.outputs.tag }}
+      skip_cache: ${{ inputs.skip_cache }}
     secrets:
       ADDON_SIGNING_KEY: ${{ secrets.ADDON_SIGNING_KEY }}
     permissions:

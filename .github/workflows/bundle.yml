@@ -16,6 +16,10 @@ on:
         description: Version tag to build and draft a release for (the bare manifest version)
         required: true
         type: string
+      skip_cache:
+        description: Rebuild SQLite binaries without reading or writing their cache
+        type: boolean
+        default: false
     secrets:
       ADDON_SIGNING_KEY:
         required: true
@@ -31,10 +35,13 @@ env:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.build-inputs.outputs.commit }}
+      addon-inputs: ${{ steps.build-inputs.outputs.fingerprint }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.tag || github.sha }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
@@ -48,11 +55,42 @@ jobs:
         run: |
           test "$(node -p "require('./package.json').dependencies['sqlite-vec']")" = "$SQLITE_VEC_VERSION"
           test "$(node -p "require('./package-lock.json').packages['node_modules/sqlite-vec'].version")" = "$SQLITE_VEC_VERSION"
+      - name: Pin the source commit and fingerprint the native build inputs
+        id: build-inputs
+        env:
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+        shell: bash
+        run: |
+          # The local reusable workflow shares the caller's revision, which may predate the release tag.
+          if ! git cat-file -e "$WORKFLOW_SHA^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$WORKFLOW_SHA"
+          fi
+          recipe="$(git rev-parse --verify "$WORKFLOW_SHA:.github/workflows/bundle.yml")"
+          dependencies="$(node <<'NODE'
+          const { createHash } = require('node:crypto');
+          const pkg = require('./package.json');
+          const lock = require('./package-lock.json');
+          delete pkg.version;
+          delete lock.version;
+          delete lock.packages[''].version;
+          console.log(createHash('sha256').update(JSON.stringify([pkg, lock])).digest('hex'));
+          NODE
+          )"
+          commit="$(git rev-parse --verify HEAD)"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "fingerprint=$recipe-$dependencies" >> "$GITHUB_OUTPUT"
       - run: sudo apt-get update && sudo apt-get install -y sqlite3 tesseract-ocr poppler-utils python3-cryptography
       - run: npm ci
       - run: npm audit --omit=dev --audit-level=high
       - run: npm run lint
       - run: npm test
+      - name: Upload the tested plugin bundle for release packaging
+        if: env.RELEASE_TAG != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: plugin-bundle
+          path: main.js
+          if-no-files-found: error
   bundle:
     needs: verify
     strategy:
@@ -73,18 +111,26 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ needs.verify.outputs.commit }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
+      - name: Restore native SQLite binaries
+        if: ${{ !inputs.skip_cache }}
+        id: native-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: payload/bin
+          key: sqlite-addon-${{ matrix.name }}-${{ needs.verify.outputs.addon-inputs }}
       - name: Install pinned production dependencies
+        if: steps.native-cache.outputs.cache-hit != 'true'
         run: |
           mkdir dist
           cp package.json package-lock.json dist/
           cd dist
           npm ci --omit=dev --ignore-scripts
       - name: Bundle sqlite3 CLI
-        if: matrix.sqlite
+        if: matrix.sqlite && steps.native-cache.outputs.cache-hit != 'true'
         working-directory: dist
         run: |
           curl -fsSL -o tools.zip "https://www.sqlite.org/2026/sqlite-tools-${{ matrix.sqlite }}-${SQLITE_VERSION}.zip"
@@ -103,7 +149,7 @@ jobs:
           rm -rf tools tools.zip
           ls bin
       - name: Build sqlite3 for Linux ARM64
-        if: matrix.buildSqlite
+        if: matrix.buildSqlite && steps.native-cache.outputs.cache-hit != 'true'
         working-directory: dist
         run: |
           curl -fsSL -o sqlite-amalgamation.zip "https://www.sqlite.org/2026/sqlite-amalgamation-${SQLITE_VERSION}.zip"
@@ -115,7 +161,7 @@ jobs:
             -o bin/sqlite3 -lm -ldl -lpthread
           bin/sqlite3 --version
       - name: Build sqlite-vec for Windows ARM64
-        if: matrix.buildVec
+        if: matrix.buildVec && steps.native-cache.outputs.cache-hit != 'true'
         working-directory: dist
         shell: pwsh
         run: |
@@ -141,45 +187,35 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Remove-Item -Recurse -Force -ErrorAction SilentlyContinue vec-src, sqlite-src, vec-amalgamation.zip, sqlite-amalgamation.zip, build-vec.cmd, sqlite-vec.obj, bin\vec0.lib, bin\vec0.exp
           Get-ChildItem bin
-      - name: Verify extension binary and version
-        working-directory: dist
-        run: |
-          if [ "${{ matrix.buildVec }}" = "true" ]; then
-            node -e "
-              const fs = require('fs'), path = require('path'), { execFileSync } = require('child_process');
-              const dll = path.resolve('bin/vec0.dll');
-              if (!fs.existsSync(dll)) throw new Error('missing ' + dll);
-              const out = execFileSync(path.resolve('bin/sqlite3.exe'), [':memory:', '.load ' + dll.replace(/\\\\/g, '/'), 'SELECT vec_version();'], { encoding: 'utf8' }).trim();
-              const expected = 'v' + process.env.SQLITE_VEC_VERSION;
-              if (out !== expected) throw new Error('vec_version mismatch: got ' + out + ', expected ' + expected);
-              console.log(dll, out);
-            "
-          else
-            node -e "
-              const v = require('sqlite-vec');
-              const p = v.getLoadablePath();
-              if (!require('fs').existsSync(p)) throw new Error('missing ' + p);
-              if (require('./node_modules/sqlite-vec/package.json').version !== process.env.SQLITE_VEC_VERSION) throw new Error('version mismatch');
-              if ('${{ matrix.buildSqlite }}' === 'true') {
-                const out = require('child_process').execFileSync(require('path').resolve('bin/sqlite3'),
-                  [':memory:', '.load ' + p, 'SELECT vec_version();'], { encoding: 'utf8' }).trim();
-                if (out !== 'v' + process.env.SQLITE_VEC_VERSION) throw new Error('vec_version mismatch: ' + out);
-              }
-              console.log(p);
-            "
-          fi
       - name: Assemble the SQLite add-on payload
+        if: steps.native-cache.outputs.cache-hit != 'true'
         run: |
           mkdir -p payload/bin
-          if [ -d dist/bin ]; then cp -R dist/bin/. payload/bin/; fi
+          cp -R dist/bin/. payload/bin/
           if [ "${{ matrix.buildVec }}" != "true" ]; then
             (cd dist && node -e "
               const fs = require('fs'), path = require('path');
+              if (require('./node_modules/sqlite-vec/package.json').version !== process.env.SQLITE_VEC_VERSION) throw new Error('version mismatch');
               const source = require('sqlite-vec').getLoadablePath();
               fs.copyFileSync(source, path.join('../payload/bin', 'vec0' + path.extname(source)));
             ")
           fi
           ls payload/bin
+      - name: Verify the assembled SQLite add-on and extension version
+        working-directory: payload/bin
+        run: |
+          node <<'NODE'
+          const { execFileSync } = require('node:child_process');
+          const { resolve } = require('node:path');
+          const win = process.platform === 'win32';
+          const cli = resolve(win ? 'sqlite3.exe' : 'sqlite3');
+          const ext = win ? 'dll' : process.platform === 'darwin' ? 'dylib' : 'so';
+          const out = execFileSync(cli, ['-batch', '-bail', ':memory:', `.load ./vec0.${ext}`, 'SELECT vec_version();'],
+            { encoding: 'utf8' }).trim();
+          const expected = 'v' + process.env.SQLITE_VEC_VERSION;
+          if (out !== expected) throw new Error(`vec_version mismatch: got ${out}, expected ${expected}`);
+          console.log(cli, out);
+          NODE
       - name: Record binary checksums
         run: |
           # Unsigned here: the `sign` job signs release manifests, so the signing key never reaches a job that installs
@@ -190,19 +226,26 @@ jobs:
         with:
           name: addon-${{ matrix.name }}
           path: payload
+          if-no-files-found: error
+      - name: Save verified native SQLite binaries
+        if: ${{ !inputs.skip_cache && steps.native-cache.outputs.cache-hit != 'true' && (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || startsWith(github.ref, 'refs/tags/')) }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: payload/bin
+          key: ${{ steps.native-cache.outputs.cache-primary-key }}
   sign:
     # The add-on signing key is a secret of the `release` environment (protect it with required reviewers), so only an
     # approved release run can use it. This job installs no dependencies and runs only Node built-ins: it regenerates
     # each add-on's checksum manifest from the built payload (identical to the unsigned one) and signs it with the key
     # matching src/retrieval/addon-public-key.js.
     if: inputs.tag || startsWith(github.ref, 'refs/tags/')
-    needs: bundle
+    needs: [verify, bundle]
     runs-on: ubuntu-latest
     environment: release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ needs.verify.outputs.commit }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
@@ -225,7 +268,7 @@ jobs:
           path: addons
   release:
     if: inputs.tag || startsWith(github.ref, 'refs/tags/')
-    needs: sign
+    needs: [verify, sign]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -234,7 +277,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ needs.verify.outputs.commit }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
@@ -242,14 +285,13 @@ jobs:
       - run: npm ci
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
+          name: plugin-bundle
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
           name: signed-addons
           path: addons
-      - name: Build main.js and package the release assets
-        run: |
-          # One main.js serves every platform and is built from source alone (the add-on trust anchor is the public key
-          # committed in src/retrieval/addon-public-key.js), so anyone can rebuild it and compare.
-          npm run build
-          node scripts/package-release.js package addons release
+      - name: Package the release assets
+        run: node scripts/package-release.js package addons release
       - name: Write SHA256SUMS
         working-directory: release
         run: sha256sum main.js manifest.json styles.css *.zip > SHA256SUMS

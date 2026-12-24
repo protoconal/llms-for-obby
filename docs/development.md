@@ -42,6 +42,8 @@ Community plugins may not install or update their own dependencies, so the plugi
 
 Tests in `test/` follow the same responsibility folders, with `test/integration/` for release integration. They share an `obsidian` mock and an in-memory vault through `test-support/` (kept outside `test/` so the test runner does not execute it).
 
+Run `npm run obsidian:e2e -- --media-smoke` in the devcontainer to check remote media review in Obsidian with intercepted image requests.
+
 ## Trusted Obsidian subplugin tools
 
 The host plugin instance exposes a versioned in-process API named

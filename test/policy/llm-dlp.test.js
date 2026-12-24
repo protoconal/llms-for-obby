@@ -12,7 +12,7 @@ const mocks = { obsidian, "/models/http": { ...http, jsonRequest: async (url, me
   if (url.endsWith("/api/show")) return metadata;
   return respond(request);
 } } };
-const { scanDlp, approveDlp, validateDlpSettings } = requireWithMocks("src/policy/llm-dlp", mocks);
+const { scanDlp, approveDlp, validateDlpSettings, createChatDlpApproval } = requireWithMocks("src/policy/llm-dlp", mocks);
 const { approveEmbedding } = requireWithMocks("src/retrieval/embedding-privacy", mocks);
 const { runChat } = requireWithMocks("src/chat/loop/chat-loop", mocks);
 const { createPrivacyGate } = requireWithMocks("src/chat/loop/privacy-gate", mocks);
@@ -180,6 +180,62 @@ test("tool results are scanned again in subsequent remote chat rounds", async ()
   await assert.rejects(runChat({ ...settings, defaultToolPolicy: "allow" }, limits, [{ role: "user", content: "Read note" }],
     { readFile: async () => "private diagnosis" }), /explicit approval/);
   assert.equal(chatCalls, 1);
+});
+
+test("reuses unchanged DLP chunks across chat rounds but asks for approval each time", async () => {
+  metadata.modified_at = "2026-01-01T00:00:00Z";
+  const history = ["Synthetic private profile",
+    ...Array.from({ length: 700 }, (_, i) => `Synthetic context line ${i}.`)].join("\n");
+  let chatCalls = 0;
+  const approvals = [];
+  const scans = [0, 0, 0];
+  respond = request => {
+    if (request.url.endsWith("/api/chat")) {
+      scans[chatCalls]++;
+      const { content } = request.body.messages[1];
+      return verdict([
+        ...(content.includes("private profile") ? ["personal"] : []),
+        ...(content.includes("private diagnosis") ? ["health"] : [])
+      ]);
+    }
+    if (++chatCalls === 3) return { choices: [{ message: { content: "answer" } }] };
+    return { choices: [{ message: { role: "assistant", tool_calls: [{
+      id: `call-${chatCalls}`, type: "function", function: { name: "vault_read_file", arguments: '{"path":"note.md"}' }
+    }] } }] };
+  };
+  assert.equal(await runChat({ ...settings, defaultToolPolicy: "allow" }, limits, [{ role: "user", content: history }], {
+    readFile: async () => chatCalls === 1 ? "ordinary result" : "private diagnosis",
+    onSensitiveContent: async findings => { approvals.push(findings.map(finding => finding.ruleId)); return true; }
+  }), "answer");
+  assert.deepEqual(approvals, [
+    ["llm-dlp:personal"], ["llm-dlp:personal"], ["llm-dlp:personal", "llm-dlp:health"]
+  ]);
+  assert.equal(requests.filter(request => request.url.endsWith("/api/show")).length, 3);
+  assert.deepEqual(scans, [6, 1, 1]);
+});
+
+test("cached DLP verdicts require the same verified reader revision", async () => {
+  const approve = createChatDlpApproval(settings, null);
+  const input = "synthetic input";
+  metadata.modified_at = "2026-01-01T00:00:00Z";
+  await approve(input);
+  await approve(input);
+  assert.deepEqual(requests.map(request => request.url.split("/").at(-1)), ["show", "chat", "show"]);
+
+  metadata.modified_at = "2026-01-01T00:01:00Z";
+  respond = () => verdict(["health"]);
+  await assert.rejects(approve(input), /explicit approval/);
+  assert.equal(requests.at(-1).url.endsWith("/api/chat"), true);
+
+  metadata.remote_model = "cloud";
+  await assert.rejects(approve(input), /locally installed/);
+  assert.equal(requests.at(-1).url.endsWith("/api/show"), true);
+
+  delete metadata.remote_model;
+  delete metadata.modified_at;
+  await assert.rejects(approve(input), /explicit approval/);
+  await assert.rejects(approve(input), /explicit approval/);
+  assert.deepEqual(requests.slice(-4).map(request => request.url.split("/").at(-1)), ["show", "chat", "show", "chat"]);
 });
 
 test("remote embeddings combine pattern and DLP approvals, while local embeddings bypass both", async () => {

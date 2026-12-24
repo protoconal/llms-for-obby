@@ -63,25 +63,37 @@ function cssUrls(text) {
   return urls;
 }
 
-function remoteUrlsOf(element) {
-  const urls = [];
-  const tag = element.tagName?.toLowerCase();
-  for (const name of URL_ATTRIBUTES) {
-    const value = element.getAttribute?.(name);
-    if (value === null || value === undefined) continue;
-    urls.push(...(name === "srcset" ? srcsetUrls(value)
-      : CSS_URL_ATTRIBUTES.has(name) ? cssUrls(value) : [value]));
-  }
-  // Data URLs in documents and embeddable objects can execute HTML or scripts when moved into the live panel.
-  if (["iframe", "frame", "embed", "object"].includes(tag)) {
-    for (const name of ["src", "data"]) {
-      const value = element.getAttribute?.(name);
-      if (typeof value === "string" && /^data:/i.test(normalizeUrl(value))) urls.push(INLINE_DOCUMENT);
+function inlineDataDocument(node, name, value) {
+  return (name === "src" || name === "data") &&
+    ["iframe", "frame", "embed", "object"].includes(node.tagName.toLowerCase()) &&
+    /^data:/i.test(normalizeUrl(value));
+}
+
+// Include node identity and the exact attribute values so approvals don't extend to changed or copied sources.
+function mediaSources(element) {
+  const urls = new Set();
+  const sources = [];
+  for (const node of [element, ...element.querySelectorAll("*")]) {
+    for (const name of URL_ATTRIBUTES) {
+      const value = node.getAttribute(name);
+      if (value === null) continue;
+      const candidates = name === "srcset" ? srcsetUrls(value)
+        : CSS_URL_ATTRIBUTES.has(name) ? cssUrls(value) : [value];
+      const remote = candidates.filter(isRemoteUrl);
+      // Embedded data documents and srcdoc can load content of their own.
+      if (inlineDataDocument(node, name, value)) {
+        remote.push(INLINE_DOCUMENT);
+      }
+      if (!remote.length) continue;
+      sources.push(node, name, value);
+      for (const url of remote) urls.add(url);
+    }
+    if (node.hasAttribute("srcdoc")) {
+      sources.push(node, "srcdoc", node.getAttribute("srcdoc"));
+      urls.add(INLINE_DOCUMENT);
     }
   }
-  // srcdoc documents can load anything, so they count as remote content.
-  if (element.hasAttribute?.("srcdoc")) urls.push(INLINE_DOCUMENT);
-  return urls.filter(isRemoteUrl);
+  return { urls: [...urls], sources };
 }
 
 function mediaKind(element) {
@@ -93,11 +105,6 @@ function mediaKind(element) {
 function hostOf(url) {
   if (url === INLINE_DOCUMENT) return "";
   try { return new URL(url.startsWith("//") ? `https:${url}` : url).host; } catch { return ""; }
-}
-
-// Every remote URL of a media element, including those of its <source> and <track> children.
-function mediaUrls(element) {
-  return [...new Set([element, ...element.querySelectorAll("*")].flatMap(remoteUrlsOf))];
 }
 
 function placeholder(doc, element, urls, onActivate) {
@@ -123,8 +130,10 @@ function placeholder(doc, element, urls, onActivate) {
 //   allow(element, { kind, urls })  return true to keep an element as is (for example an allowlisted, low-risk host)
 //   onActivate(button, element, { kind, urls })  runs when a placeholder is clicked
 // Returns the number of blocked items.
-function gateRemoteMedia(root, { allow = () => false, onActivate = loadFull } = {}) {
+function gateRemoteMedia(root, { allow = () => false, approved = new WeakMap(), stagedAllowed,
+  onActivate = (button, element) => loadFull(button, element, approved) } = {}) {
   const doc = root.ownerDocument;
+  const kept = new Set();
   let blocked = 0;
   for (const style of [...root.querySelectorAll("style")]) {
     if (cssUrls(style.textContent).some(isRemoteUrl)) blocked++;
@@ -156,19 +165,29 @@ function gateRemoteMedia(root, { allow = () => false, onActivate = loadFull } = 
   for (const element of [...root.querySelectorAll("[background]")]) {
     element.removeAttribute("background");
   }
-  for (const element of [...root.querySelectorAll(MEDIA_SELECTOR)]) {
-    // Descendants of an element that was already handled are no longer under `root` or are inside a kept element.
-    if (!root.contains(element) || element.parentElement?.closest("[data-llms-remote-allowed]")) continue;
+  media: for (const element of root.querySelectorAll(MEDIA_SELECTOR)) {
+    if (!root.contains(element)) continue;
+    for (let parent = element.parentElement; parent !== root && parent; parent = parent.parentElement) {
+      if (kept.has(parent)) continue media;
+    }
     const tag = element.tagName.toLowerCase();
     if (tag === "input" && element.getAttribute("type")?.toLowerCase() !== "image") continue;
     // A <source> or <track> is handled together with its <picture>, <video> or <audio>.
     const parentMedia = tag === "source" || tag === "track" ? element.parentElement?.closest("picture, video, audio") : null;
     const target = parentMedia && root.contains(parentMedia) ? parentMedia : element;
-    const urls = mediaUrls(target);
+    const { urls, sources } = mediaSources(target);
+    const previous = approved.get(target);
+    if (previous?.length === sources.length && sources.every((source, i) => source === previous[i])) {
+      kept.add(target);
+      continue;
+    }
+    approved.delete(target);
     if (!urls.length || !target.parentNode) continue;
     const details = { kind: mediaKind(target), urls };
     if (!urls.includes(INLINE_DOCUMENT) && allow(target, details)) {
-      target.setAttribute("data-llms-remote-allowed", "");
+      approved.set(target, sources);
+      kept.add(target);
+      stagedAllowed?.push(target);
       continue;
     }
     target.replaceWith(placeholder(doc, target, urls, onActivate));
@@ -178,8 +197,11 @@ function gateRemoteMedia(root, { allow = () => false, onActivate = loadFull } = 
 }
 
 // Copies `element` into the placeholder's (live) document, which starts loading it.
-function loadFull(button, element) {
-  button.replaceWith(button.ownerDocument.importNode(element, true));
+function loadFull(button, element, approved) {
+  if (!button.parentNode) return;
+  const copy = button.ownerDocument.importNode(element, true);
+  approved.set(copy, mediaSources(copy).sources);
+  button.replaceWith(copy);
 }
 
 function strippedUrl(url) {
@@ -192,7 +214,7 @@ function strippedUrl(url) {
   }
 }
 
-// A copy of `element` whose remote URLs have no query string or fragment. Inline srcdoc documents are dropped.
+// A copy of `element` whose remote URLs have no query string or fragment. Inline documents are dropped.
 function withoutQueries(element) {
   const copy = element.cloneNode(true);
   for (const node of [copy, ...copy.querySelectorAll("*")]) {
@@ -200,6 +222,10 @@ function withoutQueries(element) {
     for (const name of URL_ATTRIBUTES) {
       const value = node.getAttribute(name);
       if (value === null) continue;
+      if (inlineDataDocument(node, name, value)) {
+        node.removeAttribute(name);
+        continue;
+      }
       node.setAttribute(name, name === "srcset"
         ? value.split(",").map(candidate => {
           const [url, ...descriptor] = candidate.trim().split(/\s+/);
@@ -213,14 +239,14 @@ function withoutQueries(element) {
 
 // Placeholder click handler that asks `review({ kind, urls })` how to proceed: "full" loads the element as written,
 // "stripped" loads it without query strings and fragments, anything else leaves the placeholder.
-function reviewedActivation(review) {
+function reviewedActivation(review, approved) {
   return async (button, element, details) => {
     if (button.disabled) return;
     button.disabled = true;
     try {
       const decision = await review(details);
-      if (decision === "full") loadFull(button, element);
-      else if (decision === "stripped") loadFull(button, withoutQueries(element));
+      if (decision === "full") loadFull(button, element, approved);
+      else if (decision === "stripped") loadFull(button, withoutQueries(element), approved);
     } catch (error) {
       console.error("[LLMs for Vaults] Remote media review failed:", error.message);
     } finally {
@@ -270,10 +296,6 @@ function observeGatedNode(node, gateOptions, isCurrent) {
     if (!isCurrent()) return;
     observer.disconnect();
     gateRemoteMedia(node, gateOptions);
-    for (const allowed of node.querySelectorAll("[data-llms-remote-allowed]")) {
-      allowed.removeAttribute("data-llms-remote-allowed");
-      allowed.replaceWith(allowed.cloneNode(true));
-    }
     observer.observe(node, { childList: true, subtree: true, attributes: true });
   };
   observer = new view.MutationObserver(rerun);
@@ -297,14 +319,18 @@ async function renderGatedMarkdown(node, markdown, render, { allow, review, isCu
     stagingDoc.body.appendChild(staging);
     await render(markdown, staging);
     if (!isCurrent()) return 0;
-    const blocked = gateRemoteMedia(staging, { allow, ...(review && { onActivate: reviewedActivation(review) }) });
+    const approved = new WeakMap();
+    const gateOptions = { allow, approved, ...(review && { onActivate: reviewedActivation(review, approved) }) };
+    const stagedAllowed = [];
+    const blocked = gateRemoteMedia(staging, { ...gateOptions, stagedAllowed });
     node.replaceChildren(...[...staging.childNodes].map(child => doc.adoptNode(child)));
     // Allowed media was blocked by the staging policy; a fresh copy in the panel's document loads it.
-    for (const allowed of node.querySelectorAll("[data-llms-remote-allowed]")) {
-      allowed.removeAttribute("data-llms-remote-allowed");
-      allowed.replaceWith(allowed.cloneNode(true));
+    for (const allowed of stagedAllowed) {
+      const copy = allowed.cloneNode(true);
+      approved.set(copy, mediaSources(copy).sources);
+      allowed.replaceWith(copy);
     }
-    observeGatedNode(node, { allow, ...(review && { onActivate: reviewedActivation(review) }) }, isCurrent);
+    observeGatedNode(node, gateOptions, isCurrent);
     return blocked;
   } finally {
     frame.remove();

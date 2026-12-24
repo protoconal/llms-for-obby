@@ -71,7 +71,7 @@ function parseVerdict(result) {
   return verdict.categories;
 }
 
-async function scanDlp(settings, value, { signal } = {}) {
+async function scanDlp(settings, value, { signal, cache } = {}) {
   if (settings.dlpEnabled !== true) return [];
   // The mobile transport follows redirects; the development bypass must not weaken redirect protection.
   if (!Platform?.isDesktopApp) throw new Error("DLP scanning requires Obsidian desktop's redirect-refusing transport.");
@@ -87,23 +87,38 @@ async function scanDlp(settings, value, { signal } = {}) {
       typeof metadata.model_info !== "object" || !Object.keys(metadata.model_info).length) {
     throw new Error("DLP scan blocked: the reader must be a locally installed Ollama model, not a cloud model.");
   }
+  const revision = metadata.modified_at;
+  const key = cache && typeof revision === "string" && Number.isFinite(Date.parse(revision))
+    ? JSON.stringify([url, model, revision]) : null;
+  const previous = key && cache.key === key ? cache.verdicts : null;
+  const verdicts = key ? new Map() : null;
   const categories = new Set();
   for (let start = 0; start < text.length;) {
     if (signal?.aborted) throw abortError("DLP scan cancelled.");
     let end = Math.min(start + CHUNK_SIZE, text.length);
     if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end--;
-    const result = await jsonRequest(endpoint(url, "/api/chat"), "POST", {
-      model, stream: false, think: false, truncate: false, shift: false, format: FORMAT,
-      messages: [
-        { role: "system", content: SYSTEM_PROMPT },
-        { role: "user", content: text.slice(start, end) }
-      ],
-      options: { temperature: 0, num_ctx: 16384, num_predict: 256 }
-    }, "", requestOptions);
-    for (const category of parseVerdict(result)) categories.add(category);
+    const chunk = text.slice(start, end);
+    let verdict = previous?.get(chunk);
+    if (verdict === undefined) {
+      const result = await jsonRequest(endpoint(url, "/api/chat"), "POST", {
+        model, stream: false, think: false, truncate: false, shift: false, format: FORMAT,
+        messages: [
+          { role: "system", content: SYSTEM_PROMPT },
+          { role: "user", content: chunk }
+        ],
+        options: { temperature: 0, num_ctx: 16384, num_predict: 256 }
+      }, "", requestOptions);
+      verdict = parseVerdict(result);
+    }
+    verdicts?.set(chunk, verdict);
+    for (const category of verdict) categories.add(category);
     if (end === text.length) break;
     start = end - OVERLAP;
     if (/[\uDC00-\uDFFF]/.test(text[start])) start--;
+  }
+  if (cache) {
+    cache.key = key;
+    cache.verdicts = verdicts;
   }
   return [...categories].map(category => ({
     ruleId: `llm-dlp:${category}`, name: `LLM DLP: ${CATEGORIES[category]}`,
@@ -118,4 +133,10 @@ async function approveDlp(settings, value, requestApproval, options) {
   }
 }
 
-module.exports = { DLP_DEFAULTS, validateDlpSettings, scanDlp, approveDlp };
+function createChatDlpApproval(settings, requestApproval, { signal } = {}) {
+  // Keep only the previous scan's validated verdicts and only for this chat turn.
+  const cache = { key: null, verdicts: null };
+  return value => approveDlp(settings, value, requestApproval, { signal, cache });
+}
+
+module.exports = { DLP_DEFAULTS, validateDlpSettings, scanDlp, approveDlp, createChatDlpApproval };

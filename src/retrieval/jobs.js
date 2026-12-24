@@ -136,7 +136,7 @@ class JobsView extends ItemView {
         this.rows.set(job, { item, badge, error });
       }
     }
-    root.createEl("p", { text: "Jobs are created for changed notes during indexing. Unfinished jobs are recalculated on the next run.", cls: "llms-jobs-help" });
+    root.createEl("p", { text: "Saving means embeddings are ready but waiting for the next disk write. Completed notes are stored. Unfinished notes are checked again on the next run.", cls: "llms-jobs-help" });
   }
   renderSummary() {
     const { total, done, counts } = this.jobs.progress();

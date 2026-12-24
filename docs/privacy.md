@@ -48,6 +48,8 @@ The **Policy** settings tab configures each model tool call as **Ask**, **Allow*
 
 The **Privacy** settings tab contains editable RE2 patterns and their targets. A rule can scan all outgoing chat content or only arguments/results for selected tools. Configured MCP and subplugin tool identities remain selectable even when their provider is offline or temporarily unloaded. Rules can be imported and exported as version 1 JSON; importing merges by rule ID and replaces matching IDs: rules already present keep their position (updated in place), new rules are appended in file order, nothing is sorted, and a file with any invalid rule is rejected as a whole without changing your rules. The built-in patterns are heuristic detectors, not a guarantee of privacy: false positives and missed matches are possible, and disabling or editing rules changes what is detected. The approval prompt is laid out per rule: each rule that matched gets its own block, in the colour set for that rule, showing a coloured circle and the rule name, how many matches it found and in which notes, then each matched text with a short snippet around it. Each rule has a round colour swatch at the start of its row under Settings → Privacy; selecting it opens a colour picker. Colours are display preferences kept in their own setting, separate from the rules: they are not part of the rule schema, exported rule files do not contain them and imports do not change them. A rule with no chosen colour gets a default that depends only on its ID (a hash picks one of six palette colours), so it keeps the same colour whatever its position or whichever device or import it came from. The rule name is drawn on its colour in black or white, whichever has the higher WCAG contrast, so any colour stays readable. Removing a rule forgets its colour.
 
+When the scanner reaches its limit for nested JSON, it flags the unscanned content for review even if no privacy rule matches. It does not treat the message as clean on later rounds.
+
 Before sending file text or search queries to a non-local embedding endpoint, the plugin checks configured all-content privacy rules even if chat scanning is disabled. The indexing jobs view requests approval separately for each matching file or query. Denied files are skipped, their previous index entries are retained, and denied queries fail; scheduled indexing skips matching files without prompting. Skipped files remain eligible for a later indexing attempt. Local means `localhost`, `127.0.0.1` or `[::1]` — the same loopback hosts that API keys and MCP URLs treat as local. Private-network (RFC 1918, unique-local) addresses and every other hostname are treated as non-local without DNS resolution, so a LAN embedding server is scanned and prompts like any remote one. A separate remote vector store may receive successfully indexed note text.
 
 The ChromaDB server is a trust boundary, not a privacy-gated destination. It receives the full text of every indexed chunk, plus its path and vector, and privacy rules are not applied to what it stores: the embedding-endpoint check above decides whether a file is indexed at all, and a file that passes (or an endpoint that is local) is stored in ChromaDB as is. Only connect to a ChromaDB instance you would trust with a copy of the indexed notes, prefer HTTPS for anything that is not on loopback (settings warn about plain HTTP), and protect its storage and access like the vault itself. If you cannot trust the server, use the built-in or SQLite store instead.
@@ -70,6 +72,8 @@ Clicking the button opens a review instead of loading. It shows the full decoded
 
 The review offers **Load without query string** (preferred when only the query or fragment is flagged), **Load full URL**, **Copy link** (copies without loading) and **Cancel**. Any load tells the server your IP address and that the reply was shown. These checks are heuristics: data can be encoded in ways they do not recognise, so a low rating is not a guarantee. Under **Settings → Privacy → Remote media in replies** you can list hostnames whose media loads without review when it rates low; anything with a risk signal is still reviewed. The list is empty by default, and the review for a single low-risk host offers to add it. Content the plugin writes into notes (skill and wiki output) is rendered by Obsidian itself, which loads remote images in notes as usual.
 
+Approval applies to the specific media shown in the review. Unrelated updates do not reload it or ask for approval again. Loading without a query string also drops inline documents.
+
 Chat archives and attachment notes are ordinary unencrypted vault files. They may be synced or backed up with the vault and can contain sensitive prompts or responses. Archive data is excluded from indexing and full-text search, but the plugin cannot protect locally stored files from vault-wide sync or backup tools.
 
 API failures include bounded HTTP, endpoint, model and provider context in plugin messages and the Obsidian developer console. Review logs before sharing them.
@@ -88,11 +92,13 @@ or allowing a note in the session does not disable DLP.
 3. Keep the DLP endpoint at `http://127.0.0.1:11434`, select `qwen3:4b`, and use
    **Test DLP** with a synthetic medical example before enabling the toggle.
 
-The module is off by default. It scans the serialized remote chat payload,
+The module is off by default. It scans the serialized chat payload,
 including history, context, tool definitions, arguments and results, on every
-provider round, including compaction and wiki generation. It also checks text
+provider round, including compaction and wiki generation. Chat is scanned even
+on loopback, because a local server such as Ollama can forward requests to a
+cloud model. It also checks text
 before remote embedding requests (including configured connection-test samples) and arguments before MCP and trusted Obsidian
-subplugin calls (even in-process/local tools). Chat and embeddings to loopback
+subplugin calls (even in-process/local tools). Embeddings to loopback
 are not DLP-scanned. LAN addresses count as remote. A flag requires **Approve
 once** for that destination, independently of tool policy. A missing approval,
 unavailable reader, malformed/incomplete response or scan-limit error prevents
@@ -113,6 +119,10 @@ Reader error bodies are withheld to avoid leaking echoed fragments.
 Inputs are scanned in overlapping windows of at most 4,000 UTF-16 code units with
 512-unit overlap, with a 128,000-unit serialized-input limit. Oversized requests
 are blocked, not silently truncated; reduce the context or split the request.
+Within a chat turn, the plugin can reuse verdicts for identical windows from the
+previous round if the reader endpoint, model, and reported modification time
+are unchanged. The reader is verified on each round, and flags still require
+approval each time.
 The reader requests a 16,384-token context and refuses truncation/context shifting.
 Scanning adds latency, particularly on CPU and for large contexts. DLP is an
 instruction-prompted general model, **not** a specially trained or certified

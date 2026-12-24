@@ -7,7 +7,7 @@ const { DEFAULT_MAX_TOOL_CALLS, SUBPLUGIN_SOURCE } = require("../../shared/const
 const { TOOL_DEFINITIONS, availableToolEntries, chatInputEstimate, toolArguments } = require("../../tools/tool-catalog");
 const { mcpToolName } = require("../../mcp/chat-tools");
 const { createPrivacyGate } = require("./privacy-gate");
-const { approveDlp } = require("../../policy/llm-dlp");
+const { createChatDlpApproval } = require("../../policy/llm-dlp");
 
 // Providers report reasoning under different names; returns the first non-empty one, trimmed.
 function reasoningText(message) {
@@ -251,6 +251,7 @@ async function runChat(settings, limitsTracker, messages, options = {}) {
   const conversation = messages.slice();
   const audit = createAuditCopies();
   const ollama = s.chatProvider === "ollama";
+  let approveChatDlp;
   let toolCount = 0;
   const privacyGate = createPrivacyGate({
     rules: piiRules, conversation, silencedPiiRules, notePiiActions,
@@ -276,7 +277,8 @@ async function runChat(settings, limitsTracker, messages, options = {}) {
     const requestUrl = ollama ? endpoint(s.chatUrl, "/api/chat") : endpoint(s.chatUrl, "/chat/completions");
     const payload = requestPayload(s, conversation, tools, maxTokens);
     if (s.dlpEnabled === true) {
-      await approveDlp(s, payload, onSensitiveContent, { signal });
+      approveChatDlp ??= createChatDlpApproval(s, onSensitiveContent, { signal });
+      await approveChatDlp(payload);
     }
     if (typeof onRequestSent === "function") {
       let providerOrigin = requestUrl;

@@ -157,7 +157,7 @@ function walkTextValue(text, options, transformSegment) {
           text: `${header.text}\n${nested.text}`,
           changed: header.changed || nested.changed,
           depthExceeded: !!nested.depthExceeded,
-          segments: [...header.segments, ...nested.segments]
+          segments: [...(header.segments || []), ...nested.segments]
         };
       }
     }
@@ -181,50 +181,42 @@ function extractTextSegmentsResult(text, options = {}) {
   return { segments: walked.segments, depthExceeded: !!walked.depthExceeded };
 }
 
-function extractTextSegments(text, options = {}) {
-  return extractTextSegmentsResult(text, options).segments;
-}
-
-function extractMessageSegments(value, rootMessage = null, seen = new WeakSet()) {
-  if (typeof value === "string") return extractTextSegments(value);
-  if (typeof value === "number" || typeof value === "boolean") return [{ text: String(value), sources: [] }];
-  if (!value || typeof value !== "object") return [];
-  if (seen.has(value)) return [];
-  seen.add(value);
-  if (Array.isArray(value)) {
-    return value.flatMap(item => extractMessageSegments(item, null, seen));
-  }
+function extractMessageSegments(value, rootMessage = null) {
   const segments = [];
-  for (const [key, child] of Object.entries(value)) {
-    segments.push(...extractTextSegments(key));
-    if (rootMessage === value && key === "content" && typeof child === "string") {
-      segments.push(...extractTextSegments(child, {
-        sources: Array.isArray(value.piiFileSources) ? value.piiFileSources : []
-      }));
-    } else {
-      segments.push(...extractMessageSegments(child, null, seen));
-    }
-  }
-  return segments;
-}
+  const seen = new WeakSet();
+  let depthExceeded = false;
+  const collectText = (text, options) => {
+    const result = extractTextSegmentsResult(text, options);
+    for (const segment of result.segments) segments.push(segment);
+    depthExceeded ||= result.depthExceeded;
+  };
 
-function messageExceedsScanDepth(value, rootMessage = null, seen = new WeakSet()) {
-  if (typeof value === "string") return extractTextSegmentsResult(value).depthExceeded;
-  if (!value || typeof value !== "object") return false;
-  if (seen.has(value)) return false;
-  seen.add(value);
-  if (Array.isArray(value)) return value.some(item => messageExceedsScanDepth(item, null, seen));
-  for (const [key, child] of Object.entries(value)) {
-    if (extractTextSegmentsResult(key).depthExceeded) return true;
-    if (rootMessage === value && key === "content" && typeof child === "string") {
-      if (extractTextSegmentsResult(child, {
-        sources: Array.isArray(value.piiFileSources) ? value.piiFileSources : []
-      }).depthExceeded) return true;
-    } else if (messageExceedsScanDepth(child, null, seen)) {
-      return true;
+  function visit(item) {
+    if (typeof item === "string") {
+      collectText(item);
+      return;
+    }
+    if (typeof item === "number" || typeof item === "boolean") {
+      segments.push({ text: String(item), sources: [] });
+      return;
+    }
+    if (!item || typeof item !== "object" || seen.has(item)) return;
+    seen.add(item);
+    if (Array.isArray(item)) {
+      for (const child of item) visit(child);
+      return;
+    }
+    for (const [key, child] of Object.entries(item)) {
+      collectText(key);
+      if (rootMessage === item && key === "content" && typeof child === "string") {
+        collectText(child, { sources: Array.isArray(item.piiFileSources) ? item.piiFileSources : [] });
+      } else {
+        visit(child);
+      }
     }
   }
-  return false;
+  visit(value);
+  return { segments, depthExceeded };
 }
 
 function displayMatch(text) {
@@ -252,14 +244,15 @@ function compileRules(rules) {
 
 // Each finding names a rule that matched a message and carries the matched text (shown only in the approval
 // prompt, so callers must not log or persist it).
-// `clean`, when given, is a WeakSet of messages already known to match none of `rules`: they are skipped, and
-// messages found to match nothing (before approvals and silencing) are added. Only reuse it with the same rules.
+// `clean`, when given, skips messages fully scanned with no matches (before approvals or silencing).
+// Only reuse it with the same rules.
 function findSensitiveContent(messages, rules, approved = new WeakMap(), silenced = new Map(), clean = null) {
   const findings = [];
   const compiledRules = compileRules(rules);
   for (const message of messages) {
     if (clean?.has(message)) continue;
-    if (messageExceedsScanDepth(message, message)) {
+    const { segments: globalSegments, depthExceeded } = extractMessageSegments(message, message);
+    if (depthExceeded) {
       findings.push({
         message,
         ruleId: "__pii_scan_depth_limit",
@@ -273,12 +266,12 @@ function findSensitiveContent(messages, rules, approved = new WeakMap(), silence
     }
     let matchedOrSkipped = false;
     const approvedRules = approved.get(message) || new Set();
-    const globalSegments = extractMessageSegments(message, message);
     const segments = [];
     if (message && typeof message.piiToolName === "string" && typeof message.content === "string") {
-      for (const segment of extractTextSegments(message.content, {
+      const { segments: resultSegments } = extractTextSegmentsResult(message.content, {
         sources: message.piiFileSources || []
-      })) {
+      });
+      for (const segment of resultSegments) {
         segments.push({ toolName: message.piiToolName, ...segment });
       }
     }
@@ -286,8 +279,7 @@ function findSensitiveContent(messages, rules, approved = new WeakMap(), silence
       for (const call of message.tool_calls) {
         const toolName = call && call.function && call.function.name;
         if (typeof toolName !== "string") continue;
-        const args = call.function.arguments;
-        const argSegments = typeof args === "string" ? extractTextSegments(args) : extractMessageSegments(args ?? {});
+        const { segments: argSegments } = extractMessageSegments(call.function.arguments);
         for (const segment of argSegments) {
           segments.push({ toolName, ...segment });
         }
@@ -319,7 +311,7 @@ function findSensitiveContent(messages, rules, approved = new WeakMap(), silence
         });
       }
     }
-    if (clean && !matchedOrSkipped && message && typeof message === "object") clean.add(message);
+    if (clean && !depthExceeded && !matchedOrSkipped && message && typeof message === "object") clean.add(message);
   }
   return findings;
 }

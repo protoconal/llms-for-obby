@@ -133,8 +133,8 @@ test("index jobs track completed, failed and unstarted notes", async () => {
   await assert.rejects(kb.index(), /offline/);
   assert.deepEqual(jobs.items.map(job => job.status), ["completed", "failed", "not started"]);
   assert.match(jobs.items[1].error, /offline/);
-  assert.deepEqual(states, [["a.md", "running"], ["a.md", "saving"],
-    ["b.md", "running"], ["b.md", "failed"], ["c.md", "not started"], ["a.md", "completed"]]);
+  assert.deepEqual(states, [["a.md", "running"], ["a.md", "completed"],
+    ["b.md", "running"], ["b.md", "failed"], ["c.md", "not started"]]);
 });
 
 test("index jobs retain the actual destination until the next run", async () => {
@@ -274,7 +274,7 @@ test("unloading during view activation denies an embedding approval", async () =
   assert.equal(plugin.indexJobs.pendingApprovals.length, 0);
 });
 
-test("index flush failure invalidates completed jobs and restores fingerprints", async () => {
+test("index flush failure fails unsaved jobs and restores fingerprints", async () => {
   const jobs = new IndexJobs();
   const state = { files: { "a.md": [1, 1], "removed.md": [1, 1] } };
   const kb = new KnowledgeBase({ getMarkdownFiles: () => [{ path: "a.md", stat: { mtime: 2, size: 2 } }],
@@ -284,6 +284,34 @@ test("index flush failure invalidates completed jobs and restores fingerprints",
   assert.deepEqual(state.files, { "a.md": [1, 1], "removed.md": [1, 1] });
   assert.equal(jobs.items[0].status, "failed");
   assert.match(jobs.items[0].error, /disk full/);
+});
+
+test("checkpointed notes complete before the run ends and survive a later flush failure", async t => {
+  t.mock.timers.enable({ apis: ["Date"] });
+  const jobs = new IndexJobs();
+  const statuses = () => jobs.items.map(job => job.status);
+  const state = { files: { "a.md": [1, 1], "b.md": [1, 1] } };
+  const files = ["a.md", "b.md"].map(path => ({ path, stat: { mtime: 2, size: 2 } }));
+  let flushes = 0;
+  const kb = new KnowledgeBase({ getMarkdownFiles: () => files, cachedRead: async file => file.path }, {
+    embed: async ([path]) => {
+      if (path === "a.md") t.mock.timers.tick(61_000);
+      else assert.deepEqual(statuses(), ["completed", "running"]);
+      return [[1]];
+    }
+  }, {
+    list: async () => [], upsert: async () => {}, delete: async () => {},
+    flush: async () => {
+      if (++flushes === 1) assert.deepEqual(statuses(), ["saving", "queued"]);
+      else {
+        assert.deepEqual(statuses(), ["completed", "saving"]);
+        throw Error("disk full");
+      }
+    }
+  }, jobs);
+  await assert.rejects(kb.index({ state }), /disk full/);
+  assert.deepEqual(statuses(), ["completed", "failed"]);
+  assert.deepEqual(state.files, { "a.md": [2, 2], "b.md": [1, 1] });
 });
 
 test("archive paths are excluded and previously indexed chat chunks are removed", async () => {

@@ -116,7 +116,13 @@ class KnowledgeBase {
     this.skipped = 0;
     const jobs = this.jobs ? this.jobs.begin(changed, destination) : [];
     if (state && !full && !changed.length && !removed.length) return files.length;
-    const originalFiles = state ? { ...state.files } : null;
+    const needsFlush = typeof this.store.flush === "function";
+    let persistedFiles = needsFlush && state ? { ...state.files } : null;
+    const saving = [];
+    const completeSavedJobs = () => {
+      for (const job of saving) this.jobs.update(job, "completed");
+      saving.length = 0;
+    };
     let activeJob = null;
     try {
       const existing = await this.store.list();
@@ -143,15 +149,23 @@ class KnowledgeBase {
           continue;
         }
         if (state) { const p = print(file); if (p) state.files[file.path] = p; else delete state.files[file.path]; }
-        if (activeJob) this.jobs.update(activeJob, "saving");
+        if (activeJob) {
+          if (needsFlush) {
+            saving.push(activeJob);
+            this.jobs.update(activeJob, "saving");
+          } else {
+            this.jobs.update(activeJob, "completed");
+          }
+        }
         activeJob = null;
         // A long run persists periodically so an interruption does not discard all embedding work.
-        if (typeof this.store.flush === "function" &&
-            Date.now() - lastFlush >= Math.max(FLUSH_INTERVAL_MS, flushCost * FLUSH_COST_RATIO)) {
+        if (needsFlush && Date.now() - lastFlush >= Math.max(FLUSH_INTERVAL_MS, flushCost * FLUSH_COST_RATIO)) {
           const started = Date.now();
           await this.store.flush();
           lastFlush = Date.now();
           flushCost = lastFlush - started;
+          if (state) persistedFiles = { ...state.files };
+          completeSavedJobs();
         }
       }
       await this.store.delete(existing.filter(e => typeof e.path === "string" && !isArchivePath(e.path) && !paths.has(e.path)).map(e => e.id));
@@ -162,11 +176,11 @@ class KnowledgeBase {
       throw error;
     } finally {
       try {
-        if (typeof this.store.flush === "function") await this.store.flush();
-        for (const job of jobs) if (job.status === "saving") this.jobs.update(job, "completed");
+        if (needsFlush) await this.store.flush();
+        completeSavedJobs();
       } catch (error) {
-        if (state) state.files = originalFiles;
-        for (const job of jobs) if (job.status === "saving") this.jobs.update(job, "failed", `Could not persist the index: ${error.message}`);
+        if (state) state.files = persistedFiles;
+        for (const job of saving) this.jobs.update(job, "failed", `Could not persist the index: ${error.message}`);
         // eslint-disable-next-line no-unsafe-finally -- a failed persist supersedes any earlier indexing error
         throw error;
       }

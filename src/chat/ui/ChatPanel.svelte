@@ -1,6 +1,6 @@
 <script>
-  import { MarkdownRenderer } from "obsidian";
-  import { tick } from "svelte";
+  import { MarkdownRenderer, Notice } from "obsidian";
+  import { tick, untrack } from "svelte";
   import QuestionPrompt from "./QuestionPrompt.svelte";
   import ToolActionsPanel from "./ToolActionsPanel.svelte";
   import NoteDefaultsPanel from "./NoteDefaultsPanel.svelte";
@@ -21,6 +21,30 @@
   let { session, app, owner, onBranch, onFullExport, onFullImport, title = "LLM Chat", sessionCount = 1, onOpenSessions = null,
     draft = $bindable(""), attachments = $bindable([]) } = $props();
   const tooltipId = $props.id();
+  const textScales = [85, 100, 115, 130, 150, 175, 200];
+  const textScaleKey = "llms-for-vaults:chat-text-scale";
+  let textScale = $state(untrack(loadTextScale));
+
+  function loadTextScale() {
+    try {
+      const saved = app.loadLocalStorage(textScaleKey);
+      return textScales.includes(saved) ? saved : 100;
+    } catch (error) {
+      new Notice(`Could not load chat text size: ${error.message}`);
+      return 100;
+    }
+  }
+  function changeTextScale(event) {
+    const select = event.currentTarget;
+    const scale = Number(select.value);
+    try {
+      app.saveLocalStorage(textScaleKey, scale);
+      textScale = scale;
+    } catch (error) {
+      select.value = String(textScale);
+      new Notice(`Could not save chat text size: ${error.message}`);
+    }
+  }
 
   const encoder = new TextEncoder();
   let state = $state.raw(snapshot());
@@ -97,6 +121,7 @@
 
   $effect(() => {
     draft;
+    textScale;
     if (input) { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 200) + "px"; }
   });
 
@@ -275,7 +300,7 @@
 
 <svelte:window onclick={() => (menuOpen = false)} />
 
-<div class="chat">
+<div class="chat" style:--llms-chat-text-scale={textScale / 100}>
   <header>
     <div class="title">
       <span class="dot" class:busy={state.busy} aria-hidden="true"></span>
@@ -341,7 +366,16 @@
       onResetNoteDefaultsForPath={path => session.resetNoteDefaultsForPath(path)}
       onResetAllNotePiiActions={() => session.resetAllNotePiiActions()}
     />
-    <div class="subpanels-footer" aria-hidden="true"><span>Chat</span></div>
+    <div class="subpanels-footer">
+      <span>Chat</span>
+      <label class="text-size">Text size
+        <select value={textScale} onchange={changeTextScale}>
+          {#each textScales as scale}
+            <option value={scale}>{scale}%</option>
+          {/each}
+        </select>
+      </label>
+    </div>
 
     <div class="transcript" class:hide-privacy={privacyNoticesHidden} bind:this={scroller} aria-live="polite">
     {#if !state.transcript.length}
@@ -553,7 +587,7 @@
       {#if attachments.length}
         <span class="attachment-notice">Attachments will be indexed with your configured embedding provider before sending. Retrieval is enabled for this message.</span>
       {/if}
-      <textarea rows="1" aria-label="Chat message" placeholder="Message your vault… (type / for skills)" maxlength={MESSAGE_LIMIT} bind:value={draft} onpaste={onPaste} onkeydown={onKey} bind:this={input}></textarea>
+      <textarea rows="1" aria-label="Chat message" placeholder="Message your vault… (type / for skills)" maxlength={MESSAGE_LIMIT} class:scaled-text={textScale !== 100} bind:value={draft} onpaste={onPaste} onkeydown={onKey} bind:this={input}></textarea>
       <div class="actions">
         <div class="chips">
           <div class="segmented" role="group" aria-label="Chat context">
@@ -602,6 +636,8 @@
     border-bottom: 1px solid var(--background-modifier-border); background: var(--background-primary);
     color: var(--text-muted); font-size: var(--font-ui-smaller); letter-spacing: 0.06em; text-transform: uppercase; }
   .subpanels-footer::after { content: ""; flex: 1; height: 1px; background: var(--background-modifier-border); opacity: 0.6; }
+  .text-size { order: 1; display: flex; align-items: center; gap: 6px; letter-spacing: normal; text-transform: none; }
+  .text-size select { height: auto; font-size: inherit; }
   header { container-type: inline-size; display: flex; align-items: center; justify-content: space-between; padding: 6px 4px 8px; border-bottom: 1px solid var(--background-modifier-border); }
   .title { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; }
   .chat-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-size: var(--font-ui-large); }
@@ -631,7 +667,7 @@
   .mode-buttons { display: flex; flex: none; flex-direction: column; align-items: flex-end; margin: 0 4px; }
   .tool-activity-mode { background: transparent; box-shadow: none; border: none; height: auto; padding: 4px 6px;
     color: var(--text-muted); font-size: var(--font-ui-smaller); cursor: pointer; }
-  .tool-activity { align-self: stretch; box-sizing: border-box; color: var(--text-muted); font-size: var(--font-ui-small);
+  .tool-activity { align-self: stretch; box-sizing: border-box; color: var(--text-muted); font-size: calc(var(--font-ui-small) * var(--llms-chat-text-scale));
     border: 1px solid var(--background-modifier-border); border-radius: 8px; padding: 5px 8px; }
   .tool-activity summary { cursor: pointer; overflow-wrap: anywhere; }
   .tool-status { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--background-modifier-border); border-radius: 999px; }
@@ -641,7 +677,8 @@
   .tool-input { white-space: pre-wrap; }
   .tool-decision { padding: 4px 0 0 16px; overflow-wrap: anywhere; }
 
-  .transcript { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 12px 4px; }
+  .transcript { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 12px 4px;
+    font-size: calc(1em * var(--llms-chat-text-scale)); }
   .empty { margin: auto; text-align: center; max-width: 260px; color: var(--text-muted); }
   .empty p { margin: 4px 0; }
   .empty-icon { font-size: 32px; opacity: 0.7; }
@@ -654,7 +691,7 @@
   .bubble.user { background: var(--llms-accent-fill); color: var(--text-on-accent); border-bottom-right-radius: 4px; }
   .bubble.assistant { background: var(--background-secondary); border-bottom-left-radius: 4px; }
   .bubble.error { background: var(--llms-error-fill); color: var(--text-on-accent); border-bottom-left-radius: 4px; }
-  .bubble.chat-notice { color: var(--text-muted); font-size: var(--font-ui-small); }
+  .bubble.chat-notice { color: var(--text-muted); font-size: calc(var(--font-ui-small) * var(--llms-chat-text-scale)); }
   .row.privacy-notice { background: transparent; padding: 0; }
   .transcript.hide-privacy .row.privacy-notice { display: none; }
   .bubble.chat-notice { background: var(--llms-surface-sunken); border-radius: 8px; padding: 4px 10px; }
@@ -666,9 +703,10 @@
   .copy { background: transparent; box-shadow: none; border: none; height: auto; padding: 0 6px; font-size: var(--font-ui-smaller); color: var(--text-muted); cursor: pointer; opacity: 0; transition: opacity 0.15s; }
   .row:hover .copy, .copy:focus-visible { opacity: 1; }
   .chat :global(.sent-payload) { max-width: 94%; margin-top: 2px; padding: 4px 8px; border: 1px solid var(--background-modifier-border);
-    border-radius: 8px; background: var(--background-primary); color: var(--text-muted); font-size: var(--font-ui-smaller); }
+    border-radius: 8px; background: var(--background-primary); color: var(--text-muted); font-size: calc(var(--font-ui-smaller) * var(--llms-chat-text-scale)); }
   .chat :global(.sent-payload > summary) { cursor: pointer; }
-  .chat :global(.sent-message-body) { margin: 4px 0 0; max-height: 16em; overflow: auto; overflow-wrap: anywhere; user-select: text; font-size: var(--font-ui-smaller); }
+  .chat :global(.sent-message-body) { margin: 4px 0 0; max-height: 16em; overflow: auto; overflow-wrap: anywhere; user-select: text;
+    font-size: calc(var(--font-ui-smaller) * var(--llms-chat-text-scale)); }
   .reasoning-body { max-height: 8em; }
   .chat :global(.queue > .decision-buttons) { margin-top: 8px; }
   .chat :global(.decision-buttons) { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
@@ -738,6 +776,7 @@
   .slash-desc { flex: 1 1 100%; font-size: var(--font-ui-smaller); }
   .composer:focus-within { border-color: var(--interactive-accent); box-shadow: 0 0 0 2px var(--background-modifier-active-hover, transparent); }
   textarea { width: 100%; resize: none; border: none; background: transparent; box-shadow: none; padding: 2px 4px; max-height: 200px; }
+  textarea.scaled-text { font-size: calc(var(--font-ui-small) * var(--llms-chat-text-scale)); }
   textarea:focus { box-shadow: none; }
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .send-actions { display: flex; margin-left: auto; align-items: center; gap: 8px; }

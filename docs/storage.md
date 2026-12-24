@@ -10,7 +10,7 @@ Use a dedicated collection per vault and embedding model. Switching stores or co
 
 ## Built-in storage
 
-The built-in store needs no external service or dependencies. It keeps note text, chunks and vectors in the plugin folder. The plugin is desktop-only. If `vectors.json` is damaged (not valid JSON, or chunks that do not match their collection), the plugin reports it instead of quietly starting an empty index; use **Reset collection** on the Storage tab and index again. Long indexing runs write the file about once a minute, so an interruption keeps most of the work.
+The built-in store needs no external service or dependencies. It keeps note text, chunks and vectors in the plugin folder. The plugin is desktop-only. If `vectors.json` is damaged (not valid JSON, or chunks that do not match their collection), the plugin reports it instead of quietly starting an empty index; use **Reset collection** on the Storage tab and index again. During long runs, it writes the file at checkpoints at least a minute apart, with longer intervals when writes are slow. It also writes at the end of the run.
 
 ## ChromaDB
 
@@ -54,3 +54,5 @@ Changing the store, collection, embedding settings or chunking forces a full run
 Scheduling starts only after one successful manual index. A failed run waits for the next interval.
 
 Use **Open LLM indexing jobs** to inspect changed-note jobs, errors and the storage destination for the latest run. The list and destination are kept in memory only and are replaced on the next run.
+
+A note is **Saving** after embedding while the built-in store waits for or performs its next disk write. It becomes **Completed** after a checkpoint or the final write succeeds. SQLite and ChromaDB complete each note as soon as the store finishes writing it. A run is done when no notes are queued, running or saving and the final index cleanup has finished. The progress bar counts failed, skipped and not-started notes as processed too; check the status counts for how many succeeded.

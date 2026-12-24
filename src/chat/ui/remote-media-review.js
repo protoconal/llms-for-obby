@@ -74,7 +74,7 @@ class RemoteMediaReviewModal extends Modal {
     }
     if (review.inlineDocument) {
       contentEl.createEl("p", { cls: "llms-media-warning",
-        text: "This item includes an inline document (srcdoc) that can load anything; it has no address to review and is removed when loading without query strings." });
+        text: "This item includes an inline document that can load other resources. It has no remote address to review and is removed when loading without query strings." });
     }
     for (const analysis of review.analyses) this.renderUrl(contentEl, analysis);
 

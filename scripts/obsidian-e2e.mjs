@@ -119,6 +119,43 @@ async function connect(app) {
   }
 }
 
+async function chatTextSizeSmoke(page) {
+  const reply = "Synthetic text-size reply";
+  await page.evaluate(reply => {
+    const session = globalThis.app.plugins.plugins["llms-for-vaults"].chatManager.current;
+    session.transcript = [...session.transcript, { role: "assistant", content: `**${reply}**` }];
+    session.emit();
+  }, reply);
+  const textSize = page.getByRole("combobox", { name: "Text size" });
+  const fontSize = locator => locator.evaluate(element =>
+    parseFloat(element.ownerDocument.defaultView.getComputedStyle(element).fontSize));
+  const chatText = [page.getByText(reply, { exact: true }), page.getByRole("textbox", { name: "Chat message" })];
+  const header = page.getByRole("button", { name: /Default tool actions/ });
+  await textSize.selectOption("100");
+  const originalSizes = await Promise.all(chatText.map(fontSize));
+  const originalHeaderSize = await fontSize(header);
+  for (const scale of [85, 150, 100]) {
+    await textSize.selectOption(String(scale));
+    const sizes = await Promise.all(chatText.map(fontSize));
+    for (let i = 0; i < sizes.length; i++) {
+      assert.ok(Math.abs(sizes[i] - originalSizes[i] * scale / 100) < 0.1,
+        `Expected ${scale}% of ${originalSizes[i]}px, got ${sizes[i]}px`);
+    }
+    assert.equal(await fontSize(header), originalHeaderSize);
+  }
+  await textSize.selectOption("150");
+  await page.evaluate(async reply => {
+    const app = globalThis.app;
+    const plugin = app.plugins.plugins["llms-for-vaults"];
+    const session = plugin.chatManager.current;
+    session.transcript = session.transcript.filter(message => message.content !== `**${reply}**`);
+    app.workspace.detachLeavesOfType("llms-chat");
+    await plugin.openChat();
+  }, reply);
+  assert.equal(await textSize.inputValue(), "150");
+  await textSize.selectOption("100");
+}
+
 async function fullContextSmoke(page) {
   await page.bringToFront();
   await page.evaluate(() => {
@@ -154,6 +191,63 @@ async function fullContextSmoke(page) {
   assert.equal(await page.getByText("Synthetic archive answer", { exact: true }).count(), 1);
   await page.getByText("Reasoning", { exact: true }).click();
   assert.equal(await page.getByText("Synthetic archived reasoning", { exact: true }).isVisible(), true);
+}
+
+async function remoteMediaSmoke(page) {
+  const context = page.context();
+  const allowed = "https://allowed.media.invalid/image.svg";
+  const full = "https://review.media.invalid/full.svg";
+  const stripped = "https://review.media.invalid/stripped.svg";
+  const requests = [];
+  await context.route(/^https:\/\/(?:allowed|review)\.media\.invalid\//, async route => {
+    requests.push(route.request().url());
+    await route.fulfill({ contentType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>' });
+  });
+  await page.evaluate(({ allowed, full, stripped }) => {
+    const plugin = globalThis.app.plugins.plugins["llms-for-vaults"];
+    plugin.settings.remoteMediaAllowedHosts = [new URL(allowed).hostname];
+    const session = plugin.chatManager.current;
+    session.transcript = [allowed, full, `${stripped}?size=small`].map(url =>
+      ({ role: "assistant", content: `![Test image](${url})` }));
+    session.emit();
+  }, { allowed, full, stripped });
+  const placeholders = page.getByRole("button", { name: "Load remote image from review.media.invalid", exact: true });
+  const waitForImage = url => page.waitForFunction(url => Array.from(
+    globalThis.document.querySelectorAll(".llms-chat-root .md img")).some(img =>
+    img.src === url && img.complete && img.naturalWidth > 0), url);
+  await placeholders.nth(1).waitFor();
+  await waitForImage(allowed);
+  assert.deepEqual(requests, [allowed]);
+
+  for (const [label, url] of [["Load full URL", full], ["Load without query string", stripped]]) {
+    await placeholders.first().click();
+    const action = await Promise.any(context.pages().map(async candidate => {
+      const button = candidate.getByRole("button", { name: label, exact: true });
+      await button.waitFor({ timeout: 5000 });
+      return button;
+    }));
+    await action.click();
+    await waitForImage(url);
+  }
+  assert.equal(await placeholders.count(), 0);
+  assert.deepEqual(requests, [allowed, full, stripped]);
+
+  const retained = await page.locator(".llms-chat-root .md img").evaluateAll(async images => {
+    for (const image of images) image.parentElement.append(image.ownerDocument.createElement("span"));
+    // Let the media observer handle the unrelated changes before checking identity.
+    await new Promise(resolve => globalThis.requestAnimationFrame(resolve));
+    return images.every(image => image.isConnected);
+  });
+  assert.equal(retained, true);
+
+  await page.evaluate(url => {
+    const session = globalThis.app.plugins.plugins["llms-for-vaults"].chatManager.current;
+    session.transcript = [...session.transcript, { role: "assistant", content: `![Another image](${url})` }];
+    session.emit();
+  }, full);
+  await placeholders.first().waitFor();
+  assert.deepEqual(requests, [allowed, full, stripped]);
 }
 
 async function main() {
@@ -221,8 +315,22 @@ async function main() {
     throw error;
   }
   console.log("Obsidian plugin chat opened successfully.");
+  if (smoke || process.argv.includes("--chat-text-size-smoke")) {
+    await chatTextSizeSmoke(page);
+    console.log("Chat text size smoke test passed.");
+    if (!smoke) {
+      await browser.close();
+      return;
+    }
+  }
   if (process.argv.includes("--archive-smoke")) {
     await fullContextSmoke(page);
+    await browser.close();
+    return;
+  }
+  if (process.argv.includes("--media-smoke")) {
+    await remoteMediaSmoke(page);
+    console.log("Remote media review smoke test passed.");
     await browser.close();
     return;
   }

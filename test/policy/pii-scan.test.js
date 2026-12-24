@@ -5,6 +5,7 @@ const { join } = require("node:path");
 const { ALL_VAULT_CONTENT, DEFAULT_PII_RULES, validatePiiRules } = require("../../src/policy/pii-rules");
 const { annotateFileSources, findSensitiveContent, groupMatchesByText,
   redactSensitiveContent, summarizeSensitiveContent } = require("../../src/policy/pii-scan");
+const { formatMcpResult } = require("../../src/mcp/chat-tools");
 
 const toolNames = ["vault_read_file", "vault_embeddings_search"];
 
@@ -94,6 +95,23 @@ test("deep nested JSON PII fails closed and redacts uncertain content", () => {
   assert.doesNotMatch(redacted.content, /secret-123/);
 });
 
+test("depth warnings survive later scans and do not hide matches in sibling fields", () => {
+  let nested = "ordinary text";
+  for (let index = 0; index < 6; index++) nested = JSON.stringify({ value: nested });
+  const message = { role: "user", content: nested };
+  const other = { role: "user", content: JSON.stringify({ nested, sibling: "token-42" }) };
+  const rules = validatePiiRules([
+    { id: "token", name: "Token", pattern: "token-[0-9]+", targets: [ALL_VAULT_CONTENT] }
+  ], toolNames);
+  const clean = new WeakSet();
+  for (let round = 0; round < 2; round++) {
+    const findings = findSensitiveContent([message, other], rules, new WeakMap(), new Map(), clean);
+    assert.deepEqual(findings.map(finding => finding.ruleId),
+      ["__pii_scan_depth_limit", "__pii_scan_depth_limit", "token"]);
+    assert.deepEqual(findings.at(-1).matches, ["token-42"]);
+  }
+});
+
 test("nested JSON PII scanning terminates and redacts numbers and object keys", () => {
   const rules = validatePiiRules([
     { id: "secret", name: "Secret", pattern: "secret", targets: [ALL_VAULT_CONTENT] },
@@ -105,6 +123,19 @@ test("nested JSON PII scanning terminates and redacts numbers and object keys", 
   const [redacted] = redactSensitiveContent([{ role: "user", content: nested }], rules);
   assert.equal(findSensitiveContent([redacted], rules).length, 0);
   assert.doesNotMatch(redacted.content, /secret|12345/);
+});
+
+test("redaction preserves the MCP result header and redacts nested JSON in the body", () => {
+  const rules = validatePiiRules([
+    { id: "token", name: "Token", pattern: "token-[0-9]+", targets: [ALL_VAULT_CONTENT] }
+  ], toolNames);
+  const content = formatMcpResult({ content: [{ type: "text", text: JSON.stringify({ value: "token-42" }) }] });
+  const message = { role: "tool", content };
+  assert.deepEqual(findSensitiveContent([message], rules)[0].matches, ["token-42"]);
+  const [redacted] = redactSensitiveContent([message], rules);
+  const [header, body] = redacted.content.split("\n");
+  assert.equal(header, content.split("\n")[0]);
+  assert.equal(JSON.parse(JSON.parse(body).content[0].text).value, "[REDACTED: Token]");
 });
 
 test("JSON scanning preserves UTF-16 offsets and resumes after nested tokens", () => {

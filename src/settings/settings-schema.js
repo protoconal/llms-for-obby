@@ -4,7 +4,9 @@ const { DLP_DEFAULTS } = require("../shared/constants");
 const { getToolDefinitions } = require("../tools/tool-catalog");
 
 const TOOL_NAMES = getToolDefinitions().map(tool => tool.function.name);
+const PANEL_TEXT_SIZES = [85, 100, 115, 130, 150, 175, 200];
 const DEFAULTS = {
+  panelTextSize: 100,
   chatProvider: "ollama",
   chatUrl: "http://127.0.0.1:11434",
   chatModel: "llama3.2",
@@ -63,4 +65,4 @@ function parsePositiveNumber(value, integer = false) {
   return Number.isFinite(n) && n > 0 ? (integer ? Math.floor(n) : n) : 0;
 }
 
-module.exports = { DEFAULTS, TOOL_NAMES, parsePositiveNumber, sanitizeHostList };
+module.exports = { DEFAULTS, PANEL_TEXT_SIZES, TOOL_NAMES, parsePositiveNumber, sanitizeHostList };

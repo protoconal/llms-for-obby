@@ -17,7 +17,7 @@ const { SQLiteStore } = require("./retrieval/sqlitestore");
 const { sqliteManager } = require("./retrieval/sqliteserver");
 const { LocalStore, releaseLocalStores } = require("./retrieval/localstore");
 const { LLMSettings, DEFAULTS } = require("./settings/settings");
-const { sanitizeHostList } = require("./settings/settings-schema");
+const { PANEL_TEXT_SIZES, sanitizeHostList } = require("./settings/settings-schema");
 const { diagnostic, failureDetails } = require("./shared/diagnostics");
 const { JOBS_VIEW_TYPE, IndexJobs, JobsView } = require("./retrieval/jobs");
 const { McpConnections } = require("./mcp/connections");
@@ -51,6 +51,7 @@ module.exports = class LLMPlugin extends Plugin {
       if (envDefaults[key] === undefined) delete envDefaults[key];
     });
     this.settings = Object.assign({}, DEFAULTS, envDefaults, persisted);
+    if (!PANEL_TEXT_SIZES.includes(this.settings.panelTextSize)) this.settings.panelTextSize = DEFAULTS.panelTextSize;
     this.settings.piiRules = upgradeDefaultPiiRules(this.settings.piiRules);
     this.settings.remoteMediaAllowedHosts = sanitizeHostList(this.settings.remoteMediaAllowedHosts);
     migrateModelProviders(this.settings);
@@ -66,7 +67,11 @@ module.exports = class LLMPlugin extends Plugin {
     this.localMcpServer = Platform?.isDesktopApp ? new LocalMcpController(this) : null;
     this.subpluginToolRegistry = new SubpluginToolRegistry();
     this.indexJobs = new IndexJobs();
-    this.registerView(JOBS_VIEW_TYPE, leaf => new JobsView(leaf, this.indexJobs));
+    this.registerView(JOBS_VIEW_TYPE, leaf => {
+      const view = new JobsView(leaf, this.indexJobs);
+      view.setTextSize(this.settings.panelTextSize);
+      return view;
+    });
     this.registerView(CHAT_VIEW_TYPE, leaf => new ChatView(leaf, this, () => new ModelClient({ ...this.settings }, this.catalog)));
     this.registerView(CHAT_SESSIONS_VIEW_TYPE, leaf => new ChatSessionsView(leaf, this, () => new ModelClient({ ...this.settings }, this.catalog)));
     this.registerView(SKILLS_VIEW_TYPE, leaf => new SkillsView(leaf, this, () => new ModelClient({ ...this.settings }, this.catalog)));
@@ -161,6 +166,12 @@ module.exports = class LLMPlugin extends Plugin {
     await this.saveIndexState();
   }
   async saveSettings() { await this.saveData(persistableSettings(this.settings, this.app)); }
+  refreshPanelTextSize() {
+    for (const session of this.chatManager?.sessions.values() ?? []) session.emit();
+    for (const leaf of this.app.workspace.getLeavesOfType(JOBS_VIEW_TYPE)) {
+      if (leaf.view instanceof JobsView) leaf.view.setTextSize(this.settings.panelTextSize);
+    }
+  }
   // One knowledge base per effective configuration: rebuilding it for every search repeated store setup (ChromaDB's
   // collection lookup, SQLite binary resolution) and reset per-client state. Any settings change builds a new one.
   knowledge() {

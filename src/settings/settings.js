@@ -1,7 +1,7 @@
 const { PluginSettingTab, Setting, Notice, openExternal } = require("obsidian");
 const { ModelClient } = require("../models/client");
 const { getToolDefinitions } = require("../tools/tool-catalog");
-const { DEFAULTS, parsePositiveNumber } = require("./settings-schema");
+const { DEFAULTS, PANEL_TEXT_SIZES, parsePositiveNumber } = require("./settings-schema");
 const { getToolPolicy } = require("../policy/tool-policy");
 const { toolPolicyOrAsk } = require("../policy/policy-values");
 const { mount, unmount } = require("svelte");
@@ -59,8 +59,33 @@ class LLMSettings extends PluginSettingTab {
     this[this.tab + "Tab"](body);
   }
   panelsTab(el) {
+    const { plugin } = this;
     new Setting(el).setName("Panels").setHeading()
       .setDesc("Open a plugin panel in the main workspace.");
+    const textSize = new Setting(el).setName("Text size")
+      .setDesc("Scale chat messages, the message box, and the indexing jobs queue. 100% uses the theme's UI size.");
+    textSize.descEl.id = "llms-panel-text-size-help";
+    textSize.addDropdown(dropdown => {
+      dropdown.selectEl.setAttribute("aria-label", "Text size");
+      dropdown.selectEl.setAttribute("aria-describedby", textSize.descEl.id);
+      for (const size of PANEL_TEXT_SIZES) dropdown.addOption(String(size), `${size}%`);
+      // Saving must not steal focus while keyboard users step through sizes.
+      let save = Promise.resolve();
+      dropdown.setValue(String(plugin.settings.panelTextSize)).onChange(value => {
+        save = save.then(async () => {
+          const size = Number(value);
+          try {
+            if (!PANEL_TEXT_SIZES.includes(size)) throw new Error("Invalid panel text size.");
+            await saveSetting(plugin, "panelTextSize", size);
+            plugin.refreshPanelTextSize();
+          } catch (error) {
+            if (dropdown.getValue() === value) dropdown.setValue(String(plugin.settings.panelTextSize));
+            new Notice(`Could not change panel text size: ${error.message}`);
+          }
+        });
+        return save;
+      });
+    });
     for (const [name, description, open] of [
       ["Chat", "Open the chat panel.", () => this.plugin.openChat()],
       ["Indexing / Embeddings Queue", "View indexing progress and embedding approvals.", () => this.plugin.openJobs()],

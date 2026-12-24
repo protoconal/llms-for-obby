@@ -44,6 +44,10 @@ Tests in `test/` follow the same responsibility folders, with `test/integration/
 
 Run `npm run obsidian:e2e -- --media-smoke` in the devcontainer to check remote media review in Obsidian with intercepted image requests.
 
+Run `node --expose-gc scripts/benchmark-indexing.js` to measure indexing with synthetic notes and mock embedding providers. It compares the current indexer with a three-worker prototype for short notes and keeps existing batching for large notes. It checks indexed output and prints median time, request count, peak requests in flight, and sampled heap growth. The mock simulates serialized local inference and overlapping remote latency; it does not call real providers or measure their rate limits.
+
+To opt into the live indexing benchmark, set `LLM_EMBEDDING_URL` to your OpenAI-compatible provider's HTTPS base URL (for example `https://openrouter.ai/api/v1`), set `LLM_EMBEDDING_MODEL` to an embedding model supported by that provider, and supply `LLM_EMBEDDING_KEY` through your shell or secret manager. Then run `npm run test:benchmark:indexing:live`. This is not part of `npm test` and can incur provider charges. It sends only synthetic notes, never reads a vault, and uses smaller fixtures (78 requests for three comparisons if no batches need splitting). It checks that both paths index the same chunks with matching vector dimensions, not necessarily byte-identical vectors. Redirects are refused and the benchmark does not print the key.
+
 ## Trusted Obsidian subplugin tools
 
 The host plugin instance exposes a versioned in-process API named

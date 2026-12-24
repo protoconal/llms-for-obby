@@ -66,7 +66,7 @@ This credential is not OAuth and cannot identify individual local clients.
 
 The chat panel has independent **Active note** and **Vault embeddings** toggles. Active note is enabled by default. Active note sends the entire current Markdown note to the chat endpoint. Vault embeddings performs an automatic retrieval search.
 
-Use **Text size** above the transcript to resize messages and the message box without changing the rest of Obsidian. The setting is remembered for this vault on this device; **100%** restores the default size.
+Go to **Settings → LLMs for Vaults → Panels → Text size** to resize chat messages, the message box, and the indexing jobs queue together without changing the rest of Obsidian. **100%** uses your theme's UI font sizes; choose **85%** for smaller text or up to **200%** for larger text. The setting is saved for the vault and starts at **100%** rather than inheriting the old chat-only size.
 
 ![Chat panel showing default tool actions and session-specific policies](images/chat-controls.png)
 

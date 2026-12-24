@@ -18,6 +18,7 @@
     "test": "node --test",
     "test:fuzz": "node --test test/fuzz/paths.test.js test/fuzz/parsers.test.js test/fuzz/archive.test.js",
     "test:live": "node --test test/models/openrouter.live.js",
+    "test:benchmark:indexing:live": "node --expose-gc scripts/benchmark-indexing.js --live",
     "test:setup": "node scripts/setup-test-pipeline.js",
     "obsidian:e2e": "npm run build && npm run test:setup && xvfb-run -a -s '-screen 0 1280x800x24' node scripts/obsidian-e2e.mjs",
     "test:e2e": "npm run obsidian:e2e -- --smoke",

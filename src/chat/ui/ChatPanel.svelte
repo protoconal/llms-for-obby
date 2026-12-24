@@ -1,6 +1,6 @@
 <script>
-  import { MarkdownRenderer, Notice } from "obsidian";
-  import { tick, untrack } from "svelte";
+  import { MarkdownRenderer } from "obsidian";
+  import { tick } from "svelte";
   import QuestionPrompt from "./QuestionPrompt.svelte";
   import ToolActionsPanel from "./ToolActionsPanel.svelte";
   import NoteDefaultsPanel from "./NoteDefaultsPanel.svelte";
@@ -21,31 +21,6 @@
   let { session, app, owner, onBranch, onFullExport, onFullImport, title = "LLM Chat", sessionCount = 1, onOpenSessions = null,
     draft = $bindable(""), attachments = $bindable([]) } = $props();
   const tooltipId = $props.id();
-  const textScales = [85, 100, 115, 130, 150, 175, 200];
-  const textScaleKey = "llms-for-vaults:chat-text-scale";
-  let textScale = $state(untrack(loadTextScale));
-
-  function loadTextScale() {
-    try {
-      const saved = app.loadLocalStorage(textScaleKey);
-      return textScales.includes(saved) ? saved : 100;
-    } catch (error) {
-      new Notice(`Could not load chat text size: ${error.message}`);
-      return 100;
-    }
-  }
-  function changeTextScale(event) {
-    const select = event.currentTarget;
-    const scale = Number(select.value);
-    try {
-      app.saveLocalStorage(textScaleKey, scale);
-      textScale = scale;
-    } catch (error) {
-      select.value = String(textScale);
-      new Notice(`Could not save chat text size: ${error.message}`);
-    }
-  }
-
   const encoder = new TextEncoder();
   let state = $state.raw(snapshot());
   let menuOpen = $state(false);
@@ -101,6 +76,7 @@
       usage: { ...session.usage },
       chatModels: session.chatModels(),
       selectedChatModel: session.selectedChatModel(),
+      panelTextSize: session.plugin.settings.panelTextSize,
       conversationBytes: utf8Bytes(session.summary || "") + session.history.reduce(
         (total, message) => total + utf8Bytes(typeof message.content === "string" ? message.content : ""), 0)
     };
@@ -119,9 +95,10 @@
     return () => { unsubscribe(); clearTimeout(timer); };
   });
 
+  const panelTextSize = $derived(state.panelTextSize);
   $effect(() => {
     draft;
-    textScale;
+    panelTextSize;
     if (input) { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 200) + "px"; }
   });
 
@@ -300,7 +277,7 @@
 
 <svelte:window onclick={() => (menuOpen = false)} />
 
-<div class="chat" style:--llms-chat-text-scale={textScale / 100}>
+<div class="chat" style:--llms-panel-text-scale={panelTextSize / 100}>
   <header>
     <div class="title">
       <span class="dot" class:busy={state.busy} aria-hidden="true"></span>
@@ -366,16 +343,7 @@
       onResetNoteDefaultsForPath={path => session.resetNoteDefaultsForPath(path)}
       onResetAllNotePiiActions={() => session.resetAllNotePiiActions()}
     />
-    <div class="subpanels-footer">
-      <span>Chat</span>
-      <label class="text-size">Text size
-        <select value={textScale} onchange={changeTextScale}>
-          {#each textScales as scale}
-            <option value={scale}>{scale}%</option>
-          {/each}
-        </select>
-      </label>
-    </div>
+    <div class="subpanels-footer">Chat</div>
 
     <div class="transcript" class:hide-privacy={privacyNoticesHidden} bind:this={scroller} aria-live="polite">
     {#if !state.transcript.length}
@@ -587,7 +555,7 @@
       {#if attachments.length}
         <span class="attachment-notice">Attachments will be indexed with your configured embedding provider before sending. Retrieval is enabled for this message.</span>
       {/if}
-      <textarea rows="1" aria-label="Chat message" placeholder="Message your vault… (type / for skills)" maxlength={MESSAGE_LIMIT} class:scaled-text={textScale !== 100} bind:value={draft} onpaste={onPaste} onkeydown={onKey} bind:this={input}></textarea>
+      <textarea rows="1" aria-label="Chat message" placeholder="Message your vault… (type / for skills)" maxlength={MESSAGE_LIMIT} bind:value={draft} onpaste={onPaste} onkeydown={onKey} bind:this={input}></textarea>
       <div class="actions">
         <div class="chips">
           <div class="segmented" role="group" aria-label="Chat context">
@@ -636,8 +604,6 @@
     border-bottom: 1px solid var(--background-modifier-border); background: var(--background-primary);
     color: var(--text-muted); font-size: var(--font-ui-smaller); letter-spacing: 0.06em; text-transform: uppercase; }
   .subpanels-footer::after { content: ""; flex: 1; height: 1px; background: var(--background-modifier-border); opacity: 0.6; }
-  .text-size { order: 1; display: flex; align-items: center; gap: 6px; letter-spacing: normal; text-transform: none; }
-  .text-size select { height: auto; font-size: inherit; }
   header { container-type: inline-size; display: flex; align-items: center; justify-content: space-between; padding: 6px 4px 8px; border-bottom: 1px solid var(--background-modifier-border); }
   .title { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; }
   .chat-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-size: var(--font-ui-large); }
@@ -667,18 +633,18 @@
   .mode-buttons { display: flex; flex: none; flex-direction: column; align-items: flex-end; margin: 0 4px; }
   .tool-activity-mode { background: transparent; box-shadow: none; border: none; height: auto; padding: 4px 6px;
     color: var(--text-muted); font-size: var(--font-ui-smaller); cursor: pointer; }
-  .tool-activity { align-self: stretch; box-sizing: border-box; color: var(--text-muted); font-size: calc(var(--font-ui-small) * var(--llms-chat-text-scale));
+  .tool-activity { align-self: stretch; box-sizing: border-box; color: var(--text-muted); font-size: calc(var(--font-ui-small) * var(--llms-panel-text-scale));
     border: 1px solid var(--background-modifier-border); border-radius: 8px; padding: 5px 8px; }
   .tool-activity summary { cursor: pointer; overflow-wrap: anywhere; }
   .tool-status { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--background-modifier-border); border-radius: 999px; }
   .tool-status.success { color: var(--llms-text-success); }
   .tool-status.failed, .tool-status.denied { color: var(--llms-text-error); }
-  .tool-argument { float: right; margin-left: 8px; color: var(--text-muted); white-space: nowrap; }
+  .tool-argument { float: right; max-width: calc(100% - 8px); margin-left: 8px; color: var(--text-muted); }
   .tool-input { white-space: pre-wrap; }
   .tool-decision { padding: 4px 0 0 16px; overflow-wrap: anywhere; }
 
   .transcript { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 12px 4px;
-    font-size: calc(1em * var(--llms-chat-text-scale)); }
+    font-size: calc(var(--font-ui-medium) * var(--llms-panel-text-scale)); }
   .empty { margin: auto; text-align: center; max-width: 260px; color: var(--text-muted); }
   .empty p { margin: 4px 0; }
   .empty-icon { font-size: 32px; opacity: 0.7; }
@@ -691,7 +657,7 @@
   .bubble.user { background: var(--llms-accent-fill); color: var(--text-on-accent); border-bottom-right-radius: 4px; }
   .bubble.assistant { background: var(--background-secondary); border-bottom-left-radius: 4px; }
   .bubble.error { background: var(--llms-error-fill); color: var(--text-on-accent); border-bottom-left-radius: 4px; }
-  .bubble.chat-notice { color: var(--text-muted); font-size: calc(var(--font-ui-small) * var(--llms-chat-text-scale)); }
+  .bubble.chat-notice { color: var(--text-muted); font-size: calc(var(--font-ui-small) * var(--llms-panel-text-scale)); }
   .row.privacy-notice { background: transparent; padding: 0; }
   .transcript.hide-privacy .row.privacy-notice { display: none; }
   .bubble.chat-notice { background: var(--llms-surface-sunken); border-radius: 8px; padding: 4px 10px; }
@@ -703,10 +669,10 @@
   .copy { background: transparent; box-shadow: none; border: none; height: auto; padding: 0 6px; font-size: var(--font-ui-smaller); color: var(--text-muted); cursor: pointer; opacity: 0; transition: opacity 0.15s; }
   .row:hover .copy, .copy:focus-visible { opacity: 1; }
   .chat :global(.sent-payload) { max-width: 94%; margin-top: 2px; padding: 4px 8px; border: 1px solid var(--background-modifier-border);
-    border-radius: 8px; background: var(--background-primary); color: var(--text-muted); font-size: calc(var(--font-ui-smaller) * var(--llms-chat-text-scale)); }
+    border-radius: 8px; background: var(--background-primary); color: var(--text-muted); font-size: calc(var(--font-ui-smaller) * var(--llms-panel-text-scale)); }
   .chat :global(.sent-payload > summary) { cursor: pointer; }
   .chat :global(.sent-message-body) { margin: 4px 0 0; max-height: 16em; overflow: auto; overflow-wrap: anywhere; user-select: text;
-    font-size: calc(var(--font-ui-smaller) * var(--llms-chat-text-scale)); }
+    font-size: calc(var(--font-ui-smaller) * var(--llms-panel-text-scale)); }
   .reasoning-body { max-height: 8em; }
   .chat :global(.queue > .decision-buttons) { margin-top: 8px; }
   .chat :global(.decision-buttons) { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
@@ -723,7 +689,7 @@
   .typing span:nth-child(2) { animation-delay: 0.15s; }
   .typing span:nth-child(3) { animation-delay: 0.3s; }
 
-  .chat :global(.queue) { max-height: 30%; overflow-y: auto; padding: 8px; border: 1px solid var(--background-modifier-border); border-radius: 8px; background: var(--llms-surface-sunken); font-size: var(--font-ui-small); }
+  .chat :global(.queue) { max-height: 30%; overflow-y: auto; padding: 8px; border: 1px solid var(--background-modifier-border); border-radius: 8px; background: var(--llms-surface-sunken); font-size: calc(var(--font-ui-small) * var(--llms-panel-text-scale)); }
   .queue-item { display: flex; align-items: flex-start; gap: 6px; margin-top: 6px; padding: 6px 8px; border-radius: 8px; background: var(--background-secondary); }
   .queue-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .queue-actions { display: flex; flex-direction: column; gap: 4px; margin-left: auto; flex: none; }
@@ -732,9 +698,9 @@
   .queue-icon.remove { --tone: var(--color-red); }
   .queue-icon.retry, .queue-icon.remove { color: color-mix(in srgb, var(--tone) var(--llms-tone-strength), var(--text-normal)); background: color-mix(in srgb, var(--tone) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 45%, transparent); }
   .queue-icon.retry:hover:not(:disabled), .queue-icon.remove:hover:not(:disabled) { background: color-mix(in srgb, var(--tone) 24%, transparent); }
-  .queue-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+  .queue-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; min-width: 0; }
   .queue-note { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
-  .queue-embeddings { flex: none; white-space: nowrap; color: var(--text-muted); }
+  .queue-embeddings { color: var(--text-muted); }
   .queue-error, .storage-error { color: var(--llms-text-error); }
 
   footer { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--background-modifier-border); }
@@ -775,8 +741,8 @@
   .slash-name { font-size: var(--font-ui-small); font-weight: var(--font-semibold); }
   .slash-desc { flex: 1 1 100%; font-size: var(--font-ui-smaller); }
   .composer:focus-within { border-color: var(--interactive-accent); box-shadow: 0 0 0 2px var(--background-modifier-active-hover, transparent); }
-  textarea { width: 100%; resize: none; border: none; background: transparent; box-shadow: none; padding: 2px 4px; max-height: 200px; }
-  textarea.scaled-text { font-size: calc(var(--font-ui-small) * var(--llms-chat-text-scale)); }
+  textarea { width: 100%; resize: none; border: none; background: transparent; box-shadow: none; padding: 2px 4px; max-height: 200px;
+    font-size: calc(var(--font-ui-small) * var(--llms-panel-text-scale)); }
   textarea:focus { box-shadow: none; }
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .send-actions { display: flex; margin-left: auto; align-items: center; gap: 8px; }

@@ -119,41 +119,133 @@ async function connect(app) {
   }
 }
 
-async function chatTextSizeSmoke(page) {
+async function panelTextSizeSmoke(page) {
   const reply = "Synthetic text-size reply";
-  await page.evaluate(reply => {
-    const session = globalThis.app.plugins.plugins["llms-for-vaults"].chatManager.current;
-    session.transcript = [...session.transcript, { role: "assistant", content: `**${reply}**` }];
+  const word = "Synthetic".repeat(18);
+  const content = `**${reply}**\n\n${word}`;
+  const jobName = `${word}.md`;
+  await page.evaluate(async ({ content, jobName }) => {
+    const app = globalThis.app;
+    const plugin = app.plugins.plugins["llms-for-vaults"];
+    const session = plugin.chatManager.current;
+    session.transcript = [...session.transcript, { role: "assistant", content }];
     session.emit();
-  }, reply);
-  const textSize = page.getByRole("combobox", { name: "Text size" });
+    plugin.indexJobs.begin([{ path: `Example/${jobName}` }], "Built-in");
+    const jobs = app.workspace.getLeavesOfType("llms-jobs")[0];
+    if (jobs) app.workspace.revealLeaf(jobs);
+    else await app.workspace.getLeaf("tab").setViewState({ type: "llms-jobs", active: true });
+    await app.setting.open();
+    await app.setting.openTabById(plugin.manifest.id);
+  }, { content, jobName });
+  async function findTextSize() {
+    for (let attempt = 0; attempt < 50; attempt++) {
+      for (const candidate of page.context().pages()) {
+        const dropdown = candidate.getByRole("combobox", { name: "Text size", exact: true });
+        if (await dropdown.isVisible()) return dropdown;
+      }
+      await delay(100);
+    }
+    throw new Error("The shared text size setting did not appear.");
+  }
+  let textSize = await findTextSize();
   const fontSize = locator => locator.evaluate(element =>
     parseFloat(element.ownerDocument.defaultView.getComputedStyle(element).fontSize));
-  const chatText = [page.getByText(reply, { exact: true }), page.getByRole("textbox", { name: "Chat message" })];
+  const scaledText = [page.getByText(reply, { exact: true }), page.getByRole("textbox", { name: "Chat message" }),
+    page.getByText(jobName, { exact: true }), page.locator(".llms-job-badge")];
   const header = page.getByRole("button", { name: /Default tool actions/ });
+  const waitForScale = size => page.waitForFunction(scale => {
+    const { document } = globalThis;
+    return [document.querySelector(".llms-chat-root .chat"), document.querySelector(".llms-jobs")]
+      .every(el => el && el.ownerDocument.defaultView.getComputedStyle(el)
+        .getPropertyValue("--llms-panel-text-scale").trim() === scale);
+  }, String(size / 100));
   await textSize.selectOption("100");
-  const originalSizes = await Promise.all(chatText.map(fontSize));
+  await waitForScale(100);
+  const originalSizes = await Promise.all(scaledText.map(fontSize));
   const originalHeaderSize = await fontSize(header);
   for (const scale of [85, 150, 100]) {
     await textSize.selectOption(String(scale));
-    const sizes = await Promise.all(chatText.map(fontSize));
+    await waitForScale(scale);
+    const sizes = await Promise.all(scaledText.map(fontSize));
     for (let i = 0; i < sizes.length; i++) {
       assert.ok(Math.abs(sizes[i] - originalSizes[i] * scale / 100) < 0.1,
         `Expected ${scale}% of ${originalSizes[i]}px, got ${sizes[i]}px`);
     }
     assert.equal(await fontSize(header), originalHeaderSize);
   }
+
+  await textSize.press("End");
+  await waitForScale(200);
+  assert.equal(await textSize.evaluate(el => el === el.ownerDocument.activeElement), true);
+  const themes = await page.evaluate(() => {
+    const doc = globalThis.document;
+    const { body, defaultView } = doc;
+    const jobs = doc.querySelector(".llms-jobs");
+    const path = jobs.querySelector(".llms-job-path");
+    const message = doc.querySelector(".llms-chat-root .md");
+    const sizes = { "--font-ui-medium": "18px", "--font-ui-small": "15px", "--font-ui-smaller": "13px" };
+    const originalSizes = Object.keys(sizes).map(name =>
+      [name, body.style.getPropertyValue(name), body.style.getPropertyPriority(name)]);
+    const originalClasses = body.className;
+    const originalWidth = jobs.style.width;
+    try {
+      jobs.style.width = "280px";
+      for (const [name, value] of Object.entries(sizes)) body.style.setProperty(name, value);
+      return ["theme-light", "theme-dark"].map(theme => {
+        body.classList.toggle("theme-light", theme === "theme-light");
+        body.classList.toggle("theme-dark", theme === "theme-dark");
+        const style = el => defaultView.getComputedStyle(el);
+        const pathText = doc.createRange();
+        pathText.selectNodeContents(path.querySelector(".llms-job-name"));
+        return {
+          color: style(message).color,
+          fontSizes: [message.querySelector("strong"), doc.querySelector(".llms-chat-root textarea"),
+            path, jobs.querySelector(".llms-job-badge")].map(el => parseFloat(style(el).fontSize)),
+          pathWraps: pathText.getClientRects().length > 1 && path.scrollWidth <= path.clientWidth + 1,
+          chatFits: message.scrollWidth <= message.clientWidth + 1
+        };
+      });
+    } finally {
+      body.className = originalClasses;
+      jobs.style.width = originalWidth;
+      for (const [name, value, priority] of originalSizes) body.style.setProperty(name, value, priority);
+    }
+  });
+  for (const { fontSizes, pathWraps, chatFits } of themes) {
+    assert.deepEqual(fontSizes, [36, 30, 36, 26]);
+    assert.ok(pathWraps, "A long job path should wrap at 200% in a narrow panel");
+    assert.ok(chatFits, "A long chat word should fit at 200%");
+  }
+  assert.notEqual(themes[0].color, themes[1].color);
   await textSize.selectOption("150");
-  await page.evaluate(async reply => {
+  await waitForScale(150);
+  await page.evaluate(async content => {
     const app = globalThis.app;
     const plugin = app.plugins.plugins["llms-for-vaults"];
-    const session = plugin.chatManager.current;
-    session.transcript = session.transcript.filter(message => message.content !== `**${reply}**`);
+    const saved = await plugin.loadData();
+    if (saved.panelTextSize !== 150) throw new Error("The shared text size was not saved.");
+    app.setting.close();
     app.workspace.detachLeavesOfType("llms-chat");
+    app.workspace.detachLeavesOfType("llms-jobs");
     await plugin.openChat();
-  }, reply);
+    await app.workspace.getLeaf("tab").setViewState({ type: "llms-jobs", active: true });
+    const session = plugin.chatManager.current;
+    session.transcript = session.transcript.filter(message => message.content !== content);
+    session.emit();
+    await app.setting.open();
+    await app.setting.openTabById(plugin.manifest.id);
+  }, content);
+  await waitForScale(150);
+  textSize = await findTextSize();
   assert.equal(await textSize.inputValue(), "150");
   await textSize.selectOption("100");
+  await waitForScale(100);
+  await page.evaluate(() => {
+    const app = globalThis.app;
+    app.setting.close();
+    app.workspace.detachLeavesOfType("llms-jobs");
+    app.plugins.plugins["llms-for-vaults"].indexJobs.begin([]);
+  });
 }
 
 async function fullContextSmoke(page) {
@@ -316,8 +408,8 @@ async function main() {
   }
   console.log("Obsidian plugin chat opened successfully.");
   if (smoke || process.argv.includes("--chat-text-size-smoke")) {
-    await chatTextSizeSmoke(page);
-    console.log("Chat text size smoke test passed.");
+    await panelTextSizeSmoke(page);
+    console.log("Shared panel text size smoke test passed.");
     if (!smoke) {
       await browser.close();
       return;

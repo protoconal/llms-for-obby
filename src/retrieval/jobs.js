@@ -75,6 +75,7 @@ class JobsView extends ItemView {
   getViewType() { return JOBS_VIEW_TYPE; }
   getDisplayText() { return "LLM indexing jobs"; }
   getIcon() { return "list-todo"; }
+  setTextSize(size) { this.contentEl.style.setProperty("--llms-panel-text-scale", String(size / 100)); }
   async onOpen() {
     this.jobs.views++;
     this.unsubscribe = this.jobs.subscribe(job => job ? this.renderJob(job) : this.render());

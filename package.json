@@ -47,6 +47,6 @@
     "fast-check": "^5.0.1",
     "globals": "^17.15.0",
     "playwright-core": "1.66.1",
-    "svelte": "^5.62.0"
+    "svelte": "^5.63.0"
   }
 }

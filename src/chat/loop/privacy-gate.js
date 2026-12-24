@@ -1,8 +1,9 @@
 const { findSensitiveContent, redactSensitiveContent, summarizeSensitiveContent } = require("../../policy/pii-scan");
 const { SUBPLUGIN_SOURCE } = require("../../shared/constants");
+const { approveDlp } = require("../../policy/llm-dlp");
 
 function createPrivacyGate({ rules, conversation, silencedPiiRules, notePiiActions, onBeforePrivacyScan,
-  onSensitiveContent, onSensitiveContentAutoAction, onExternalSensitiveContent }) {
+  onSensitiveContent, onSensitiveContentAutoAction, onExternalSensitiveContent, settings = {}, signal }) {
   const approved = new WeakMap();
   // Conversation messages are never mutated (redaction replaces them) and the rules are fixed for the turn, so a
   // message that matched no rule is not scanned again on later rounds.
@@ -67,18 +68,20 @@ function createPrivacyGate({ rules, conversation, silencedPiiRules, notePiiActio
   }
 
   async function approveExternalArguments(task) {
-    if (!rules.length) return;
     const message = { role: "assistant", tool_calls: [{ function: {
       name: task.name, arguments: JSON.stringify(task.args)
     } }] };
     const findings = findSensitiveContent([message], rules);
-    if (!findings.length) return;
-    const approval = typeof onExternalSensitiveContent === "function" &&
-      await onExternalSensitiveContent(summarizeSensitiveContent(findings), task.tool.external.destination);
-    if (approval !== true) {
-      const source = task.tool.external.source === SUBPLUGIN_SOURCE ? "Obsidian subplugin" : "MCP";
-      throw new Error(`${source} request blocked: privacy rules matched and the content was not approved.`);
+    if (findings.length) {
+      const approval = typeof onExternalSensitiveContent === "function" &&
+        await onExternalSensitiveContent(summarizeSensitiveContent(findings), task.tool.external.destination);
+      if (approval !== true) {
+        const source = task.tool.external.source === SUBPLUGIN_SOURCE ? "Obsidian subplugin" : "MCP";
+        throw new Error(`${source} request blocked: privacy rules matched and the content was not approved.`);
+      }
     }
+    await approveDlp(settings, message, summary => typeof onExternalSensitiveContent === "function" &&
+      onExternalSensitiveContent(summary, task.tool.external.destination), { signal });
   }
 
   return { approveConversation, approveExternalArguments };

@@ -8,7 +8,7 @@
 
 <section class="queue" role="group" aria-label="Personal information approval">
   <strong>Potential personal information detected</strong>
-  <p class="muted">The request contains text that breaks these enabled privacy rules. Approve once to send it to {pending.destination ?? "the configured chat provider"}.</p>
+  <p class="muted">The request may contain sensitive information. Approve once to send it to {pending.destination ?? "the configured chat provider"}.</p>
   <ul class="sensitive-rules">
     {#each pending.rules as rule (rule.ruleId)}
       <li class="sensitive-rule" style="--rule-color: {colorOf(rule)}; --rule-text: {readableTextColor(colorOf(rule))}">
@@ -45,7 +45,7 @@
     {/if}
   {/if}
   <div class="decision-buttons">
-    {#if pending.destination === undefined}
+    {#if pending.destination === undefined && pending.rules.every(rule => rule.canRedact !== false)}
       <button class="allow" onclick={() => session.redactSensitiveContentPermission(rememberPrivacyDefault)}>Redact and send</button>
     {/if}
     <button class="warn" onclick={() => session.decideSensitiveContentPermission(true, rememberPrivacyDefault)}>Approve once</button>

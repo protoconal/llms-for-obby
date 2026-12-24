@@ -19,6 +19,19 @@ class Setting {
     callback(button);
     return this;
   }
+  addToggle(callback) {
+    this.toggle = {
+      setValue(value) { this.value = value; return this; },
+      onChange(handler) { this.change = handler; return this; }
+    };
+    callback(this.toggle);
+    return this;
+  }
+  addText(callback) {
+    this.addTextArea(callback);
+    this.input = this.textArea;
+    return this;
+  }
   addTextArea(callback) {
     const listeners = {};
     const area = {
@@ -89,6 +102,17 @@ function setup(rules, colors = {}) {
 
 const file = rules => JSON.stringify({ version: 1, rules });
 
+test("privacy sections are rendered as open collapsible cards", () => {
+  const { el } = setup([]);
+  const cards = el.find(child => child.tag === "details");
+  assert.equal(cards.length, 3);
+  assert.deepEqual(cards.map(card => card.open), [true, true, true]);
+  assert.deepEqual(
+    cards.map(card => card.find(child => child.tag === "summary")[0].text),
+    ["Local LLM data loss prevention", "Personal-information patterns", "Remote media in replies"]
+  );
+});
+
 test("a good import merges by ID, saves once, announces the total and redraws", async () => {
   const { plugin, importText, counts } = setup([rule("keep"), rule("update", "Old")]);
   await importText(file([{ ...rule("update", "New"), pattern: "changed" }, rule("added")]));
@@ -96,6 +120,48 @@ test("a good import merges by ID, saves once, announces the total and redraws", 
   assert.equal(plugin.settings.piiRules[1].name, "New");
   assert.deepEqual(notices, ["Imported privacy rules. 3 rule(s) are now configured."]);
   assert.deepEqual(counts(), { saves: 1, redraws: 1 });
+});
+
+test("DLP settings reject remote readers and roll back failed saves", async () => {
+  const { plugin } = setup([]);
+  const endpoint = Setting.instances.find(setting => setting.name === "DLP Ollama endpoint").input;
+  endpoint.setValue("https://remote.example/dlp");
+  await endpoint.blur();
+  assert.equal(plugin.settings.dlpUrl, undefined);
+  assert.equal(endpoint.value, "http://127.0.0.1:11434");
+  assert.match(notices.at(-1), /must be on loopback/);
+
+  const toggle = Setting.instances.find(setting => setting.name === "Enable local LLM DLP").toggle;
+  plugin.saveSettings = async () => { throw new Error("disk full"); };
+  await toggle.change(true);
+  assert.equal(plugin.settings.dlpEnabled, undefined);
+  assert.equal(toggle.value, false);
+  assert.match(notices.at(-1), /disk full/);
+});
+
+test("development bypass allows saving a remote endpoint and cannot be silently disabled for it", async () => {
+  const { plugin } = setup([]);
+  const toggle = Setting.instances.find(setting => setting.name === "Development: allow remote DLP reader").toggle;
+  const endpoint = Setting.instances.find(setting => setting.name === "DLP Ollama endpoint").input;
+  assert.equal(toggle.value, false);
+  await toggle.change(true);
+  assert.equal(plugin.settings.dlpAllowRemoteDev, true);
+  endpoint.setValue("https://remote.example");
+  await endpoint.blur();
+  assert.equal(plugin.settings.dlpUrl, "https://remote.example");
+  await toggle.change(false);
+  assert.equal(plugin.settings.dlpAllowRemoteDev, true);
+  assert.equal(toggle.value, true);
+  assert.match(notices.at(-1), /loopback/);
+  endpoint.setValue("http://127.0.0.1:11434");
+  await endpoint.blur();
+  await toggle.change(false);
+  assert.equal(plugin.settings.dlpAllowRemoteDev, false);
+  plugin.saveSettings = async () => { throw new Error("disk full"); };
+  await toggle.change(true);
+  assert.equal(plugin.settings.dlpAllowRemoteDev, false);
+  assert.equal(toggle.value, false);
+  assert.match(notices.at(-1), /disk full/);
 });
 
 test("a failed import leaves the rules, colours and saved settings untouched and says why", async () => {

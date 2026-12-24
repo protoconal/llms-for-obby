@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { compiledRe2 } = require("../../src/policy/re2-cache");
+const { compiledRe2 } = require("../../src/shared/re2-cache");
 const { DEFAULT_PII_RULES } = require("../../src/policy/pii-rules");
 const { findSensitiveContent } = require("../../src/policy/pii-scan");
 

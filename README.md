@@ -19,6 +19,7 @@ A local-first Obsidian plugin for chat, retrieval-augmented search and wiki page
 - Search and read vault notes with model tools, with configurable approval policies.
 - Optionally connect external MCP tools and trusted Obsidian subplugin tools.
 - Keep processing local by default, with privacy checks and controls for remote endpoints.
+- Optionally review outbound requests for sensitive information with a local Ollama DLP reader (`qwen3:4b`).
 
 ## Quick start
 

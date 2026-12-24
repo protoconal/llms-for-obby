@@ -59,6 +59,24 @@ test("full text search treats regex characters literally and keeps excerpts alig
   assert.deepEqual(await searchNotes(vault, "   "), []);
 });
 
+test("full text search preserves Unicode offsets and handles unpaired surrogates and long queries", async () => {
+  const longQuery = "a".repeat(1025);
+  const notes = {
+    "emoji.md": "😀".repeat(100) + "NEEDLE" + "z".repeat(100),
+    "unpaired.md": "prefix \ud800 needle",
+    "long.md": longQuery,
+    "unicode.md": "ᲊ"
+  };
+  const vault = { getMarkdownFiles: () => Object.keys(notes).map(path => ({ path })), cachedRead: async file => notes[file.path] };
+  const results = await searchNotes(vault, "needle");
+  assert.deepEqual(results.map(result => result.file.path), ["emoji.md", "unpaired.md"]);
+  assert.ok(results[0].excerpt.includes("NEEDLE"));
+  assert.ok(results[0].excerpt.endsWith("…"));
+  assert.deepEqual((await searchNotes(vault, "\ud800")).map(result => result.file.path), ["unpaired.md"]);
+  assert.deepEqual((await searchNotes(vault, longQuery)).map(result => result.file.path), ["long.md"]);
+  assert.deepEqual((await searchNotes(vault, "Ᲊ")).map(result => result.file.path), ["unicode.md"]);
+});
+
 test("saveSkill and deleteSkill validate names, prevent unintended overwrites, and support vault and plugin skills", async () => {
   const { createObsidianMock, requireWithMocks } = require("../../test-support/obsidian-mock");
   const { saveSkill, deleteSkill, validateSkillName } = requireWithMocks("src/vault/skills", { obsidian: createObsidianMock() });

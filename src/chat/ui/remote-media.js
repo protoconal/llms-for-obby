@@ -3,19 +3,44 @@
 // rendered into a staging document whose Content-Security-Policy forbids remote loads, remote media is swapped for
 // click-to-load placeholders, and only then is the result moved into the chat panel.
 
+const { compiledRe2 } = require("../../shared/re2-cache");
+
 // The pseudo-URL recorded for an iframe srcdoc, which has no address to review or strip.
 const INLINE_DOCUMENT = "//srcdoc";
 const LOCAL_PROTOCOLS = new Set(["app:", "data:", "blob:", "capacitor:"]);
-const URL_ATTRIBUTES = ["src", "srcset", "poster", "data", "href", "xlink:href", "background"];
-const MEDIA_SELECTOR = "img, picture, video, audio, source, track, iframe, frame, embed, object, input, image, use, link, table, tbody, thead, tfoot, tr, td, th";
-const CSS_URL = /url\(\s*(['"]?)(.*?)\1\s*\)|@import\s+(['"])(.*?)\3/gi;
+const URL_ATTRIBUTES = ["src", "srcset", "poster", "data", "href", "xlink:href",
+  "fill", "stroke", "filter", "clip-path", "mask", "cursor",
+  "marker-start", "marker-mid", "marker-end"];
+const CSS_URL_ATTRIBUTES = new Set(["fill", "stroke", "filter", "clip-path", "mask", "cursor",
+  "marker-start", "marker-mid", "marker-end"]);
+const MEDIA_SELECTOR = "img, picture, video, audio, source, track, iframe, frame, embed, object, input, image, use, link, feImage";
+// Elements that can rebase URLs, navigate or run code once they are in the live document.
+const ACTIVE_SELECTOR = "script, base, meta, form, animate, animateMotion, animateTransform, set";
+const DANGEROUS_SCHEMES = new Set(["javascript:", "vbscript:"]);
+const NODE_OBSERVERS = new WeakMap();
+// Compiled through the shared RE2 cache on each use, because cached instances can be evicted and freed.
+const CSS_URL = String.raw`(?i)url\(\s*(?:"(.*?)"|'(.*?)'|(.*?))\s*\)|@import\s+(?:"(.*?)"|'(.*?)')`;
+
+// Mirrors the URL parser, which drops tabs and newlines anywhere and leading/trailing C0 controls and spaces.
+function normalizeUrl(value) {
+  let url = "";
+  for (const char of value) {
+    const code = char.charCodeAt(0);
+    if (code !== 9 && code !== 10 && code !== 13) url += char;
+  }
+  let start = 0;
+  let end = url.length;
+  while (start < end && url.charCodeAt(start) <= 32) start++;
+  while (end > start && url.charCodeAt(end - 1) <= 32) end--;
+  return url.slice(start, end);
+}
 
 function isRemoteUrl(value) {
   if (typeof value !== "string") return false;
-  const url = value.replace(/[\t\r\n\f]/g, "").trim();
+  const url = normalizeUrl(value);
   if (!url) return false;
   // Protocol-relative URLs inherit a scheme from the document and may reach the network.
-  if (url.startsWith("//") || url.startsWith("\\\\")) return true;
+  if (/^(?:[\\/]{2}|\/\\|\\\/)/.test(url)) return true;
   const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(url);
   return scheme ? !LOCAL_PROTOCOLS.has(scheme[1].toLowerCase() + ":") : false;
 }
@@ -30,17 +55,29 @@ function srcsetUrls(value) {
 function cssUrls(text) {
   const urls = [];
   if (typeof text !== "string") return urls;
-  CSS_URL.lastIndex = 0;
-  for (let match; (match = CSS_URL.exec(text));) urls.push(match[2] ?? match[4]);
+  const regex = compiledRe2(CSS_URL);
+  regex.lastIndex = 0;
+  // RE2 cannot represent unpaired surrogates; replacing them keeps the scan safe and only affects the captured text.
+  const safeText = text.toWellFormed();
+  for (let match; (match = regex.exec(safeText));) urls.push(match[1] ?? match[2] ?? match[3] ?? match[4] ?? match[5]);
   return urls;
 }
 
 function remoteUrlsOf(element) {
   const urls = [];
+  const tag = element.tagName?.toLowerCase();
   for (const name of URL_ATTRIBUTES) {
     const value = element.getAttribute?.(name);
     if (value === null || value === undefined) continue;
-    urls.push(...(name === "srcset" ? srcsetUrls(value) : [value]));
+    urls.push(...(name === "srcset" ? srcsetUrls(value)
+      : CSS_URL_ATTRIBUTES.has(name) ? cssUrls(value) : [value]));
+  }
+  // Data URLs in documents and embeddable objects can execute HTML or scripts when moved into the live panel.
+  if (["iframe", "frame", "embed", "object"].includes(tag)) {
+    for (const name of ["src", "data"]) {
+      const value = element.getAttribute?.(name);
+      if (typeof value === "string" && /^data:/i.test(normalizeUrl(value))) urls.push(INLINE_DOCUMENT);
+    }
   }
   // srcdoc documents can load anything, so they count as remote content.
   if (element.hasAttribute?.("srcdoc")) urls.push(INLINE_DOCUMENT);
@@ -65,12 +102,13 @@ function mediaUrls(element) {
 
 function placeholder(doc, element, urls, onActivate) {
   const kind = mediaKind(element);
-  const host = hostOf(urls.find(url => url !== INLINE_DOCUMENT) || "");
+  const hosts = [...new Set(urls.map(hostOf).filter(Boolean))];
+  const host = hosts.length > 1 ? `${hosts[0]} and ${hosts.length - 1} more` : hosts[0] || "";
   const button = doc.createElement("button");
   button.className = "llms-remote-media";
   button.type = "button";
   button.textContent = `Load remote ${kind}${host ? ` from ${host}` : ""}`;
-  button.title = `Blocked until you review it, because loading it contacts ${host || "a remote server"}.`;
+  button.title = `Blocked until you review it, because loading it contacts ${hosts.join(", ") || "a remote server"}.`;
   button.setAttribute("aria-label", button.textContent);
   button.addEventListener("click", event => {
     event.preventDefault();
@@ -80,7 +118,8 @@ function placeholder(doc, element, urls, onActivate) {
   return button;
 }
 
-// Replaces remote media in `root` (which must belong to the staging document) with placeholders and strips remote CSS.
+// Replaces remote media in `root` (which must belong to the staging document) with placeholders. All CSS is removed,
+// because a reply's styles would otherwise apply to the whole app; only styles with remote URLs count as blocked.
 //   allow(element, { kind, urls })  return true to keep an element as is (for example an allowlisted, low-risk host)
 //   onActivate(button, element, { kind, urls })  runs when a placeholder is clicked
 // Returns the number of blocked items.
@@ -88,8 +127,28 @@ function gateRemoteMedia(root, { allow = () => false, onActivate = loadFull } = 
   const doc = root.ownerDocument;
   let blocked = 0;
   for (const style of [...root.querySelectorAll("style")]) {
+    if (cssUrls(style.textContent).some(isRemoteUrl)) blocked++;
     style.remove();
-    blocked++;
+  }
+  for (const element of [...root.querySelectorAll(ACTIVE_SELECTOR)]) element.remove();
+  for (const element of [root, ...root.querySelectorAll("*")]) {
+    if (element.nodeType !== 1) continue;
+    for (const attribute of [...element.attributes]) {
+      const name = attribute.name.toLowerCase();
+      if (name.startsWith("on")) {
+        element.removeAttribute(attribute.name);
+        continue;
+      }
+      if (["href", "src", "action", "formaction", "poster", "data", "background"].includes(name)) {
+        const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(normalizeUrl(attribute.value));
+        if (scheme && DANGEROUS_SCHEMES.has(scheme[1].toLowerCase() + ":")) {
+          element.removeAttribute(attribute.name);
+        }
+      }
+      if (CSS_URL_ATTRIBUTES.has(name) && cssUrls(attribute.value).some(isRemoteUrl)) {
+        element.removeAttribute(attribute.name);
+      }
+    }
   }
   for (const element of [...root.querySelectorAll("[style]")]) {
     element.removeAttribute("style");
@@ -128,7 +187,8 @@ function strippedUrl(url) {
     const parsed = new URL(url.startsWith("//") ? `https:${url}` : url);
     return `${parsed.origin}${parsed.pathname}`;
   } catch {
-    return url;
+    // An unparseable URL cannot be stripped safely, so it is emptied rather than kept with its query string.
+    return "";
   }
 }
 
@@ -161,6 +221,8 @@ function reviewedActivation(review) {
       const decision = await review(details);
       if (decision === "full") loadFull(button, element);
       else if (decision === "stripped") loadFull(button, withoutQueries(element));
+    } catch (error) {
+      console.error("[LLMs for Vaults] Remote media review failed:", error.message);
     } finally {
       button.disabled = false;
     }
@@ -172,6 +234,8 @@ function reviewedActivation(review) {
 const STAGING_POLICY = "default-src 'none'; img-src app: data: blob: capacitor:; media-src app: data: blob: capacitor:; " +
   "font-src app: data:; style-src 'unsafe-inline' app:";
 
+const STAGING_TIMEOUT_MS = 5000;
+
 // A hidden, same-origin iframe whose document carries STAGING_POLICY. Obsidian's renderer needs a document with a
 // window (an inert `createHTMLDocument` never finishes rendering), so this is the staging area.
 async function stagingFrame(doc) {
@@ -180,10 +244,41 @@ async function stagingFrame(doc) {
   frame.tabIndex = -1;
   frame.style.display = "none";
   frame.srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${STAGING_POLICY}"><body></body>`;
-  const loaded = new Promise(resolve => frame.addEventListener("load", resolve, { once: true }));
+  let timer;
+  const loaded = new Promise((resolve, reject) => {
+    frame.addEventListener("load", resolve, { once: true });
+    timer = setTimeout(() => reject(new Error("The staging frame did not load.")), STAGING_TIMEOUT_MS);
+  });
   doc.body.appendChild(frame);
-  await loaded;
+  try {
+    await loaded;
+  } catch (error) {
+    frame.remove();
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
   return frame;
+}
+
+function observeGatedNode(node, gateOptions, isCurrent) {
+  const view = node.ownerDocument?.defaultView;
+  if (!view?.MutationObserver) return;
+  NODE_OBSERVERS.get(node)?.disconnect();
+  let observer;
+  const rerun = () => {
+    if (!isCurrent()) return;
+    observer.disconnect();
+    gateRemoteMedia(node, gateOptions);
+    for (const allowed of node.querySelectorAll("[data-llms-remote-allowed]")) {
+      allowed.removeAttribute("data-llms-remote-allowed");
+      allowed.replaceWith(allowed.cloneNode(true));
+    }
+    observer.observe(node, { childList: true, subtree: true, attributes: true });
+  };
+  observer = new view.MutationObserver(rerun);
+  observer.observe(node, { childList: true, subtree: true, attributes: true });
+  NODE_OBSERVERS.set(node, observer);
 }
 
 // Renders Markdown with `render(markdown, container)` into a staging container that cannot load remote content,
@@ -191,6 +286,7 @@ async function stagingFrame(doc) {
 //   options.allow   see gateRemoteMedia
 //   options.review  see reviewedActivation; without it a click loads the item as written
 async function renderGatedMarkdown(node, markdown, render, { allow, review, isCurrent = () => true } = {}) {
+  NODE_OBSERVERS.get(node)?.disconnect();
   const doc = node.ownerDocument;
   const frame = await stagingFrame(doc);
   try {
@@ -208,6 +304,7 @@ async function renderGatedMarkdown(node, markdown, render, { allow, review, isCu
       allowed.removeAttribute("data-llms-remote-allowed");
       allowed.replaceWith(allowed.cloneNode(true));
     }
+    observeGatedNode(node, { allow, ...(review && { onActivate: reviewedActivation(review) }) }, isCurrent);
     return blocked;
   } finally {
     frame.remove();

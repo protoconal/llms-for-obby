@@ -7,6 +7,8 @@ const { DEFAULT_MAX_TOOL_CALLS, SUBPLUGIN_SOURCE } = require("../../shared/const
 const { TOOL_DEFINITIONS, availableToolEntries, chatInputEstimate, toolArguments } = require("../../tools/tool-catalog");
 const { mcpToolName } = require("../../mcp/chat-tools");
 const { createPrivacyGate } = require("./privacy-gate");
+const { approveDlp } = require("../../policy/llm-dlp");
+const { isLoopbackHost } = require("../../shared/loopback");
 
 // Providers report reasoning under different names; returns the first non-empty one, trimmed.
 function reasoningText(message) {
@@ -253,7 +255,8 @@ async function runChat(settings, limitsTracker, messages, options = {}) {
   let toolCount = 0;
   const privacyGate = createPrivacyGate({
     rules: piiRules, conversation, silencedPiiRules, notePiiActions,
-    onBeforePrivacyScan, onSensitiveContent, onSensitiveContentAutoAction, onExternalSensitiveContent
+    onBeforePrivacyScan, onSensitiveContent, onSensitiveContentAutoAction, onExternalSensitiveContent,
+    settings: s, signal
   });
   while (true) {
     if (signal?.aborted) throw abortError("Chat cancelled.");
@@ -272,6 +275,10 @@ async function runChat(settings, limitsTracker, messages, options = {}) {
     }
     await privacyGate.approveConversation();
     const requestUrl = ollama ? endpoint(s.chatUrl, "/api/chat") : endpoint(s.chatUrl, "/chat/completions");
+    const payload = requestPayload(s, conversation, tools, maxTokens);
+    if (s.dlpEnabled === true && !isLoopbackHost(new URL(requestUrl).hostname)) {
+      await approveDlp(s, payload, onSensitiveContent, { signal });
+    }
     if (typeof onRequestSent === "function") {
       let providerOrigin = requestUrl;
       try { providerOrigin = new URL(requestUrl).origin; } catch (_) { /* keep raw URL if relative */ }
@@ -286,7 +293,6 @@ async function runChat(settings, limitsTracker, messages, options = {}) {
         redactedPaths: disclosed.redactedPaths
       });
     }
-    const payload = requestPayload(s, conversation, tools, maxTokens);
     const streaming = s.streamChatResponses === true;
     if (typeof onContextEvent === "function") {
       const { messages: _messages, tools: _tools, ...rest } = payload;

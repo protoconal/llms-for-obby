@@ -35,6 +35,30 @@ body {
   color: var(--text-muted);
   font-size: var(--font-ui-small);
 }
+.llms-privacy-card {
+  margin: 12px 0;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  background: var(--background-primary);
+  overflow: hidden;
+}
+.llms-privacy-card-summary {
+  padding: 10px 12px;
+  cursor: pointer;
+  font-size: var(--font-ui-medium);
+  font-weight: var(--font-semibold);
+  background: var(--background-secondary);
+  user-select: none;
+}
+.llms-privacy-card-summary:hover {
+  background: var(--background-modifier-hover);
+}
+.llms-privacy-card-body {
+  padding: 8px 12px 12px;
+}
+.llms-privacy-card-body > .setting-item:first-child {
+  border-top: 0;
+}
 /* The default-policy row looks like the per-tool rows, with square-ish corners and the notice accent. */
 .llms-settings .llms-policy-default {
   border-left: 3px solid var(--interactive-accent);

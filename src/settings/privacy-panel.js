@@ -3,6 +3,9 @@ const { ALL_VAULT_CONTENT, exportPiiRules, importPiiRules, validatePiiRules } = 
 const { ruleColor, sanitizeRuleColors } = require("./rule-colors");
 const { privacyToolTargets } = require("../policy/privacy-targets");
 const { TOOL_NAMES, sanitizeHostList } = require("./settings-schema");
+const { DLP_DEFAULTS } = require("../shared/constants");
+const { validateDlpSettings, scanDlp } = require("../policy/llm-dlp");
+const { saveSetting } = require("./save-setting");
 
 class RuleTargetsModal extends Modal {
   constructor(app, ruleName, options, selected, onSubmit) {
@@ -44,8 +47,68 @@ class RuleTargetsModal extends Modal {
 }
 
 function privacyPanel(el, plugin, { app, redraw }) {
+    const privacyCard = (title) => {
+      const card = el.createEl("details", { cls: "llms-privacy-card", attr: { open: "" } });
+      card.open = true;
+      card.createEl("summary", { cls: "llms-privacy-card-summary", text: title });
+      return card.createDiv({ cls: "llms-privacy-card-body" });
+    };
 
-        const privacyTargets = privacyToolTargets(plugin, TOOL_NAMES);
+    const dlpCard = privacyCard("Local LLM data loss prevention");
+    dlpCard.createDiv({ cls: "llms-notice", text: "Optional second opinion from a local Ollama model. Checks remote chat requests (including context and tool results), remote embeddings, and MCP/Obsidian subplugin arguments, independently of pattern scanning. Flags health information, credentials, personal, financial and confidential details. Requires explicit approval for flags and blocks sending if scanning fails. This is a heuristic, not a privacy guarantee; it adds latency and does not redact automatically. Install Ollama and run: ollama pull qwen3:4b" });
+    new Setting(dlpCard).setName("Enable local LLM DLP")
+      .setDesc("Off by default. Requires loopback unless the development bypass below is enabled. Ollama cloud models are never accepted. No model is downloaded by the plugin.")
+      .addToggle(toggle => toggle.setValue(plugin.settings.dlpEnabled === true).onChange(async value => {
+        try {
+          if (value) validateDlpSettings(plugin.settings);
+          await saveSetting(plugin, "dlpEnabled", value);
+        } catch (error) {
+          toggle.setValue(plugin.settings.dlpEnabled === true);
+          new Notice(`DLP setting not saved: ${error.message}`);
+        }
+      }));
+    new Setting(dlpCard).setName("Development: allow remote DLP reader")
+      .setDesc("WARNING: sends request content, potentially including health information and secrets, to the configured remote Ollama server BEFORE privacy approval. Use only synthetic development data and a trusted server; prefer HTTPS. Off by default. Does not bypass classification, approvals, cloud-model checks or redirect protection. Change the endpoint back to loopback before turning this off.")
+      .addToggle(toggle => toggle.setValue(plugin.settings.dlpAllowRemoteDev === true).onChange(async value => {
+        try {
+          validateDlpSettings({ ...plugin.settings, dlpAllowRemoteDev: value });
+          await saveSetting(plugin, "dlpAllowRemoteDev", value);
+        } catch (error) {
+          toggle.setValue(plugin.settings.dlpAllowRemoteDev === true);
+          new Notice(`DLP development bypass not saved: ${error.message}`);
+        }
+      }));
+    for (const [key, name] of [["dlpUrl", "DLP Ollama endpoint"], ["dlpModel", "DLP model"]]) {
+      new Setting(dlpCard).setName(name).addText(text => {
+        text.setValue(plugin.settings[key] ?? DLP_DEFAULTS[key]);
+        text.inputEl.addEventListener("blur", async () => {
+          try {
+            const value = text.getValue().trim();
+            validateDlpSettings({ ...plugin.settings, [key]: value });
+            await saveSetting(plugin, key, value);
+          } catch (error) {
+            text.setValue(plugin.settings[key] ?? DLP_DEFAULTS[key]);
+            new Notice(`DLP setting not saved: ${error.message}`);
+          }
+        });
+      });
+    }
+    new Setting(dlpCard).setName("Test DLP reader")
+      .setDesc("Checks the installed model with synthetic health information; never sends vault content.")
+      .addButton(button => button.setButtonText("Test DLP").onClick(async () => {
+        button.setDisabled(true);
+        try {
+          const findings = await scanDlp({ ...plugin.settings, dlpEnabled: true },
+            { content: "My medical record says I have type 2 diabetes and take metformin daily." });
+          if (!findings.some(finding => finding.ruleId === "llm-dlp:health")) {
+            throw new Error("The reader did not flag the synthetic health example. Choose a different model or review its configuration.");
+          }
+          new Notice("DLP test passed: synthetic health information flagged.");
+        } catch (error) { new Notice(`DLP test failed: ${error.message}`); }
+        finally { button.setDisabled(false); }
+      }));
+
+    const privacyTargets = privacyToolTargets(plugin, TOOL_NAMES);
     const toolNames = privacyTargets.map(([name]) => name);
     const readRules = () => Array.isArray(plugin.settings.piiRules) ? plugin.settings.piiRules : [];
     const saveRules = async (rules, validationSetting = null) => {
@@ -70,9 +133,9 @@ function privacyPanel(el, plugin, { app, redraw }) {
         new Notice(`Rule colour not saved: ${error.message}`);
       }
     };
-    new Setting(el).setName("Personal-information patterns").setHeading();
-    el.createDiv({ cls: "llms-notice", text: "Each row is one rule: a name, one RE2 pattern, and the targets it applies to (all outbound chat and non-local embedding content, or selected tool calls, including configured MCP and Obsidian subplugin identities even while unavailable). Empty patterns are ignored. Matching text is shown in the approval prompt, and the circle at the start of a row is the colour that identifies the rule there (it is a display preference and is not part of exported rule files). Lookarounds and backreferences are not supported." });
-    const importInput = el.createEl("input", { attr: { type: "file", accept: "application/json,.json" } });
+    const patternsCard = privacyCard("Personal-information patterns");
+    patternsCard.createDiv({ cls: "llms-notice", text: "Each row is one rule: a name, one RE2 pattern, and the targets it applies to (all outbound chat and non-local embedding content, or selected tool calls, including configured MCP and Obsidian subplugin identities even while unavailable). Empty patterns are ignored. Matching text is shown in the approval prompt, and the circle at the start of a row is the colour that identifies the rule there (it is a display preference and is not part of exported rule files). Lookarounds and backreferences are not supported." });
+    const importInput = patternsCard.createEl("input", { attr: { type: "file", accept: "application/json,.json" } });
     importInput.hidden = true;
     importInput.onchange = async () => {
       const file = importInput.files && importInput.files[0];
@@ -87,21 +150,21 @@ function privacyPanel(el, plugin, { app, redraw }) {
         new Notice(`Could not import privacy rules: ${error.message}`);
       } finally { importInput.value = ""; }
     };
-    new Setting(el).setName("Import/export rules")
+    new Setting(patternsCard).setName("Import/export rules")
       .setDesc("Imports JSON version 1 and merges rules by ID; matching IDs are updated.")
       .addButton(b => b.setButtonText("Import JSON").onClick(() => importInput.click()))
       .addButton(b => b.setButtonText("Export JSON").onClick(() => {
         try {
           const json = exportPiiRules(readRules(), toolNames);
           const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
-          const link = el.createEl("a", { attr: { href: url, download: "llms-privacy-rules.json" } });
+          const link = patternsCard.createEl("a", { attr: { href: url, download: "llms-privacy-rules.json" } });
           link.click();
           link.remove();
           setTimeout(() => URL.revokeObjectURL(url), 1000);
         } catch (error) { new Notice(`Could not export privacy rules: ${error.message}`); }
       }));
     const targetOptions = [[ALL_VAULT_CONTENT, "All outbound content"], ...privacyTargets];
-    const table = el.createEl("table", { cls: "llms-rules-table" });
+    const table = patternsCard.createEl("table", { cls: "llms-rules-table" });
     const headRow = table.createEl("thead").createEl("tr");
     for (const label of ["Name", "RE2 pattern", "Applies to", ""]) headRow.createEl("th", { text: label });
     const body = table.createEl("tbody");
@@ -161,7 +224,7 @@ function privacyPanel(el, plugin, { app, redraw }) {
         redraw();
       };
     }
-    new Setting(el).setName("Add pattern rule").setDesc("Adds an empty rule. Enter a name, RE2 pattern and one or more targets.")
+    new Setting(patternsCard).setName("Add pattern rule").setDesc("Adds an empty rule. Enter a name, RE2 pattern and one or more targets.")
       .addButton(b => b.setButtonText("Add rule").onClick(async () => {
         const id = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         plugin.settings.piiRules = [...readRules(), { id, name: "Custom rule", pattern: "", targets: [ALL_VAULT_CONTENT] }];
@@ -169,8 +232,8 @@ function privacyPanel(el, plugin, { app, redraw }) {
         redraw();
       }));
 
-    new Setting(el).setName("Remote media in replies").setHeading();
-    new Setting(el).setName("Hosts loaded without review")
+    const remoteMediaCard = privacyCard("Remote media in replies");
+    new Setting(remoteMediaCard).setName("Hosts loaded without review")
       .setDesc("Images and other media in chat replies load only after you review them, because a reply can hide conversation text in a media URL. Media from these hostnames (one per line, for example upload.wikimedia.org) loads directly when nothing about its URL looks risky; anything flagged is still reviewed. Empty by default.")
       .addTextArea(text => {
         text.setPlaceholder("upload.wikimedia.org").setValue((plugin.settings.remoteMediaAllowedHosts || []).join("\n"));

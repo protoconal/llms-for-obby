@@ -9,5 +9,7 @@ module.exports = {
   DEFAULT_MAX_TOOL_CALLS: 20,
   EXTERNAL_ARGS_BYTE_LIMIT: 8192,
   LOOPBACK_HOSTS: Object.freeze(["localhost", "127.0.0.1", "[::1]"]),
+  DLP_DEFAULTS: Object.freeze({ dlpEnabled: false, dlpAllowRemoteDev: false,
+    dlpUrl: "http://127.0.0.1:11434", dlpModel: "qwen3:4b" }),
   SUBPLUGIN_SOURCE: "trusted Obsidian subplugin"
 };

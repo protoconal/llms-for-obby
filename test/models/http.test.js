@@ -40,6 +40,28 @@ test("error bodies are truncated before they are processed", async t => {
   await assert.rejects(jsonRequest("https://example.com/v1/x"), error => error.status === 500 && error.message.length < 2300);
 });
 
+test("DLP callers can suppress provider error details, including partial echoed secrets", async t => {
+  const logs = [];
+  t.mock.method(console, "error", (...args) => logs.push(args.join(" ")));
+  handler = async () => ({ status: 500, text: "partial-private-fragment" });
+  await assert.rejects(jsonRequest("http://localhost/api/chat", "POST", { messages: [
+    { content: "full partial-private-fragment note" }
+  ] }, "", { includeErrorDetails: false }), /HTTP 500.*Response details withheld/);
+  handler = () => { throw new Error("partial-private-fragment"); };
+  await assert.rejects(jsonRequest("http://localhost/api/chat", "POST", {}, "", { includeErrorDetails: false }),
+    error => !error.message.includes("partial-private-fragment"));
+  assert.ok(logs.every(log => !log.includes("partial-private-fragment")));
+});
+
+test("requests requiring redirect protection never fall back to requestUrl", async t => {
+  quiet(t);
+  let called = false;
+  handler = async () => { called = true; return { status: 200, json: {} }; };
+  await assert.rejects(jsonRequest("http://localhost/api/chat", "POST", { input: "private" }, "",
+    { requireNodeTransport: true }), /redirect-refusing desktop transport is required/);
+  assert.equal(called, false);
+});
+
 test("timeout settings: seconds, zero disables, default otherwise", () => {
   assert.equal(requestOptionsFor({ requestTimeoutSeconds: 30 }).timeout, 30000);
   assert.equal(requestOptionsFor({ requestTimeoutSeconds: 0 }).timeout, 0);

@@ -210,6 +210,9 @@ async function jsonRequest(url, method = "GET", body, key = "", options = {}) {
   const transport = nodeTransport();
   const payload = body === undefined ? undefined : JSON.stringify(body);
   try {
+    if (options.requireNodeTransport === true && !transport) {
+      throw new Error("A redirect-refusing desktop transport is required.");
+    }
     response = await raceAbort(transport
       ? nodeRequest(transport, { url, method, headers, body: payload, signal: control.signal })
       : requestUrl({ url, method, headers, body: payload, throw: false }), control.signal);
@@ -218,13 +221,14 @@ async function jsonRequest(url, method = "GET", body, key = "", options = {}) {
     if (isAbortError(control.signal.reason) && control.signal.aborted) {
       throw abortError(redactError(`${control.signal.reason.message} ${context}.`, key, body));
     }
-    throw fail(`Request could not complete: ${context}. ${error.message}`);
+    throw fail(`Request could not complete: ${context}.${options.includeErrorDetails === false ? "" : ` ${error.message}`}`);
   } finally {
     control.dispose();
   }
   diagnostic("API response received", { httpStatus: response.status, durationMs: Date.now() - started, count });
   if (response.status < 200 || response.status >= 300) {
-    let detail = typeof response.text === "string" ? response.text.slice(0, MAX_ERROR_BODY_CHARS) : "";
+    let detail = options.includeErrorDetails === false ? "Response details withheld."
+      : typeof response.text === "string" ? response.text.slice(0, MAX_ERROR_BODY_CHARS) : "";
     if (!detail) {
       try { detail = (JSON.stringify(response.json) ?? "").slice(0, MAX_ERROR_BODY_CHARS); }
       catch (_) { detail = "Response body was not valid JSON."; }

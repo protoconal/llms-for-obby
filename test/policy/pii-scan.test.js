@@ -107,6 +107,39 @@ test("nested JSON PII scanning terminates and redacts numbers and object keys", 
   assert.doesNotMatch(redacted.content, /secret|12345/);
 });
 
+test("JSON scanning preserves UTF-16 offsets and resumes after nested tokens", () => {
+  const rules = validatePiiRules([
+    { id: "secret", name: "Secret", pattern: "secret-[0-9]+", targets: [ALL_VAULT_CONTENT] }
+  ], toolNames);
+  const nested = JSON.stringify({ value: "secret-123" });
+  const content = `{"emoji":"😀","nested":${JSON.stringify(nested)},"unpaired":"\ud800","last":"secret-456"}`;
+  const start = content.indexOf("secret-456");
+  const message = annotateFileSources({ role: "user", content }, [
+    { path: "note.md", start, end: start + "secret-456".length }
+  ]);
+  const [finding] = findSensitiveContent([message], rules);
+  assert.deepEqual(finding.matches, ["secret-123", "secret-456"]);
+  assert.deepEqual(finding.paths, ["note.md"]);
+  const [redacted] = redactSensitiveContent([message], rules);
+  const parsed = JSON.parse(redacted.content);
+  assert.equal(JSON.parse(parsed.nested).value, "[REDACTED: Secret]");
+  assert.equal(parsed.unpaired, "\ud800");
+  assert.equal(parsed.last, "[REDACTED: Secret]");
+});
+
+test("JSON scanning handles tokens longer than its window with escaped quotes and supplementary characters", () => {
+  const rules = validatePiiRules([
+    { id: "secret", name: "Secret", pattern: "secret-[0-9]+", targets: [ALL_VAULT_CONTENT] }
+  ], toolNames);
+  const value = "x".repeat(1022) + "😀\"secret-456\"" + "x".repeat(1100);
+  const content = JSON.stringify({ value, next: "secret-789" });
+  const [redacted] = redactSensitiveContent([{ role: "user", content }], rules);
+  assert.deepEqual(JSON.parse(redacted.content), {
+    value: value.replace("secret-456", "[REDACTED: Secret]"),
+    next: "[REDACTED: Secret]"
+  });
+});
+
 test("PII findings carry matched text for the approval prompt, grouped by text with the rules it breaks", () => {
   const rules = validatePiiRules([
     { id: "global", name: "Sensitive phrase", pattern: "secret-[0-9]+", targets: [ALL_VAULT_CONTENT] },

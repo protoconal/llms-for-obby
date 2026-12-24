@@ -1,4 +1,4 @@
-const { compiledRe2 } = require("./re2-cache");
+const { compiledRe2 } = require("../shared/re2-cache");
 const { persistedDynamicTargets } = require("./privacy-targets");
 
 const ALL_VAULT_CONTENT = "all_vault_content";

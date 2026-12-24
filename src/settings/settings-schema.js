@@ -1,5 +1,6 @@
 const { DEFAULT_MAX_TOOL_CALLS } = require("../shared/constants");
 const { DEFAULT_PII_RULES } = require("../policy/pii-rules");
+const { DLP_DEFAULTS } = require("../shared/constants");
 const { getToolDefinitions } = require("../tools/tool-catalog");
 
 const TOOL_NAMES = getToolDefinitions().map(tool => tool.function.name);
@@ -21,6 +22,7 @@ const DEFAULTS = {
   toolPolicies: Object.fromEntries(TOOL_NAMES.map(name => [name, name === "ask_user" ? "allow" : "ask"])),
   subpluginTools: {},
   piiScanEnabled: true,
+  ...DLP_DEFAULTS,
   piiRules: DEFAULT_PII_RULES.map(rule => ({ ...rule, targets: [...rule.targets] })),
   piiRuleColors: {},
   remoteMediaAllowedHosts: [],

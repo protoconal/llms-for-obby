@@ -68,7 +68,7 @@ class KnowledgeBase {
   async indexFile(file, staleCandidates, requestApproval = this.requestApproval, signal = undefined) {
     const chunks = chunkNote(file.path, await extractFileText(this.vault, file));
     if (chunks.length && this.embeddingPrivacy && !await approveEmbedding(this.embeddingPrivacy,
-      chunks.map(chunk => chunk.text), { type: "file", path: file.path }, requestApproval)) return false;
+      chunks.map(chunk => chunk.text), { type: "file", path: file.path }, requestApproval, { signal })) return false;
     const batches = [];
     for (let start = 0; start < chunks.length; start += EMBEDDING_BATCH_SIZE) {
       batches.push(chunks.slice(start, start + EMBEDDING_BATCH_SIZE));
@@ -175,7 +175,7 @@ class KnowledgeBase {
   }
   async search(query, requestApproval = this.requestApproval, { signal = undefined, limit = SEARCH_RESULTS } = {}) {
     if (this.embeddingPrivacy && !await approveEmbedding(this.embeddingPrivacy, [query],
-      { type: "query" }, requestApproval)) {
+      { type: "query" }, requestApproval, { signal })) {
       throw new Error("Embedding query blocked: content was not approved.");
     }
     const [vector] = await this.models.embed([query], "query", { signal });

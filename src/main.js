@@ -390,7 +390,7 @@ module.exports = class LLMPlugin extends Plugin {
     if (didCompact && typeof onCompaction === "function") await onCompaction(compacted);
     return models.chat(buildMessages(compacted.history, compacted.summary), { ...options, enforceBudget: !!onCompaction });
   }
-  async confirmSensitiveContent(rules) {
+  async confirmSensitiveContent(rules, destination = "the configured chat provider") {
     if (typeof Modal !== "function") return false;
     return new Promise(resolve => {
       const modal = new Modal(this.app);
@@ -402,7 +402,7 @@ module.exports = class LLMPlugin extends Plugin {
         resolve(approved);
       };
       modal.titleEl.setText("Potential personal information detected");
-      modal.contentEl.createEl("p", { text: "The outgoing request contains text that breaks these privacy rules. Approve once to send it to the configured chat provider." });
+      modal.contentEl.createEl("p", { text: `The outgoing request may contain sensitive information. Approve once to send it to ${destination}.` });
       renderSensitiveMatches(modal.contentEl, rules, { contexts: false, ruleClass: "setting-item-description" });
       const buttons = modal.contentEl.createDiv();
       buttons.createEl("button", { text: "Approve once" }).addEventListener("click", () => finish(true));

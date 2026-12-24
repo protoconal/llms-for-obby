@@ -170,3 +170,17 @@ test("connection tests use sample input, report dimensions and restore buttons o
   assert.equal(chat.button.text, "Test connection");
   assert.equal(Notice.messages.at(-1), chat.description);
 });
+
+test("embedding connection test blocks configurable samples if enabled DLP cannot run", async () => {
+  h.requests = [];
+  const plugin = { settings: { ...DEFAULTS, dlpEnabled: true,
+    embeddingProvider: "openai", embeddingUrl: "https://example.com/v1",
+    testEmbeddingDocument: "synthetic private sample", testEmbeddingQuery: "query" } };
+  const tab = new LLMSettings({}, plugin);
+  tab.testConnection({}, "embeddings");
+  const setting = Setting.instances.at(-1);
+  await setting.button.click();
+  assert.match(setting.description, /Embedding API test failed: DLP scanning requires/);
+  assert.equal(h.requests.length, 0);
+  assert.equal(setting.button.disabled, false);
+});

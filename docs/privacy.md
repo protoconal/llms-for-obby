@@ -73,3 +73,82 @@ The review offers **Load without query string** (preferred when only the query o
 Chat archives and attachment notes are ordinary unencrypted vault files. They may be synced or backed up with the vault and can contain sensitive prompts or responses. Archive data is excluded from indexing and full-text search, but the plugin cannot protect locally stored files from vault-wide sync or backup tools.
 
 API failures include bounded HTTP, endpoint, model and provider context in plugin messages and the Obsidian developer console. Review logs before sharing them.
+
+## Optional local LLM DLP
+
+Under **Settings → Privacy → Local LLM data loss prevention**, enable an additional,
+independent classifier for health information, credentials/secrets, personal
+details, private financial data, confidential business/legal information and
+other sensitive content. It supplements RE2 rules; turning off pattern scanning
+or allowing a note in the session does not disable DLP.
+
+1. Install and start [Ollama](https://ollama.com/) on the same device.
+2. Run `ollama pull qwen3:4b` (roughly a 2.5 GB download). The plugin does not
+   download models or start Ollama.
+3. Keep the DLP endpoint at `http://127.0.0.1:11434`, select `qwen3:4b`, and use
+   **Test DLP** with a synthetic medical example before enabling the toggle.
+
+The module is off by default. It scans the serialized remote chat payload,
+including history, context, tool definitions, arguments and results, on every
+provider round, including compaction and wiki generation. It also checks text
+before remote embedding requests (including configured connection-test samples) and arguments before MCP and trusted Obsidian
+subplugin calls (even in-process/local tools). Chat and embeddings to loopback
+are not DLP-scanned. LAN addresses count as remote. A flag requires **Approve
+once** for that destination, independently of tool policy. A missing approval,
+unavailable reader, malformed/incomplete response or scan-limit error prevents
+sending. Scheduled indexing cannot approve flags unattended. DLP flags do not
+offer automatic redaction or per-note/session allowances.
+
+By default, only loopback DLP endpoints are allowed. The reader must report locally installed
+model metadata; Ollama cloud models are rejected before input is sent. The module
+uses the desktop transport that refuses redirects and passes no provider API
+keys to the reader. Trust the local Ollama process and its model installation:
+metadata checks cannot establish what an arbitrary local service does with data.
+For additional isolation, start Ollama with `OLLAMA_NO_CLOUD=1`. Classification
+uses no tools, disables thinking, and requires a strict JSON category list.
+Only fixed category labels are shown in DLP findings; the plugin does not persist
+scanner prompts/responses or quote sensitive snippets in DLP approval notices.
+Reader error bodies are withheld to avoid leaking echoed fragments.
+
+Inputs are scanned in overlapping windows of at most 4,000 UTF-16 code units with
+512-unit overlap, with a 128,000-unit serialized-input limit. Oversized requests
+are blocked, not silently truncated; reduce the context or split the request.
+The reader requests a 16,384-token context and refuses truncation/context shifting.
+Scanning adds latency, particularly on CPU and for large contexts. DLP is an
+instruction-prompted general model, **not** a specially trained or certified
+detector: false positives, missed disclosures, cross-window context loss and
+prompt-injection failures remain possible. It does not inspect image pixels,
+decode arbitrary encodings, gate remote media, protect archives/exports, scan
+local MCP server responses, or independently gate ChromaDB storage.
+
+To run the opt-in live checks using synthetic data only:
+
+```bash
+OLLAMA_DLP_LIVE=1 node --test test/models/ollama-dlp.live.js
+```
+
+### Development remote-reader bypass
+
+If running Ollama inside a development container exhausts resources, run it on a
+separate trusted host instead. Enable **Development: allow remote DLP reader**
+(`dlpAllowRemoteDev: true`) in Privacy settings, then set **DLP Ollama endpoint**
+to that host's Ollama URL. The flag is off by default and requires literal `true`.
+Use HTTPS where possible; plain HTTP is supported for isolated development
+networks but does not encrypt request content. Change the endpoint back to
+loopback before disabling the bypass.
+
+**Warning:** the remote reader receives scanned request content **before**
+disclosure approval, potentially including health information and secrets.
+Use synthetic development data only. This bypass relaxes endpoint locality,
+not classification, explicit approval, failure blocking, cloud-model rejection,
+or redirect protection. The model must be installed on the chosen Ollama server;
+the plugin still does not start a local model or download one.
+
+Run synthetic live tests against your own trusted remote server without starting
+Ollama in the container:
+
+```bash
+OLLAMA_DLP_LIVE=1 OLLAMA_DLP_ALLOW_REMOTE_DEV=1 \
+  OLLAMA_DLP_URL=https://your-trusted-ollama-host \
+  node --test test/models/ollama-dlp.live.js
+```

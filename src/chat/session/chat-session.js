@@ -454,7 +454,7 @@ class ChatSession {
   }
   redactSensitiveContentPermission(rememberDefault = false) {
     const pending = this.pendingSensitiveContent;
-    if (!pending || pending.destination !== undefined) return;
+    if (!pending || pending.destination !== undefined || pending.rules.some(rule => rule.canRedact === false)) return;
     this.pendingSensitiveContent = null;
     const applied = rememberDefault ? this.setNotePiiDefault(pending.rules, "redact") : [];
     this.emit();

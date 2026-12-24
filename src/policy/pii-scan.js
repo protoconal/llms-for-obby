@@ -1,4 +1,5 @@
-const { compiledRe2 } = require("./re2-cache");
+const { compiledRe2 } = require("../shared/re2-cache");
+const { RE2 } = require("re2-wasm");
 const { ALL_VAULT_CONTENT } = require("./pii-rules");
 const { MCP_RESULT_PREFIX } = require("../mcp/chat-tools");
 
@@ -7,7 +8,28 @@ const MAX_MATCH_DISPLAY_LENGTH = 120;
 const MAX_CONTEXT_DISPLAY_LENGTH = 160;
 const CONTEXT_RADIUS = 80;
 const MAX_JSON_SCAN_DEPTH = 4;
-const JSON_STRING_TOKEN = /"(?:\\.|[^"\\])*"/g;
+const JSON_STRING_TOKEN = new RE2('^"(?:\\\\.|[^"\\\\])*"', "u");
+const JSON_TOKEN_WINDOW = 1024;
+
+function* jsonStringSpans(text) {
+  // RE2 cannot represent unpaired surrogates, but replacement preserves UTF-16 offsets.
+  const safeText = text.toWellFormed();
+  let offset = 0;
+  while ((offset = safeText.indexOf('"', offset)) !== -1) {
+    const start = offset;
+    let size = JSON_TOKEN_WINDOW;
+    let match;
+    while (!match) {
+      let end = Math.min(start + size, safeText.length);
+      if (end < safeText.length && safeText.codePointAt(end - 1) > 0xffff) end++;
+      match = JSON_STRING_TOKEN.exec(safeText.slice(start, end));
+      if (!match && end === safeText.length) throw new Error("Unable to scan a JSON string token.");
+      size *= 2;
+    }
+    offset = start + match[0].length;
+    yield { text: text.slice(start, offset), start, end: offset };
+  }
+}
 
 // Distinct matches of a global RE2 regex in `text`; zero-length matches are skipped.
 // Yields every non-empty match with UTF-16 start and end offsets (match.index counts code points).
@@ -79,12 +101,11 @@ function walkTextValue(text, options, transformSegment) {
     let changed = false;
     let depthExceeded = false;
     let segments = [];
-    const stringToken = new RegExp(JSON_STRING_TOKEN.source, "g");
-    for (let match = stringToken.exec(text); match; match = stringToken.exec(text)) {
-      if (match.index > cursor) {
-        const gap = text.slice(cursor, match.index);
+    for (const token of jsonStringSpans(text)) {
+      if (token.start > cursor) {
+        const gap = text.slice(cursor, token.start);
         if (transformGap) {
-          const gapSources = spanSources(sources, cursor, match.index, gap.length);
+          const gapSources = spanSources(sources, cursor, token.start, gap.length);
           const transformedGap = transformGap(gap, gapSources);
           segments.push(...(transformedGap.segments || []));
           output += transformedGap.text;
@@ -93,9 +114,9 @@ function walkTextValue(text, options, transformSegment) {
           output += gap;
         }
       }
-      const innerStart = match.index + 1;
-      const innerEnd = match.index + match[0].length - 1;
-      const decoded = JSON.parse(match[0]);
+      const innerStart = token.start + 1;
+      const innerEnd = token.end - 1;
+      const decoded = JSON.parse(token.text);
       const tokenSources = spanSources(sources, innerStart, innerEnd, decoded.length);
       const nested = walkTextValue(decoded, { ...options, sources: tokenSources, depth: depth + 1 }, transformSegment);
       segments.push(...nested.segments);
@@ -104,9 +125,9 @@ function walkTextValue(text, options, transformSegment) {
         output += JSON.stringify(nested.text);
         changed = true;
       } else {
-        output += match[0];
+        output += token.text;
       }
-      cursor = match.index + match[0].length;
+      cursor = token.end;
     }
     if (cursor < text.length) {
       const gap = text.slice(cursor);

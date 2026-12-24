@@ -1,4 +1,4 @@
-const { PluginSettingTab, Setting, Notice } = require("obsidian");
+const { PluginSettingTab, Setting, Notice, openExternal } = require("obsidian");
 const { ModelClient } = require("../models/client");
 const { getToolDefinitions } = require("../tools/tool-catalog");
 const { DEFAULTS, parsePositiveNumber } = require("./settings-schema");
@@ -14,6 +14,8 @@ const { saveSetting } = require("./save-setting");
 const { addPolicyOptions } = require("./controls");
 const { secureStorageAvailable } = require("./secrets");
 const { isLoopbackHost } = require("../shared/loopback");
+const { approveDlp } = require("../policy/llm-dlp");
+const { isLocalEmbeddingEndpoint } = require("../retrieval/embedding-privacy");
 
 function safeHostname(url) {
   try { return new URL(url).hostname; }
@@ -21,6 +23,7 @@ function safeHostname(url) {
 }
 
 const TABS = [
+  ["panels", "Panels"],
   ["chat", "Chat"],
   ["embeddings", "Embeddings"],
   ["providers", "Providers"],
@@ -32,11 +35,13 @@ const TABS = [
   ["privacy", "Privacy"]
 ];
 
+const ISSUE_URL = "https://github.com/protoconal/llms-for-vaults/issues/new?template=bug_report.yml";
+
 class LLMSettings extends PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
-    this.tab = "chat";
+    this.tab = "panels";
     require("../vault/file-text").configureOcr(app.vault, plugin.settings);
   }
   display() {
@@ -52,6 +57,21 @@ class LLMSettings extends PluginSettingTab {
       button.onclick = () => { this.tab = id; this.display(); };
     }
     this[this.tab + "Tab"](body);
+  }
+  panelsTab(el) {
+    new Setting(el).setName("Panels").setHeading()
+      .setDesc("Open a plugin panel in the main workspace.");
+    for (const [name, description, open] of [
+      ["Chat", "Open the chat panel.", () => this.plugin.openChat()],
+      ["Indexing / Embeddings Queue", "View indexing progress and embedding approvals.", () => this.plugin.openJobs()],
+      ["Chats", "Switch between chat workspaces and sessions.", () => this.plugin.openChatSessions()]
+    ]) {
+      new Setting(el).setName(name).setDesc(description)
+        .addButton(button => button.setButtonText("Open").onClick(open));
+    }
+    new Setting(el).setName("Report an issue")
+      .setDesc("Open the GitHub bug report form in your browser.")
+      .addButton(button => button.setButtonText("Report issue").onClick(() => openExternal(ISSUE_URL)));
   }
   text(el, name, description, key, password = false) {
     const { plugin } = this;
@@ -98,6 +118,11 @@ class LLMSettings extends PluginSettingTab {
         } else {
           const sampleDoc = (this.plugin.settings.testEmbeddingDocument || "").trim() || DEFAULTS.testEmbeddingDocument;
           const sampleQuery = (this.plugin.settings.testEmbeddingQuery || "").trim() || DEFAULTS.testEmbeddingQuery;
+          if (settings.dlpEnabled === true && !isLocalEmbeddingEndpoint(settings.embeddingUrl)) {
+            await approveDlp(settings, [sampleDoc, sampleQuery], rules =>
+              typeof this.plugin.confirmSensitiveContent === "function"
+                ? this.plugin.confirmSensitiveContent(rules, new URL(settings.embeddingUrl).origin) : false);
+          }
           const [document] = await models.embed([sampleDoc]);
           const [query] = await models.embed([sampleQuery], "query");
           if (document.length !== query.length) throw new Error("Document and query embedding dimensions differ.");

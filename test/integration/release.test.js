@@ -83,9 +83,13 @@ test("the native cache ignores a plugin version bump but invalidates changed dep
 test("the release cache bypass rebuilds without restoring or saving native binaries", () => {
   const release = fs.readFileSync(path.join(__dirname, "../../.github/workflows/release.yml"), "utf8");
   assert.match(release, /uses: \.\/\.github\/workflows\/bundle\.yml\n {4}with:(?:\n {6}[^\n]+)*\n {6}skip_cache: \$\{\{ inputs\.skip_cache \}\}/);
-  for (const action of ["restore", "save"]) {
+  const conditions = {
+    restore: "!inputs.skip_cache",
+    save: "github.event_name == 'push' && !inputs.skip_cache && steps.native-cache.outputs.cache-hit != 'true' && (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || startsWith(github.ref, 'refs/tags/'))"
+  };
+  for (const [action, condition] of Object.entries(conditions)) {
     const cacheStep = workflow.split(/^ {6}- /m).find(step => step.includes(`uses: actions/cache/${action}@`));
-    assert.match(cacheStep ?? "", /^ {8}if: \$\{\{ !inputs\.skip_cache(?: && | \}\})/m, action);
+    assert.equal(cacheStep?.match(/^ {8}if: \$\{\{ (.+) \}\}$/m)?.[1], condition, action);
   }
   assert.match(workflow, /name: Install pinned production dependencies\n {8}if: steps\.native-cache\.outputs\.cache-hit != 'true'/);
 });

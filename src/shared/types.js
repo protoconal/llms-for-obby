@@ -13,6 +13,7 @@
  * @property {(chunks: Chunk[], vectors: number[][]) => Promise<void>} upsert
  * @property {(ids: string[]) => Promise<void>} delete
  * @property {(vector: number[], limit?: number) => Promise<{path: string, text: string}[]>} search
+ * @property {(path: string) => Promise<{id: string, text: string}[]>} [chunksForPath]
  * @property {() => Promise<void>} [flush]
  * @property {() => Promise<void>} [reset]
  * @property {() => Promise<object>} [stats]

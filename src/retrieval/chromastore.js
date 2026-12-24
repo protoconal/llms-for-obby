@@ -70,6 +70,18 @@ class ChromaStore {
     }
     return entries;
   }
+  async chunksForPath(path) {
+    const url = `${await this.collection()}/get`;
+    const chunks = [];
+    for (let offset = 0; ; offset += PAGE_SIZE) {
+      const result = await this.request(url, "POST", { where: { path }, include: ["documents"], limit: PAGE_SIZE, offset });
+      if (!Array.isArray(result.ids) || !Array.isArray(result.documents) || result.ids.length !== result.documents.length) {
+        throw new Error("ChromaDB returned invalid collection entries.");
+      }
+      result.ids.forEach((id, i) => chunks.push({ id, text: result.documents[i] }));
+      if (result.ids.length < PAGE_SIZE) return chunks;
+    }
+  }
   async stats() {
     const entries = await this.list();
     return { store: "ChromaDB", chunks: entries.length, notes: new Set(entries.map(e => e.path)).size, textBytes: null, fileBytes: null };

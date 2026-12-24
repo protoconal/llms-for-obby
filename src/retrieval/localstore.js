@@ -118,6 +118,13 @@ class LocalStore {
     for (const id in c.chunks) ids.push({ id, path: c.chunks[id].path });
     return ids;
   }
+  async chunksForPath(path) {
+    const { c } = await this.collection();
+    if (!c) return [];
+    const chunks = [];
+    for (const id in c.chunks) if (c.chunks[id].path === path) chunks.push({ id, text: c.chunks[id].text });
+    return chunks;
+  }
   async upsert(chunks, vectors) {
     if (!chunks.length) return;
     if (chunks.length !== vectors.length) throw new Error("Chunk and vector counts do not match.");

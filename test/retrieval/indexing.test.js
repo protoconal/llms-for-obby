@@ -173,6 +173,23 @@ test("index jobs retain the actual destination until the next run", async () => 
   assert.match(plugin.indexJobs.destination, /Built-in .*collection: second/);
 });
 
+test("text search uses stored chunks only for files unchanged since they were indexed", async () => {
+  const plugin = new LLMPlugin();
+  plugin.settings = { ...DEFAULTS, textSearchMaxFileMB: 0.5, textSearchLargeFileFallbacks: ["embeddings"] };
+  const requested = [];
+  plugin.knowledge = () => ({ store: { chunksForPath: async path => { requested.push(path); return [{ id: `${path}:0`, text: "chunk" }]; } } });
+  plugin.indexState = { config: plugin.indexConfig(), files: { "a.md": [1, 4] } };
+  const options = plugin.textSearchOptions();
+  assert.equal(options.maxRe2FileBytes, 524288);
+  assert.deepEqual(options.largeFileFallbacks, ["embeddings"]);
+  assert.deepEqual(await options.indexedChunks({ path: "a.md", stat: { mtime: 1, size: 4 } }), [{ id: "a.md:0", text: "chunk" }]);
+  assert.equal(await options.indexedChunks({ path: "a.md", stat: { mtime: 2, size: 4 } }), null);
+  assert.equal(await options.indexedChunks({ path: "b.md", stat: { mtime: 1, size: 4 } }), null);
+  plugin.settings.collection = "other";
+  assert.equal(await options.indexedChunks({ path: "a.md", stat: { mtime: 1, size: 4 } }), null);
+  assert.deepEqual(requested, ["a.md"]);
+});
+
 // Records everything a view builds so tests can assert on text, classes and attributes.
 function fakeDom() {
   const all = [];

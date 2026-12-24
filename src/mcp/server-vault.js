@@ -20,7 +20,8 @@ function localServerTools(plugin) {
             requestToolPermission: () => false,
             contextMessage,
             includeSourceMetadata: true,
-            includeBinaryFiles: plugin.settings.includeBinaryFiles === true
+            includeBinaryFiles: plugin.settings.includeBinaryFiles === true,
+            ...(name === "vault_obsidian_search" && { textSearch: plugin.textSearchOptions?.() })
           });
           const result = await handlers[toolByName(name).option](parsed);
           const content = typeof result === "string" ? result : result.content;

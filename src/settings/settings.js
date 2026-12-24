@@ -2,6 +2,7 @@ const { PluginSettingTab, Setting, Notice, openExternal } = require("obsidian");
 const { ModelClient } = require("../models/client");
 const { getToolDefinitions } = require("../tools/tool-catalog");
 const { DEFAULTS, PANEL_TEXT_SIZES, parsePositiveNumber } = require("./settings-schema");
+const { LARGE_FILE_FALLBACKS } = require("../vault/search");
 const { getToolPolicy } = require("../policy/tool-policy");
 const { toolPolicyOrAsk } = require("../policy/policy-values");
 const { mount, unmount } = require("svelte");
@@ -191,6 +192,43 @@ class LLMSettings extends PluginSettingTab {
     this.toggle(el, "Bypass tool call limit",
       "When enabled, the Max tool calls limit is ignored. This can allow unbounded provider tool loops.",
       "bypassToolCallLimit");
+    new Setting(el).setName("Vault text search").setHeading();
+    this.number(el, "Max file size for fast search (MB)",
+      "vault_obsidian_search uses RE2, which runs out of memory on very large files. Larger files use the fallbacks below. Default 2; 0 removes the limit.",
+      "textSearchMaxFileMB");
+    this.largeFileFallbacks(el);
+  }
+  largeFileFallbacks(el) {
+    const { plugin } = this;
+    const labels = {
+      embeddings: ["Indexed chunks", "Search the file's stored embedding chunks, one at a time, when the file has not changed since it was indexed."],
+      javascript: ["JavaScript search", "Search the whole file with JavaScript's regular expressions. Slower, and holds the file in memory."]
+    };
+    new Setting(el).setName("Large file fallbacks")
+      .setDesc("Tried in order for files over the size limit; the first one that applies is used. Files no enabled fallback can search are skipped.");
+    const enabled = plugin.settings.textSearchLargeFileFallbacks;
+    const save = async list => { plugin.settings.textSearchLargeFileFallbacks = list; await plugin.saveSettings(); this.display(); };
+    const order = [...enabled, ...LARGE_FILE_FALLBACKS.filter(id => !enabled.includes(id))];
+    order.forEach(id => {
+      const index = enabled.indexOf(id);
+      const setting = new Setting(el).setName(`${index >= 0 ? `${index + 1}. ` : ""}${labels[id][0]}`).setDesc(labels[id][1]);
+      if (index >= 0) {
+        setting.addExtraButton(b => b.setIcon("arrow-up").setTooltip("Try earlier").setDisabled(index === 0).onClick(() => {
+          if (index === 0) return;
+          const list = [...enabled];
+          [list[index - 1], list[index]] = [list[index], list[index - 1]];
+          return save(list);
+        }));
+        setting.addExtraButton(b => b.setIcon("arrow-down").setTooltip("Try later").setDisabled(index === enabled.length - 1).onClick(() => {
+          if (index === enabled.length - 1) return;
+          const list = [...enabled];
+          [list[index], list[index + 1]] = [list[index + 1], list[index]];
+          return save(list);
+        }));
+      }
+      setting.addToggle(t => t.setValue(index >= 0).onChange(value =>
+        save(value ? [...enabled, id] : enabled.filter(entry => entry !== id))));
+    });
   }
   embeddingsTab(el) {
     const { plugin } = this;
@@ -222,6 +260,9 @@ class LLMSettings extends PluginSettingTab {
       this.text(el, "ChromaDB database", "Existing database name.", "chromaDatabase");
     } else if (plugin.settings.vectorStore === "sqlite") {
       el.createDiv({ cls: "llms-notice", text: "SQLite requires desktop, a separately installed SQLite CLI and the sqlite-vec extension. See the README. The plugin runs one background sqlite3 process per database, started on first use." });
+      this.toggle(el, "Binary prefilter",
+        "Shortlist candidates by 1-bit (sign) vectors, then rank them by full-precision cosine. Much faster on large indexes, but a match the shortlist misses is not found. Turn off to score every stored vector at full precision.",
+        "sqliteBinarySearch");
     }
     if (plugin.settings.vectorStore === "sqlite" || plugin.sqliteServers().length) this.sqliteServerSetting(el);
     this.panel = el.createDiv();

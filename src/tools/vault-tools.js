@@ -52,7 +52,7 @@ function activeNoteContextMessage(result, sources = null, captured = false) {
 }
 
 function vaultTools({ vault, knowledge, attachmentPaths, onSearch, requestToolPermission, contextMessage, signal,
-  includeSourceMetadata = false, includeBinaryFiles = false }) {
+  includeSourceMetadata = false, includeBinaryFiles = false, textSearch = undefined }) {
   if (!requestToolPermission) return {};
   return {
     ...(knowledge && { searchVault: async query => {
@@ -71,7 +71,7 @@ function vaultTools({ vault, knowledge, attachmentPaths, onSearch, requestToolPe
     },
     searchNotes: async query => {
       if (onSearch) onSearch(`Searching vault text: ${query}`);
-      const results = await searchNotes(vault, query, 50, includeBinaryFiles);
+      const results = await searchNotes(vault, query, 50, includeBinaryFiles, textSearch);
       const content = JSON.stringify(results.map(result => ({ path: result.file.path, excerpt: result.excerpt })));
       return includeSourceMetadata ? sourcedJson(content, results.map(result => ({ path: result.file.path, text: result.excerpt })), "excerpt") : content;
     },

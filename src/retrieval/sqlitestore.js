@@ -12,34 +12,55 @@ function forwardSlashes(value) {
   return process.platform === "win32" ? value.replace(/\\/g, "/") : value;
 }
 
-function vectorJSON(vector) {
-  if (!Array.isArray(vector) || !vector.length ||
-      vector.some(n => !Number.isFinite(n) || Math.abs(n) > 3.402823466e38) ||
-      !vector.some(n => Math.abs(n) >= 1.401298464e-45)) {
-    throw new Error("SQLite vectors must contain finite, non-zero float32 values.");
+function vectorLiteral(vector) {
+  const invalid = "SQLite vectors must contain finite, non-zero float32 values.";
+  if (!Array.isArray(vector) || !vector.length) throw new Error(invalid);
+  // sqlite-vec reads float32 BLOBs in native byte order.
+  const floats = new Float32Array(vector.length);
+  let nonZero = false;
+  for (let i = 0; i < vector.length; i++) {
+    const n = vector[i];
+    if (!Number.isFinite(n) || Math.abs(n) > 3.402823466e38) throw new Error(invalid);
+    if (Math.abs(n) >= 1.401298464e-45) nonZero = true;
+    floats[i] = n;
   }
-  // Nine significant digits round-trip every float32, and are about 40% shorter than the full double text.
-  return JSON.stringify(vector.map(n => Number(n.toPrecision(9))));
+  if (!nonZero) throw new Error(invalid);
+  return `X'${Buffer.from(floats.buffer).toString("hex")}'`;
 }
 
-// vectorJSON only emits finite numbers, so its output is safe to embed as a plain SQL string literal.
-// This avoids the 2x size of hex encoding for the largest part of every statement.
-function vectorLiteral(vector) {
-  const json = vectorJSON(vector);
-  if (!/^\[[-0-9.eE+,]+\]$/.test(json)) throw new Error("SQLite vectors must contain finite, non-zero float32 values.");
-  return `'${json}'`;
-}
+// Binary search first ranks this many candidates per requested result by Hamming distance, then rescores them exactly.
+const BINARY_RESCORE_FACTOR = 20;
+const MIN_BINARY_CANDIDATES = 100;
 
 // Embeddings are stored before the chunk text: a search reads every embedding, and SQLite has to walk a long text
 // value's overflow pages to reach a column stored after it, which roughly halves search speed on large indexes.
 // Databases from earlier versions keep chunks in `chunks` (text before embedding) and are moved over once, in one
 // transaction; values, including legacy JSON-text embeddings, are copied unchanged.
+// `chunk_bits` holds one sign bit per dimension for a cheap first search pass. Triggers keep it in step with every
+// write, and existing rows are backfilled once, before the triggers are first created. sqlite-vec can only quantize
+// vectors whose length is a multiple of 8; other collections have no bits and use the exact scan.
 const CHUNK_TABLE_SCHEMA = `
       CREATE TABLE IF NOT EXISTS chunk_vectors (collection TEXT NOT NULL, id TEXT NOT NULL, path TEXT NOT NULL, embedding BLOB NOT NULL, text TEXT NOT NULL, PRIMARY KEY(collection, id));
+      CREATE INDEX IF NOT EXISTS chunk_vectors_path ON chunk_vectors(collection, path);
       BEGIN IMMEDIATE;
       CREATE TABLE IF NOT EXISTS chunks (collection TEXT NOT NULL, id TEXT NOT NULL, path TEXT NOT NULL, text TEXT NOT NULL, embedding TEXT NOT NULL, PRIMARY KEY(collection, id));
       INSERT OR IGNORE INTO chunk_vectors(collection, id, path, embedding, text) SELECT collection, id, path, embedding, text FROM chunks;
       DROP TABLE chunks;
+      CREATE TABLE IF NOT EXISTS chunk_bits (collection TEXT NOT NULL, chunk INTEGER NOT NULL, bits BLOB NOT NULL, PRIMARY KEY(collection, chunk)) WITHOUT ROWID;
+      INSERT OR REPLACE INTO chunk_bits(collection, chunk, bits)
+        SELECT collection, rowid, vec_quantize_binary(embedding) FROM chunk_vectors
+        WHERE NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='chunk_bits_insert') AND vec_length(embedding) % 8 = 0;
+      CREATE TRIGGER IF NOT EXISTS chunk_bits_insert AFTER INSERT ON chunk_vectors WHEN vec_length(new.embedding) % 8 = 0 BEGIN
+        INSERT OR REPLACE INTO chunk_bits(collection, chunk, bits) VALUES(new.collection, new.rowid, vec_quantize_binary(new.embedding));
+      END;
+      CREATE TRIGGER IF NOT EXISTS chunk_bits_update AFTER UPDATE OF collection, embedding ON chunk_vectors BEGIN
+        DELETE FROM chunk_bits WHERE collection=old.collection AND chunk=old.rowid;
+        INSERT INTO chunk_bits(collection, chunk, bits) SELECT new.collection, new.rowid, vec_quantize_binary(new.embedding)
+          WHERE vec_length(new.embedding) % 8 = 0;
+      END;
+      CREATE TRIGGER IF NOT EXISTS chunk_bits_delete AFTER DELETE ON chunk_vectors BEGIN
+        DELETE FROM chunk_bits WHERE collection=old.collection AND chunk=old.rowid;
+      END;
       COMMIT;`;
 
 class SQLiteStore {
@@ -125,6 +146,10 @@ class SQLiteStore {
   async list() {
     return this.execute(`SELECT id, path FROM chunk_vectors WHERE collection=${this.collection};`);
   }
+  // Stored chunks of one note, for searching text that is too large to search directly.
+  async chunksForPath(path) {
+    return this.execute(`SELECT id, text FROM chunk_vectors WHERE collection=${this.collection} AND path=${sqlText(path)};`);
+  }
   async stats() {
     const fs = require("node:fs/promises");
     let fileBytes = 0;
@@ -152,7 +177,7 @@ class SQLiteStore {
     // One statement keeps the file's upsert atomic; build it row by row so no per-vector array is held beside it.
     let rows = "";
     chunks.forEach((c, i) => {
-      rows += `${i ? "," : ""}(${this.collection},${sqlText(c.id)},${sqlText(c.path)},${sqlText(c.text)},vec_f32(${vectorLiteral(vectors[i])}))`;
+      rows += `${i ? "," : ""}(${this.collection},${sqlText(c.id)},${sqlText(c.path)},${sqlText(c.text)},${vectorLiteral(vectors[i])})`;
     });
     await this.execute(`
       BEGIN IMMEDIATE;
@@ -170,10 +195,26 @@ class SQLiteStore {
   async search(vector, limit = 5) {
     const encoded = vectorLiteral(vector);
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw new Error("Invalid search limit.");
+    // Rank rowids first and fetch the payload only for winners, so long note text stays out of the top-k sorter.
+    // Unless binary search is turned off, quantizable vectors are prefiltered by sign-bit Hamming distance and only
+    // those candidates are rescored by cosine; otherwise every vector is scored exactly.
+    const candidates = Math.max(MIN_BINARY_CANDIDATES, limit * BINARY_RESCORE_FACTOR);
+    const binary = this.settings.sqliteBinarySearch !== false && vector.length % 8 === 0;
+    const ranked = binary ? `
+        SELECT chunk_vectors.rowid FROM (
+          SELECT chunk FROM chunk_bits WHERE collection=${this.collection}
+          ORDER BY vec_distance_hamming(vec_bit(bits), (SELECT vec_quantize_binary(${encoded}))) ASC, chunk ASC
+          LIMIT ${candidates}
+        ) AS candidates JOIN chunk_vectors ON chunk_vectors.rowid=candidates.chunk
+        ORDER BY vec_distance_cosine(chunk_vectors.embedding, ${encoded}) ASC, chunk_vectors.id ASC LIMIT ${limit}` : `
+        SELECT rowid FROM chunk_vectors WHERE collection=${this.collection}
+        ORDER BY vec_distance_cosine(embedding, ${encoded}) ASC, id ASC LIMIT ${limit}`;
     return this.execute(`
       INSERT INTO collection_guard SELECT CASE WHEN dimensions=${vector.length} THEN 1 ELSE 0 END FROM collections WHERE name=${this.collection};
-      SELECT path,text FROM chunk_vectors WHERE collection=${this.collection}
-      ORDER BY vec_distance_cosine(embedding, (SELECT vec_f32(${encoded}))) ASC, id ASC LIMIT ${limit};
+      SELECT (SELECT path FROM chunk_vectors WHERE rowid=ranked.rowid) AS path,
+             (SELECT text FROM chunk_vectors WHERE rowid=ranked.rowid) AS text
+      FROM (${ranked}
+      ) AS ranked;
     `);
   }
 }

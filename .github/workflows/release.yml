@@ -134,3 +134,14 @@ jobs:
           if [ "$state" = "true" ]; then gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes; fi
           gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG"
           echo "Release $TAG failed and was cleaned up. The version bump is still on main; run again with bump set to none." >> "$GITHUB_STEP_SUMMARY"
+  virustotal:
+    runs-on: ubuntu-latest
+    steps:
+      - name: VirusTotal Scan
+        uses: crazy-max/ghaction-virustotal@v5
+        with:
+          vt_api_key: ${{ secrets.VT_API_KEY }}
+          files: |
+            \.zip$
+            \.css$
+            \.js$

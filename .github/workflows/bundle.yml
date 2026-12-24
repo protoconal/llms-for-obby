@@ -6,6 +6,9 @@ name: bundle
 # Tags are the bare manifest version (for example 1.2.3): the Community installer fetches the release whose tag equals it.
 # It runs for a pushed version tag, on demand (build only, no release), and as a called workflow from `release`, which
 # passes the tag it just created.
+# It deliberately restores no caches (npm or native binaries): caches on the default branch can be written by any job
+# that runs there, so a poisoned entry would flow into the signed and attested release. Every input is fetched from a
+# pinned, hash-checked source instead.
 on:
   push:
     tags: ["[0-9]+.[0-9]+.[0-9]+"]
@@ -16,10 +19,6 @@ on:
         description: Version tag to build and draft a release for (the bare manifest version)
         required: true
         type: string
-      skip_cache:
-        description: Rebuild SQLite binaries without reading or writing their cache
-        type: boolean
-        default: false
     secrets:
       ADDON_SIGNING_KEY:
         required: true
@@ -37,7 +36,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       commit: ${{ steps.build-inputs.outputs.commit }}
-      addon-inputs: ${{ steps.build-inputs.outputs.fingerprint }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -45,7 +43,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
-          cache: npm
       - name: Verify the tag matches manifest.json, package.json and package-lock.json
         if: env.RELEASE_TAG != ''
         run: node scripts/check-release-version.js --bare "$RELEASE_TAG"
@@ -55,30 +52,9 @@ jobs:
         run: |
           test "$(node -p "require('./package.json').dependencies['sqlite-vec']")" = "$SQLITE_VEC_VERSION"
           test "$(node -p "require('./package-lock.json').packages['node_modules/sqlite-vec'].version")" = "$SQLITE_VEC_VERSION"
-      - name: Pin the source commit and fingerprint the native build inputs
+      - name: Pin the source commit
         id: build-inputs
-        env:
-          WORKFLOW_SHA: ${{ github.workflow_sha }}
-        shell: bash
-        run: |
-          # The local reusable workflow shares the caller's revision, which may predate the release tag.
-          if ! git cat-file -e "$WORKFLOW_SHA^{commit}" 2>/dev/null; then
-            git fetch --no-tags --depth=1 origin "$WORKFLOW_SHA"
-          fi
-          recipe="$(git rev-parse --verify "$WORKFLOW_SHA:.github/workflows/bundle.yml")"
-          dependencies="$(node <<'NODE'
-          const { createHash } = require('node:crypto');
-          const pkg = require('./package.json');
-          const lock = require('./package-lock.json');
-          delete pkg.version;
-          delete lock.version;
-          delete lock.packages[''].version;
-          console.log(createHash('sha256').update(JSON.stringify([pkg, lock])).digest('hex'));
-          NODE
-          )"
-          commit="$(git rev-parse --verify HEAD)"
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
-          echo "fingerprint=$recipe-$dependencies" >> "$GITHUB_OUTPUT"
+        run: echo "commit=$(git rev-parse --verify HEAD)" >> "$GITHUB_OUTPUT"
       - run: sudo apt-get update && sudo apt-get install -y sqlite3 tesseract-ocr poppler-utils python3-cryptography
       - run: npm ci
       - run: npm audit --omit=dev --audit-level=high
@@ -115,22 +91,14 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
-      - name: Restore native SQLite binaries
-        if: ${{ !inputs.skip_cache }}
-        id: native-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: payload/bin
-          key: sqlite-addon-${{ matrix.name }}-${{ needs.verify.outputs.addon-inputs }}
       - name: Install pinned production dependencies
-        if: steps.native-cache.outputs.cache-hit != 'true'
         run: |
           mkdir dist
           cp package.json package-lock.json dist/
           cd dist
           npm ci --omit=dev --ignore-scripts
       - name: Bundle sqlite3 CLI
-        if: matrix.sqlite && steps.native-cache.outputs.cache-hit != 'true'
+        if: matrix.sqlite
         working-directory: dist
         run: |
           curl -fsSL -o tools.zip "https://www.sqlite.org/2026/sqlite-tools-${{ matrix.sqlite }}-${SQLITE_VERSION}.zip"
@@ -149,7 +117,7 @@ jobs:
           rm -rf tools tools.zip
           ls bin
       - name: Build sqlite3 for Linux ARM64
-        if: matrix.buildSqlite && steps.native-cache.outputs.cache-hit != 'true'
+        if: matrix.buildSqlite
         working-directory: dist
         run: |
           curl -fsSL -o sqlite-amalgamation.zip "https://www.sqlite.org/2026/sqlite-amalgamation-${SQLITE_VERSION}.zip"
@@ -161,7 +129,7 @@ jobs:
             -o bin/sqlite3 -lm -ldl -lpthread
           bin/sqlite3 --version
       - name: Build sqlite-vec for Windows ARM64
-        if: matrix.buildVec && steps.native-cache.outputs.cache-hit != 'true'
+        if: matrix.buildVec
         working-directory: dist
         shell: pwsh
         run: |
@@ -188,7 +156,6 @@ jobs:
           Remove-Item -Recurse -Force -ErrorAction SilentlyContinue vec-src, sqlite-src, vec-amalgamation.zip, sqlite-amalgamation.zip, build-vec.cmd, sqlite-vec.obj, bin\vec0.lib, bin\vec0.exp
           Get-ChildItem bin
       - name: Assemble the SQLite add-on payload
-        if: steps.native-cache.outputs.cache-hit != 'true'
         run: |
           mkdir -p payload/bin
           cp -R dist/bin/. payload/bin/
@@ -227,12 +194,6 @@ jobs:
           name: addon-${{ matrix.name }}
           path: payload
           if-no-files-found: error
-      - name: Save verified native SQLite binaries
-        if: ${{ github.event_name == 'push' && !inputs.skip_cache && steps.native-cache.outputs.cache-hit != 'true' && (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || startsWith(github.ref, 'refs/tags/')) }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: payload/bin
-          key: ${{ steps.native-cache.outputs.cache-primary-key }}
   sign:
     # The add-on signing key is a secret of the `release` environment (protect it with required reviewers), so only an
     # approved release run can use it. This job installs no dependencies and runs only Node built-ins: it regenerates
@@ -281,7 +242,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
-          cache: npm
       - run: npm ci
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:

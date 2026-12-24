@@ -58,40 +58,11 @@ test("release workflow propagates create and upload failures", () => {
   assert.deepEqual(upload.calls.map(call => call[1]), ["view", "upload"]);
 });
 
-test("the native cache ignores a plugin version bump but invalidates changed dependency pins", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "addon-cache-test-"));
-  const hashScript = workflow.match(/dependencies="\$\(node <<'NODE'\n([\s\S]+?)\n {10}NODE\n/)[1];
-  const sqliteVec = "node_modules/sqlite-vec";
-  const fingerprint = (version, integrity) => {
-    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ version, dependencies: { "sqlite-vec": "0.1.9" } }));
-    fs.writeFileSync(path.join(dir, "package-lock.json"), JSON.stringify({
-      version, packages: { "": { version }, [sqliteVec]: { version: "0.1.9", integrity } }
-    }));
-    const result = spawnSync(process.execPath, ["-e", hashScript], { cwd: dir, encoding: "utf8" });
-    assert.equal(result.status, 0, result.stderr);
-    return result.stdout.trim();
-  };
-  try {
-    const initial = fingerprint("1.0.0", "original");
-    assert.equal(fingerprint("1.0.1", "original"), initial);
-    assert.notEqual(fingerprint("1.0.1", "changed"), initial);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+test("release workflows restore no caches that other workflows could poison", () => {
+  for (const file of ["bundle.yml", "release.yml", "verify-release.yml", "publish-release.yml"]) {
+    const text = fs.readFileSync(path.join(__dirname, "../../.github/workflows", file), "utf8");
+    assert.doesNotMatch(text, /actions\/cache|^\s*cache:|cache-dependency-path|skip_cache/m, file);
   }
-});
-
-test("the release cache bypass rebuilds without restoring or saving native binaries", () => {
-  const release = fs.readFileSync(path.join(__dirname, "../../.github/workflows/release.yml"), "utf8");
-  assert.match(release, /uses: \.\/\.github\/workflows\/bundle\.yml\n {4}with:(?:\n {6}[^\n]+)*\n {6}skip_cache: \$\{\{ inputs\.skip_cache \}\}/);
-  const conditions = {
-    restore: "!inputs.skip_cache",
-    save: "github.event_name == 'push' && !inputs.skip_cache && steps.native-cache.outputs.cache-hit != 'true' && (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || startsWith(github.ref, 'refs/tags/'))"
-  };
-  for (const [action, condition] of Object.entries(conditions)) {
-    const cacheStep = workflow.split(/^ {6}- /m).find(step => step.includes(`uses: actions/cache/${action}@`));
-    assert.equal(cacheStep?.match(/^ {8}if: \$\{\{ (.+) \}\}$/m)?.[1], condition, action);
-  }
-  assert.match(workflow, /name: Install pinned production dependencies\n {8}if: steps\.native-cache\.outputs\.cache-hit != 'true'/);
 });
 
 test("workflows run a Node version that satisfies the dependencies' engine requirements", () => {

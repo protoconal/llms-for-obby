@@ -171,8 +171,11 @@ async function verifyRelease({ tag, repo = "", dir, checkout = path.join(__dirna
         const inside = file => path.resolve(file).startsWith(path.join(pluginDir, "bin") + path.sep);
         if (!inside(store.cliPath())) throw new Error("the add-on's sqlite3 was not used (its signature or hash did not verify)");
         if (!inside(store.extensionPath())) throw new Error("the add-on's sqlite-vec extension was not used");
-        await store.upsert([{ id: "a:0", path: "a.md", text: "hello" }, { id: "b:0", path: "b.md", text: "world" }], [[1, 0], [0, 1]]);
-        const [hit] = await store.search([0, 1], 1);
+        // Use four-byte signatures to exercise the binary prefilter, not the exact-only path.
+        const query = Array(32).fill(1);
+        await store.upsert([{ id: "a:0", path: "a.md", text: "hello" }, { id: "b:0", path: "b.md", text: "world" }],
+          [query.map(value => -value), query]);
+        const [hit] = await store.search(query, 1);
         if (hit?.path !== "b.md") throw new Error(`vector search returned ${JSON.stringify(hit)}, expected b.md`);
         return "signature verified, sqlite3 and sqlite-vec ran an indexed search";
       });

@@ -224,10 +224,11 @@ class SQLiteStore {
     // those candidates are rescored by cosine; otherwise every vector is scored exactly.
     const candidates = Math.max(MIN_BINARY_CANDIDATES, limit * BINARY_RESCORE_FACTOR);
     const binary = this.settings.sqliteBinarySearch !== false && vector.length % 8 === 0;
+    // Restore the bit subtype after the scalar subquery, where SQLite can strip it from the BLOB.
     const ranked = binary ? `
         SELECT chunk_vectors.rowid FROM (
           SELECT chunk FROM chunk_bits WHERE collection=${this.collection}
-          ORDER BY vec_distance_hamming(vec_bit(bits), (SELECT vec_quantize_binary(${encoded}))) ASC, chunk ASC
+          ORDER BY vec_distance_hamming(vec_bit(bits), vec_bit((SELECT vec_quantize_binary(${encoded})))) ASC, chunk ASC
           LIMIT ${candidates}
         ) AS candidates JOIN chunk_vectors ON chunk_vectors.rowid=candidates.chunk
         ORDER BY vec_distance_cosine(chunk_vectors.embedding, ${encoded}) ASC, chunk_vectors.id ASC LIMIT ${limit}` : `

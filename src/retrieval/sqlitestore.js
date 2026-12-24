@@ -2,6 +2,7 @@ const { sqliteManager } = require("./sqliteserver");
 const { verifyBinary } = require("./binary-integrity");
 const { loadableExtension, sqliteAddonStatus } = require("./addon-release");
 const { CollectionMismatchError, signatureOf, describeEmbedding } = require("./collection-signature");
+const { diagnostic } = require("../shared/diagnostics");
 
 function sqlText(value) {
   return "CAST(X'" + Buffer.from(value, "utf8").toString("hex") + "' AS TEXT)";
@@ -32,36 +33,45 @@ function vectorLiteral(vector) {
 const BINARY_RESCORE_FACTOR = 20;
 const MIN_BINARY_CANDIDATES = 100;
 
-// Embeddings are stored before the chunk text: a search reads every embedding, and SQLite has to walk a long text
-// value's overflow pages to reach a column stored after it, which roughly halves search speed on large indexes.
-// Databases from earlier versions keep chunks in `chunks` (text before embedding) and are moved over once, in one
-// transaction; values, including legacy JSON-text embeddings, are copied unchanged.
-// `chunk_bits` holds one sign bit per dimension for a cheap first search pass. Triggers keep it in step with every
-// write, and existing rows are backfilled once, before the triggers are first created. sqlite-vec can only quantize
-// vectors whose length is a multiple of 8; other collections have no bits and use the exact scan.
-const CHUNK_TABLE_SCHEMA = `
+// The database schema version is kept in `PRAGMA user_version`. Each entry of MIGRATIONS moves the schema from its
+// index to the next version; pending ones run together in one transaction on first use, which ends by recording the
+// new version. Databases from before versioning report 0, so every step also tolerates the state it would create.
+const MIGRATIONS = [
+  // 1: embeddings are stored before the chunk text. A search reads every embedding, and SQLite has to walk a long text
+  // value's overflow pages to reach a column stored after it, which roughly halves search speed on large indexes.
+  // Databases from earlier versions keep chunks in `chunks` (text before embedding); they are moved over unchanged,
+  // including legacy JSON-text embeddings.
+  `
+      CREATE TABLE IF NOT EXISTS collections (name TEXT PRIMARY KEY, signature TEXT NOT NULL, dimensions INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS chunk_vectors (collection TEXT NOT NULL, id TEXT NOT NULL, path TEXT NOT NULL, embedding BLOB NOT NULL, text TEXT NOT NULL, PRIMARY KEY(collection, id));
-      CREATE INDEX IF NOT EXISTS chunk_vectors_path ON chunk_vectors(collection, path);
-      BEGIN IMMEDIATE;
       CREATE TABLE IF NOT EXISTS chunks (collection TEXT NOT NULL, id TEXT NOT NULL, path TEXT NOT NULL, text TEXT NOT NULL, embedding TEXT NOT NULL, PRIMARY KEY(collection, id));
       INSERT OR IGNORE INTO chunk_vectors(collection, id, path, embedding, text) SELECT collection, id, path, embedding, text FROM chunks;
-      DROP TABLE chunks;
+      DROP TABLE chunks;`,
+  // 2: `chunk_bits` holds one sign bit per dimension for a cheap first search pass, filled from the existing rows and
+  // then kept in step with every write by triggers. sqlite-vec can only quantize vectors whose length is a multiple of
+  // 8; other collections have no bits and use the exact scan. Also indexes chunks by note for per-note lookups.
+  `
+      CREATE INDEX IF NOT EXISTS chunk_vectors_path ON chunk_vectors(collection, path);
       CREATE TABLE IF NOT EXISTS chunk_bits (collection TEXT NOT NULL, chunk INTEGER NOT NULL, bits BLOB NOT NULL, PRIMARY KEY(collection, chunk)) WITHOUT ROWID;
-      INSERT OR REPLACE INTO chunk_bits(collection, chunk, bits)
-        SELECT collection, rowid, vec_quantize_binary(embedding) FROM chunk_vectors
-        WHERE NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='chunk_bits_insert') AND vec_length(embedding) % 8 = 0;
-      CREATE TRIGGER IF NOT EXISTS chunk_bits_insert AFTER INSERT ON chunk_vectors WHEN vec_length(new.embedding) % 8 = 0 BEGIN
+      DELETE FROM chunk_bits;
+      INSERT INTO chunk_bits(collection, chunk, bits)
+        SELECT collection, rowid, vec_quantize_binary(embedding) FROM chunk_vectors WHERE vec_length(embedding) % 8 = 0;
+      DROP TRIGGER IF EXISTS chunk_bits_insert;
+      DROP TRIGGER IF EXISTS chunk_bits_update;
+      DROP TRIGGER IF EXISTS chunk_bits_delete;
+      CREATE TRIGGER chunk_bits_insert AFTER INSERT ON chunk_vectors WHEN vec_length(new.embedding) % 8 = 0 BEGIN
         INSERT OR REPLACE INTO chunk_bits(collection, chunk, bits) VALUES(new.collection, new.rowid, vec_quantize_binary(new.embedding));
       END;
-      CREATE TRIGGER IF NOT EXISTS chunk_bits_update AFTER UPDATE OF collection, embedding ON chunk_vectors BEGIN
+      CREATE TRIGGER chunk_bits_update AFTER UPDATE OF collection, embedding ON chunk_vectors BEGIN
         DELETE FROM chunk_bits WHERE collection=old.collection AND chunk=old.rowid;
         INSERT INTO chunk_bits(collection, chunk, bits) SELECT new.collection, new.rowid, vec_quantize_binary(new.embedding)
           WHERE vec_length(new.embedding) % 8 = 0;
       END;
-      CREATE TRIGGER IF NOT EXISTS chunk_bits_delete AFTER DELETE ON chunk_vectors BEGIN
+      CREATE TRIGGER chunk_bits_delete AFTER DELETE ON chunk_vectors BEGIN
         DELETE FROM chunk_bits WHERE collection=old.collection AND chunk=old.rowid;
-      END;
-      COMMIT;`;
+      END;`
+];
+const SCHEMA_VERSION = MIGRATIONS.length;
 
 class SQLiteStore {
   constructor(settings, databasePath, { version } = {}) {
@@ -120,28 +130,42 @@ class SQLiteStore {
   }
   // Starts the background process now rather than on the first query.
   start() { this.server().start(); }
-  async execute(sql, guard = true) {
-    const server = this.server();
-    // The persistent tables are created once per sqlite3 process; the temporary guard is per request.
-    const schema = (server.schemaReady ? "" : `
-      CREATE TABLE IF NOT EXISTS collections (name TEXT PRIMARY KEY, signature TEXT NOT NULL, dimensions INTEGER NOT NULL);
-      ${CHUNK_TABLE_SCHEMA}
-    `) + (guard ? `
-      DROP TABLE IF EXISTS temp.collection_guard;
-      CREATE TEMP TABLE collection_guard (ok INTEGER CHECK(ok=1));
-      INSERT INTO collection_guard SELECT CASE WHEN signature=${this.signature} THEN 1 ELSE 0 END FROM collections WHERE name=${this.collection};
-    ` : "");
+  async run(server, sql) {
     let output;
-    try { output = await server.run(schema + sql); }
+    try { output = await server.run(sql); }
     catch (error) {
       const message = error.stderr || "";
       if (message.includes("CHECK constraint failed: ok=1")) throw new CollectionMismatchError();
       if (/^Unable to start|^SQLite output exceeds|^SQLite server was stopped/.test(error.message)) throw error;
       throw new Error(`SQLite operation failed: ${message || error.message}`, { cause: error });
     }
-    server.schemaReady = true;
     try { return output.trim() ? JSON.parse(output) : []; }
     catch { throw new Error("SQLite returned invalid JSON."); }
+  }
+  // Brings the database to SCHEMA_VERSION. Steps tolerate being repeated, so a second process that read the old
+  // version before another one migrated only redoes the same work.
+  async migrate(server) {
+    const [{ user_version: version } = {}] = await this.run(server, "PRAGMA user_version;");
+    if (!Number.isSafeInteger(version) || version < 0) throw new Error("SQLite returned an invalid schema version.");
+    if (version > SCHEMA_VERSION) {
+      throw new Error(`The SQLite index uses schema version ${version}, but this plugin version supports up to ${SCHEMA_VERSION}. Update the plugin or use a different database.`);
+    }
+    if (version === SCHEMA_VERSION) return;
+    diagnostic("SQLite schema migration", { from: version, to: SCHEMA_VERSION });
+    await this.run(server, `BEGIN IMMEDIATE;${MIGRATIONS.slice(version).join("")}
+      PRAGMA user_version=${SCHEMA_VERSION};
+      COMMIT;`);
+  }
+  async execute(sql, guard = true) {
+    const server = this.server();
+    // Migrations are checked once per sqlite3 process; the temporary guard is per request.
+    if (!server.schema) server.schema = this.migrate(server).catch(error => { server.schema = null; throw error; });
+    await server.schema;
+    return this.run(server, (guard ? `
+      DROP TABLE IF EXISTS temp.collection_guard;
+      CREATE TEMP TABLE collection_guard (ok INTEGER CHECK(ok=1));
+      INSERT INTO collection_guard SELECT CASE WHEN signature=${this.signature} THEN 1 ELSE 0 END FROM collections WHERE name=${this.collection};
+    ` : "") + sql);
   }
   async list() {
     return this.execute(`SELECT id, path FROM chunk_vectors WHERE collection=${this.collection};`);
@@ -219,4 +243,4 @@ class SQLiteStore {
   }
 }
 
-module.exports = { SQLiteStore };
+module.exports = { SQLiteStore, SCHEMA_VERSION };

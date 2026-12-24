@@ -7,7 +7,7 @@ const { createObsidianMock, requireWithMocks } = require("../../test-support/obs
 const { signedAddon, signingKey } = require("../../test-support/addon-signing");
 const obsidian = createObsidianMock({ Platform: { isDesktopApp: true } });
 const Plugin = requireWithMocks("main.js", { obsidian });
-const { SQLiteStore } = requireWithMocks("src/retrieval/sqlitestore", { obsidian });
+const { SQLiteStore, SCHEMA_VERSION } = requireWithMocks("src/retrieval/sqlitestore", { obsidian });
 const { KnowledgeBase } = requireWithMocks("src/retrieval/knowledge", { obsidian });
 const { IndexJobs } = requireWithMocks("src/retrieval/jobs", { obsidian });
 const { DEFAULTS } = requireWithMocks("src/settings/settings-schema", { obsidian, svelte: {} });
@@ -280,6 +280,36 @@ test("an index from an earlier version moves to the embedding-first table once a
   assert.deepEqual(await store.search([0, 1], 1), [{ path: "b.md", text: "beta" }]);
   const tables = await store.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;", false);
   assert.deepEqual(tables.map(row => row.name), ["chunk_bits", "chunk_vectors", "collections"]);
+  assert.deepEqual(await store.execute("PRAGMA user_version;", false), [{ user_version: SCHEMA_VERSION }]);
+});
+
+test("SQLite schema migrations are versioned, applied from the recorded version and refuse newer databases", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "obsidian-sqlite-version-"));
+  t.after(() => { sqliteManager.stopAll(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const sqlite = (databasePath, sql) => require("node:child_process").execFileSync("sqlite3", [databasePath, sql], { encoding: "utf8" }).trim();
+
+  // A version 1 database (embedding-first, no binary signatures) gets only the binary signature migration.
+  const v1 = path.join(dir, "v1.sqlite3");
+  const store = new SQLiteStore({ ...DEFAULTS, collection: "c" }, v1);
+  sqlite(v1, `
+    CREATE TABLE collections (name TEXT PRIMARY KEY, signature TEXT NOT NULL, dimensions INTEGER NOT NULL);
+    CREATE TABLE chunk_vectors (collection TEXT NOT NULL, id TEXT NOT NULL, path TEXT NOT NULL, embedding BLOB NOT NULL, text TEXT NOT NULL, PRIMARY KEY(collection, id));
+    INSERT INTO collections VALUES ('c', '${store.signatureValue.replace(/'/g, "''")}', 8);
+    INSERT INTO chunk_vectors VALUES ('c', 'a.md:0', 'a.md', '[1,1,1,1,-1,-1,-1,-1]', 'alpha');
+    PRAGMA user_version=1;`);
+  assert.deepEqual(await store.search([1, 1, 1, 1, -1, -1, -1, -1], 1), [{ path: "a.md", text: "alpha" }]);
+  sqliteManager.stopAll();
+  assert.equal(sqlite(v1, "PRAGMA user_version;"), String(SCHEMA_VERSION));
+  assert.equal(sqlite(v1, "SELECT hex(bits) FROM chunk_bits;"), "0F");
+  assert.equal(sqlite(v1, "SELECT count(*) FROM sqlite_master WHERE type='trigger' OR name='chunk_vectors_path';"), "4");
+
+  // A database written by a newer plugin version is left untouched.
+  const newer = path.join(dir, "newer.sqlite3");
+  sqlite(newer, `CREATE TABLE marker (x); PRAGMA user_version=${SCHEMA_VERSION + 1};`);
+  const future = new SQLiteStore({ ...DEFAULTS, collection: "c" }, newer);
+  await assert.rejects(future.list(), new RegExp(`schema version ${SCHEMA_VERSION + 1}.*supports up to ${SCHEMA_VERSION}`));
+  sqliteManager.stopAll();
+  assert.equal(sqlite(newer, "SELECT group_concat(name) FROM sqlite_master;"), "marker");
 });
 
 test("SQLiteStore prefers a bundled vec0 extension in <plugin>/bin before node_modules", t => {

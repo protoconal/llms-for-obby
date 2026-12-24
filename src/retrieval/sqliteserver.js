@@ -24,8 +24,8 @@ class SQLiteServer {
     this.child = null;
     this.startedAt = 0;
     this.requests = 0;
-    // Set once this process has created the persistent tables, so later requests skip the DDL.
-    this.schemaReady = false;
+    // Pending schema check for this process, so later requests skip it (see SQLiteStore.migrate).
+    this.schema = null;
     this.queue = Promise.resolve();
     this.current = null;
     this.stderr = "";
@@ -40,7 +40,6 @@ class SQLiteServer {
     const child = spawn(this.cli, ["-batch", "-bail", "-json", "-cmd", ".timeout 5000", "-cmd", `.load ${dotCommandArgument(this.extension)}`, this.databasePath], { windowsHide: true });
     this.child = child;
     this.startedAt = Date.now();
-    this.schemaReady = false;
     this.stderr = "";
     this.output = "";
     this.setRef(false);
@@ -79,6 +78,7 @@ class SQLiteServer {
   onExit(child, error, code) {
     if (child !== this.child) return;
     this.child = null;
+    this.schema = null;
     const message = this.stderr.trim();
     this.settle(error || new Error(message || `SQLite process exited with code ${code}`), null, message);
   }
@@ -104,6 +104,7 @@ class SQLiteServer {
     const child = this.child;
     if (!child) return false;
     this.child = null;
+    this.schema = null;
     this.settle(new Error("SQLite server was stopped."));
     try { child.stdin.end(); } catch (_) { /* already closed */ }
     child.kill();

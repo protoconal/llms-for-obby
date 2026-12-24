@@ -1,6 +1,8 @@
+name: virustotal
 permissions:
   contents: read
 on:
+  workflow_call:
   release:
     types:
       - published

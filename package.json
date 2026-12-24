@@ -1,6 +1,6 @@
 {
   "name": "llms-for-vaults",
-  "version": "0.9.5",
+  "version": "0.9.6",
   "private": true,
   "description": "Local-first chat, retrieval and wiki generation for Obsidian",
   "repository": {

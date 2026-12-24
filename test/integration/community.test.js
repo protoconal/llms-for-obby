@@ -9,7 +9,8 @@ const { checkReleaseVersion } = require("../../scripts/check-release-version");
 const { PLATFORMS, packageRelease } = require("../../scripts/package-release");
 const { signatureMatches } = require("../../src/retrieval/binary-integrity");
 const { signedAddon, signingKey } = require("../../test-support/addon-signing");
-const { addonAssetName, sqliteAddonStatus } = require("../../src/retrieval/addon-release");
+const { addonAssetName, loadableExtension, sqliteAddonStatus } = require("../../src/retrieval/addon-release");
+const { splitBinaries } = require("../../scripts/split-sqlite-binaries");
 
 const root = path.join(__dirname, "../..");
 
@@ -110,9 +111,39 @@ test("release packaging yields the three Community assets and one complete zip p
   assert.throws(() => packageRelease(addons, release), /Missing bin\/sqlite3 for linux-arm64/);
 });
 
-test("the bundle workflow is triggered by bare version tags and matches the packaged platforms", () => {
+test("the bundle workflow is triggered by bare version tags and the binaries workflow builds the packaged platforms", () => {
   const workflow = fs.readFileSync(path.join(root, ".github/workflows/bundle.yml"), "utf8");
   assert.match(workflow, /tags: \["\[0-9\]\+\.\[0-9\]\+\.\[0-9\]\+"\]/);
-  const names = [...workflow.matchAll(/- \{ name: ([a-z0-9-]+),/g)].map(match => match[1]);
+  const binaries = fs.readFileSync(path.join(root, ".github/workflows/sqlite-binaries.yml"), "utf8");
+  const names = [...binaries.matchAll(/- \{ name: ([a-z0-9-]+),/g)].map(match => match[1]);
   assert.deepEqual(names.sort(), Object.keys(PLATFORMS).sort());
+});
+
+test("the sqlite-binaries zip splits into one add-on folder per platform and rejects anything unexpected", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "split-binaries-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const unpack = (extra = () => {}) => {
+    const unpacked = path.join(dir, `unpacked-${fs.readdirSync(dir).length}`);
+    for (const [name, key] of Object.entries(PLATFORMS)) {
+      const bin = path.join(unpacked, name, "bin");
+      fs.mkdirSync(bin, { recursive: true });
+      const platform = key.split("-")[0];
+      fs.writeFileSync(path.join(bin, platform === "win32" ? "sqlite3.exe" : "sqlite3"), name);
+      fs.writeFileSync(path.join(bin, loadableExtension(platform)), name);
+    }
+    extra(unpacked);
+    return unpacked;
+  };
+  const addons = path.join(dir, "addons");
+  splitBinaries(unpack(), addons);
+  assert.deepEqual(fs.readdirSync(addons).sort(), Object.keys(PLATFORMS).map(name => `addon-${name}`).sort());
+  assert.deepEqual(fs.readdirSync(path.join(addons, "addon-windows-arm64", "bin")).sort(), ["sqlite3.exe", "vec0.dll"]);
+  assert.throws(() => splitBinaries(unpack(u => fs.rmSync(path.join(u, "darwin-x64"), { recursive: true })), path.join(dir, "a1")),
+    /must hold exactly/);
+  assert.throws(() => splitBinaries(unpack(u => fs.rmSync(path.join(u, "linux-x64", "bin", "vec0.so"))), path.join(dir, "a2")),
+    /linux-x64\/bin is missing vec0\.so/);
+  assert.throws(() => splitBinaries(unpack(u => fs.symlinkSync("/etc/passwd", path.join(u, "linux-x64", "bin", "link"))),
+    path.join(dir, "a4")), /linux-x64\/bin\/link is not a regular file/);
+  assert.throws(() => splitBinaries(unpack(u => fs.writeFileSync(path.join(u, "linux-x64", "README"), "")), path.join(dir, "a3")),
+    /linux-x64 must contain only bin\//);
 });

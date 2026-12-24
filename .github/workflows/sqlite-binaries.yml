@@ -1,0 +1,214 @@
+name: sqlite-binaries
+# Builds the SQLite add-on binaries (the pinned sqlite3 CLI and sqlite-vec extension) for every platform the add-on ships
+# for, checks each one on its own runner, and publishes them as one attested zip, sqlite-binaries.zip, on a prerelease
+# tagged after the pins below. Its layout is <platform>/bin/sqlite3[.exe] and <platform>/bin/vec0.<so|dylib|dll>.
+# Plugin releases reuse that zip until a pin changes: the bundle workflow accepts it only if its build attestation says
+# it was made by this workflow from main, so nothing other jobs can write (caches, artifacts, release assets) can slip
+# binaries into a signed release. A run is a no-op when the release for the current pins already exists; to rebuild
+# the same versions (for example after changing how they are built) bump BINARIES_REVISION, and then update
+# SQLITE_BINARIES_TAG in bundle.yml to match.
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/sqlite-binaries.yml]
+  workflow_dispatch:
+  workflow_call:
+    outputs:
+      tag:
+        description: Tag of the prerelease holding sqlite-binaries.zip
+        value: ${{ jobs.check.outputs.tag }}
+permissions:
+  contents: read
+concurrency:
+  group: sqlite-binaries
+  cancel-in-progress: false
+env:
+  SQLITE_VEC_VERSION: 0.1.9
+  SQLITE_VEC_AMALGAMATION_SHA256: b87cdda12112657ba5ab8842f0088a4090982eaf41f22b2bd6d495b81765a8c9
+  SQLITE_VERSION: 3540100
+  SQLITE_AMALGAMATION_SHA3: 92281c86e2957f9b9305890f9ac04204caa7b677cc868dc326d942689df28e30
+  BINARIES_REVISION: 1
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      exists: ${{ steps.release.outputs.exists }}
+    steps:
+      - name: Require the main branch
+        run: |
+          # bundle.yml only trusts binaries attested from main.
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Run this workflow on the main branch (it was started on $GITHUB_REF)."
+            exit 1
+          fi
+      - name: Look for an existing release of these binaries
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="sqlite-binaries-$SQLITE_VERSION-vec$SQLITE_VEC_VERSION-r$BINARIES_REVISION"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Reusing the existing $tag release." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+  build:
+    needs: check
+    if: needs.check.outputs.exists != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        # `name` must match scripts/package-release.js PLATFORMS, src/retrieval/addon-release.js and verify-release.yml.
+        include:
+          - { name: linux-x64, os: ubuntu-latest, sqlite: linux-x64, sha: 555635de98534d87a67ee2e6e1b0d79f494b1b33b223477d3e7a8ea0c66e416f }
+          - { name: linux-arm64, os: ubuntu-24.04-arm, buildSqlite: true }
+          - { name: darwin-x64, os: macos-15-intel, sqlite: osx-x64, sha: 6a65ac5bff00b0b5251239462dffc70e704bcf1a49e603d5af9fb2812556d113 }
+          - { name: darwin-arm64, os: macos-latest, sqlite: osx-arm64, sha: a3106c6db3b50ec9ef4fde4edfafe7504179e9bfd7e0816a280b29c4d56a2e7b }
+          - { name: windows-x64, os: windows-latest, sqlite: win-x64, sha: e171f3993a992edf076746926dd52b5e2ebfabaee38818e74987e1d8112ab987 }
+          - { name: windows-arm64, os: windows-11-arm, sqlite: win-arm64, sha: d58e230f16d9590c1c61bb19cf128f540a2818381d5bf3afcfd7b9d1ea6a0b2e, buildVec: true }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+      - name: Install pinned production dependencies
+        run: |
+          mkdir dist
+          cp package.json package-lock.json dist/
+          cd dist
+          npm ci --omit=dev --ignore-scripts
+      - name: Bundle sqlite3 CLI
+        if: matrix.sqlite
+        working-directory: dist
+        run: |
+          curl -fsSL -o tools.zip "https://www.sqlite.org/2026/sqlite-tools-${{ matrix.sqlite }}-${SQLITE_VERSION}.zip"
+          node -e "
+            const h = require('crypto').createHash('sha3-256').update(require('fs').readFileSync('tools.zip')).digest('hex');
+            if (h !== '${{ matrix.sha }}') throw new Error('sqlite-tools hash mismatch: ' + h);
+          "
+          mkdir -p bin
+          node -e "
+            const {execFileSync} = require('child_process');
+            execFileSync(process.platform === 'win32' ? 'powershell' : 'unzip', process.platform === 'win32'
+              ? ['-Command', 'Expand-Archive tools.zip -DestinationPath tools'] : ['-q', 'tools.zip', '-d', 'tools']);
+          "
+          cp tools/sqlite3* bin/
+          chmod +x bin/sqlite3* || true
+          rm -rf tools tools.zip
+          ls bin
+      - name: Build sqlite3 for Linux ARM64
+        if: matrix.buildSqlite
+        working-directory: dist
+        run: |
+          curl -fsSL -o sqlite-amalgamation.zip "https://www.sqlite.org/2026/sqlite-amalgamation-${SQLITE_VERSION}.zip"
+          node -e "const h = require('crypto').createHash('sha3-256').update(require('fs').readFileSync('sqlite-amalgamation.zip')).digest('hex'); if (h !== process.env.SQLITE_AMALGAMATION_SHA3) throw new Error('sqlite amalgamation hash mismatch: ' + h);"
+          unzip -q sqlite-amalgamation.zip
+          mkdir -p bin
+          cc -O2 -DSQLITE_ENABLE_FTS5 -DSQLITE_ENABLE_RTREE -DSQLITE_ENABLE_MATH_FUNCTIONS \
+            "sqlite-amalgamation-${SQLITE_VERSION}/shell.c" "sqlite-amalgamation-${SQLITE_VERSION}/sqlite3.c" \
+            -o bin/sqlite3 -lm -ldl -lpthread
+          bin/sqlite3 --version
+      - name: Build sqlite-vec for Windows ARM64
+        if: matrix.buildVec
+        working-directory: dist
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          curl.exe -fsSL -o vec-amalgamation.zip "https://github.com/asg017/sqlite-vec/releases/download/v$env:SQLITE_VEC_VERSION/sqlite-vec-$env:SQLITE_VEC_VERSION-amalgamation.zip"
+          $vecHash = (Get-FileHash vec-amalgamation.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($vecHash -ne $env:SQLITE_VEC_AMALGAMATION_SHA256) { throw "sqlite-vec amalgamation hash mismatch: $vecHash" }
+          curl.exe -fsSL -o sqlite-amalgamation.zip "https://www.sqlite.org/2026/sqlite-amalgamation-$env:SQLITE_VERSION.zip"
+          node -e "const h = require('crypto').createHash('sha3-256').update(require('fs').readFileSync('sqlite-amalgamation.zip')).digest('hex'); if (h !== process.env.SQLITE_AMALGAMATION_SHA3) throw new Error('sqlite amalgamation hash mismatch: ' + h);"
+          New-Item -ItemType Directory -Force -Path bin | Out-Null
+          Expand-Archive vec-amalgamation.zip -DestinationPath vec-src
+          Expand-Archive sqlite-amalgamation.zip -DestinationPath sqlite-src
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath
+          if (-not $vs) { throw "Visual Studio with MSVC ARM64 tools not found" }
+          $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvarsall.bat"
+          $inc = Join-Path "sqlite-src" "sqlite-amalgamation-$env:SQLITE_VERSION"
+          @(
+            "call `"$vcvars`" arm64 || exit /b 1",
+            "cl.exe /nologo /O2 /LD /I`"$inc`" vec-src\sqlite-vec.c /Fe:bin\vec0.dll || exit /b 1"
+          ) | Set-Content -Encoding ASCII build-vec.cmd
+          cmd.exe /c build-vec.cmd
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue vec-src, sqlite-src, vec-amalgamation.zip, sqlite-amalgamation.zip, build-vec.cmd, sqlite-vec.obj, bin\vec0.lib, bin\vec0.exp
+          Get-ChildItem bin
+      - name: Assemble the SQLite add-on payload
+        run: |
+          mkdir -p payload/bin
+          cp -R dist/bin/. payload/bin/
+          if [ "${{ matrix.buildVec }}" != "true" ]; then
+            (cd dist && node -e "
+              const fs = require('fs'), path = require('path');
+              if (require('./node_modules/sqlite-vec/package.json').version !== process.env.SQLITE_VEC_VERSION) throw new Error('version mismatch');
+              const source = require('sqlite-vec').getLoadablePath();
+              fs.copyFileSync(source, path.join('../payload/bin', 'vec0' + path.extname(source)));
+            ")
+          fi
+          ls payload/bin
+      - name: Verify the assembled SQLite add-on and extension version
+        working-directory: payload/bin
+        run: |
+          node <<'NODE'
+          const { execFileSync } = require('node:child_process');
+          const { resolve } = require('node:path');
+          const win = process.platform === 'win32';
+          const cli = resolve(win ? 'sqlite3.exe' : 'sqlite3');
+          const ext = win ? 'dll' : process.platform === 'darwin' ? 'dylib' : 'so';
+          const out = execFileSync(cli, ['-batch', '-bail', ':memory:', `.load ./vec0.${ext}`, 'SELECT vec_version();'],
+            { encoding: 'utf8' }).trim();
+          const expected = 'v' + process.env.SQLITE_VEC_VERSION;
+          if (out !== expected) throw new Error(`vec_version mismatch: got ${out}, expected ${expected}`);
+          console.log(cli, out);
+          NODE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sqlite-${{ matrix.name }}
+          path: payload
+          if-no-files-found: error
+  publish:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      TAG: ${{ needs.check.outputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: sqlite-*
+          path: staging
+      - name: Pack every platform into sqlite-binaries.zip
+        run: |
+          mkdir binaries
+          for dir in staging/sqlite-*; do mv "$dir" "binaries/${dir#staging/sqlite-}"; done
+          # Artifacts drop the executable bit.
+          chmod 755 binaries/*/bin/sqlite3 2>/dev/null || true
+          mkdir release
+          (cd binaries && zip -X -r ../release/sqlite-binaries.zip .)
+          (cd release && sha256sum sqlite-binaries.zip > SHA256SUMS)
+          unzip -l release/sqlite-binaries.zip >> "$GITHUB_STEP_SUMMARY"
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: release/sqlite-binaries.zip
+      - name: Publish the prerelease
+        run: |
+          printf 'SQLite %s and sqlite-vec %s binaries for every add-on platform (build revision %s), reused by plugin releases.\n\nVerify with `gh attestation verify sqlite-binaries.zip --repo %s --signer-workflow %s/.github/workflows/sqlite-binaries.yml`.\n' \
+            "$SQLITE_VERSION" "$SQLITE_VEC_VERSION" "$BINARIES_REVISION" "$GITHUB_REPOSITORY" "$GITHUB_REPOSITORY" > notes.md
+          gh release create "$TAG" release/sqlite-binaries.zip release/SHA256SUMS --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --prerelease --latest=false --title "$TAG" --notes-file notes.md

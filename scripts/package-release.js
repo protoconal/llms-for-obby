@@ -1,16 +1,14 @@
-// Release packaging. The bundle workflow builds one SQLite add-on payload per platform (bin/ and bin-checksums.json) in a
-// matrix, then calls this script twice from a single job:
-//   node scripts/package-release.js hashes <addons-dir>               prints the JSON map main.js embeds
+// Release packaging. The bundle workflow assembles one SQLite add-on payload per platform (bin/ and bin-checksums.json)
+// from the attested sqlite-binaries.zip, signs them, then calls this script from a single job:
 //   node scripts/package-release.js package <addons-dir> <release-dir> writes the release assets
 // <addons-dir> holds one `addon-<platform name>` folder per platform. The assets are what the Obsidian Community
 // installer fetches (main.js, manifest.json, styles.css) plus one complete zip per platform for manual installs.
 const fs = require("node:fs");
 const path = require("node:path");
-const { zipSync } = require("fflate");
 
 const MANIFEST_NAME = "bin-checksums.json";
 
-// Workflow matrix name -> `${process.platform}-${process.arch}`, the key main.js looks its manifest hash up by.
+// sqlite-binaries workflow matrix name -> `${process.platform}-${process.arch}`, the key main.js looks its manifest hash up by.
 const PLATFORMS = Object.freeze({
   "linux-x64": "linux-x64",
   "linux-arm64": "linux-arm64",
@@ -42,6 +40,8 @@ function addonFolders(addonsDir) {
 
 // A zip with deterministic timestamps whose entries sit under <id>/, ready to unzip into <vault>/.obsidian/plugins/.
 function platformZip({ id, folder, root }) {
+  // Loaded here so scripts that only need PLATFORMS run without installed dependencies.
+  const { zipSync } = require("fflate");
   const entries = {};
   const add = (relative, bytes, mode) => { entries[`${id}/${relative}`] = [bytes, { mtime: FIXED_TIME, os: 3, attrs: (0o100000 | mode) << 16 }]; };
   for (const asset of [...LOOSE_ASSETS, "README.md"]) add(asset, fs.readFileSync(path.join(root, asset)), 0o644);

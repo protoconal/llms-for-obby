@@ -1,6 +1,7 @@
 name: release
 # One button: releases the latest commit on main. It bumps the version (manifest.json, package.json,
-# package-lock.json, versions.json), commits and tags it, then calls `bundle` to verify, build and draft the release
+# package-lock.json, versions.json), commits and tags it, calls `sqlite-binaries` (which only builds when no release of
+# the pinned SQLite binaries exists yet), then calls `bundle` to verify, build and draft the release
 # and `publish-release` to re-verify the draft and publish it. Run it from the Actions tab on the `main` branch.
 # Between the two, `verify-release` installs the draft on every platform and runs the SQLite add-on, so a release that does
 # not install cannot be published.
@@ -86,8 +87,14 @@ jobs:
           fi
           git tag "$VERSION"
           git push --atomic origin HEAD:refs/heads/main "refs/tags/$VERSION"
+  binaries:
+    uses: ./.github/workflows/sqlite-binaries.yml
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
   bundle:
-    needs: prepare
+    needs: [prepare, binaries]
     uses: ./.github/workflows/bundle.yml
     with:
       tag: ${{ needs.prepare.outputs.tag }}
@@ -115,8 +122,8 @@ jobs:
       contents: write
       attestations: read
   cleanup:
-    if: ${{ !cancelled() && (needs.bundle.result == 'failure' || needs.verify-install.result == 'failure' || needs.publish.result == 'failure') }}
-    needs: [prepare, bundle, verify-install, publish]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.binaries.result == 'failure' || needs.bundle.result == 'failure' || needs.verify-install.result == 'failure' || needs.publish.result == 'failure') }}
+    needs: [prepare, binaries, bundle, verify-install, publish]
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -59,10 +59,26 @@ test("release workflow propagates create and upload failures", () => {
 });
 
 test("release workflows restore no caches that other workflows could poison", () => {
-  for (const file of ["bundle.yml", "release.yml", "verify-release.yml", "publish-release.yml"]) {
+  for (const file of ["bundle.yml", "release.yml", "verify-release.yml", "publish-release.yml", "sqlite-binaries.yml"]) {
     const text = fs.readFileSync(path.join(__dirname, "../../.github/workflows", file), "utf8");
     assert.doesNotMatch(text, /actions\/cache|^\s*cache:|cache-dependency-path|skip_cache/m, file);
   }
+});
+
+test("bundle reuses only the attested binaries release matching the pins in sqlite-binaries.yml", () => {
+  const binaries = fs.readFileSync(path.join(__dirname, "../../.github/workflows/sqlite-binaries.yml"), "utf8");
+  const pin = (text, name) => text.match(new RegExp(`^ {2}${name}: (\\S+)$`, "m"))?.[1];
+  assert.equal(pin(workflow, "SQLITE_VEC_VERSION"), pin(binaries, "SQLITE_VEC_VERSION"));
+  assert.equal(pin(workflow, "SQLITE_BINARIES_TAG"),
+    `sqlite-binaries-${pin(binaries, "SQLITE_VERSION")}-vec${pin(binaries, "SQLITE_VEC_VERSION")}-r${pin(binaries, "BINARIES_REVISION")}`);
+  assert.match(binaries, /tag="sqlite-binaries-\$SQLITE_VERSION-vec\$SQLITE_VEC_VERSION-r\$BINARIES_REVISION"/);
+  // Only a build attested by sqlite-binaries.yml from main on a GitHub-hosted runner is accepted.
+  const verify = workflow.indexOf("gh attestation verify binaries/sqlite-binaries.zip");
+  assert.ok(verify > 0 && verify < workflow.indexOf("unzip -q binaries/sqlite-binaries.zip"));
+  for (const flag of ['--signer-workflow "$GITHUB_REPOSITORY/.github/workflows/sqlite-binaries.yml"', "--source-ref refs/heads/main",
+    "--deny-self-hosted-runners"]) assert.ok(workflow.includes(flag), flag);
+  assert.match(binaries, /subject-path: release\/sqlite-binaries\.zip/);
+  assert.match(binaries, /--prerelease --latest=false/);
 });
 
 test("workflows run a Node version that satisfies the dependencies' engine requirements", () => {
@@ -111,8 +127,12 @@ test("the one-button release workflow bumps, tags and calls the bundle and publi
   assert.match(release, /publish:\n {4}if: inputs\.publish\n {4}needs: \[prepare, bundle, verify-install\]/);
   assert.match(release, /needs\.verify-install\.result == 'failure'/);
   const verifyNames = [...read("verify-release.yml").matchAll(/- \{ name: ([a-z0-9-]+),/g)].map(match => match[1]).sort();
-  const bundleNames = [...read("bundle.yml").matchAll(/- \{ name: ([a-z0-9-]+),/g)].map(match => match[1]).sort();
-  assert.deepEqual(verifyNames, bundleNames, "verify-release covers every platform bundle builds");
+  const binaryNames = [...read("sqlite-binaries.yml").matchAll(/- \{ name: ([a-z0-9-]+),/g)].map(match => match[1]).sort();
+  assert.deepEqual(verifyNames, binaryNames, "verify-release covers every platform sqlite-binaries builds");
+  // Binaries are built (or reused) before bundling, and a failed build cleans up the new tag.
+  assert.match(release, /binaries:\n {4}uses: \.\/\.github\/workflows\/sqlite-binaries\.yml/);
+  assert.match(release, /bundle:\n {4}needs: \[prepare, binaries\]/);
+  assert.match(release, /needs\.binaries\.result == 'failure'/);
   assert.ok(!fs.existsSync(path.join(__dirname, "../../.github/workflows/codeql.yml")),
     "CodeQL runs through the repository's default setup; an advanced workflow conflicts with it");
 });

@@ -146,7 +146,7 @@ test("flags require literal true approval; scanner failures never become approva
   assert.equal(asked, false);
 });
 
-test("remote chat is gated before sending, local chat is not, and disabling pattern scanning does not bypass DLP", async () => {
+test("chat endpoints are gated by DLP regardless of loopback or remote host", async () => {
   const messages = [{ role: "user", content: "synthetic private medical record" }];
   respond = request => request.url.endsWith("/api/chat") ? verdict(["health"])
     : { choices: [{ message: { content: "answer" } }] };
@@ -158,8 +158,12 @@ test("remote chat is gated before sending, local chat is not, and disabling patt
   assert.deepEqual(requests.at(-2).body.messages[1].content, JSON.stringify(requests.at(-1).body));
 
   requests = [];
-  assert.equal(await runChat({ ...settings, chatUrl: "http://localhost:8080/v1" }, limits, messages), "answer");
-  assert.equal(requests.length, 1);
+  await assert.rejects(runChat({ ...settings, chatUrl: "http://localhost:8080/v1" }, limits, messages),
+    /explicit approval/);
+  assert.equal(requests.some(request => request.url.endsWith("/api/show")), true);
+  assert.equal(requests.some(request => request.url === "http://localhost:8080/v1/chat/completions"), false);
+  assert.equal(await runChat({ ...settings, chatUrl: "http://localhost:8080/v1" }, limits, messages,
+    { onSensitiveContent: async () => true }), "answer");
 });
 
 test("tool results are scanned again in subsequent remote chat rounds", async () => {

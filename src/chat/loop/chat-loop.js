@@ -8,7 +8,6 @@ const { TOOL_DEFINITIONS, availableToolEntries, chatInputEstimate, toolArguments
 const { mcpToolName } = require("../../mcp/chat-tools");
 const { createPrivacyGate } = require("./privacy-gate");
 const { approveDlp } = require("../../policy/llm-dlp");
-const { isLoopbackHost } = require("../../shared/loopback");
 
 // Providers report reasoning under different names; returns the first non-empty one, trimmed.
 function reasoningText(message) {
@@ -276,7 +275,7 @@ async function runChat(settings, limitsTracker, messages, options = {}) {
     await privacyGate.approveConversation();
     const requestUrl = ollama ? endpoint(s.chatUrl, "/api/chat") : endpoint(s.chatUrl, "/chat/completions");
     const payload = requestPayload(s, conversation, tools, maxTokens);
-    if (s.dlpEnabled === true && !isLoopbackHost(new URL(requestUrl).hostname)) {
+    if (s.dlpEnabled === true) {
       await approveDlp(s, payload, onSensitiveContent, { signal });
     }
     if (typeof onRequestSent === "function") {

@@ -1,11 +1,22 @@
-name: virustotal
-permissions:
-  contents: read
+name: VirusTotal
+
 on:
   workflow_call:
+    inputs:
+      release_id:
+        description: Numeric ID of the GitHub release to scan
+        required: true
+        type: string
+    secrets:
+      VT_API_KEY:
+        required: true
   release:
     types:
       - published
+
+permissions:
+  contents: write
+
 jobs:
   virustotal:
     runs-on: ubuntu-latest
@@ -14,7 +25,8 @@ jobs:
         uses: crazy-max/ghaction-virustotal@f1336121fcf007c1be06694d681d6ed959ed2ac4 # v5
         with:
           vt_api_key: ${{ secrets.VT_API_KEY }}
+          github_token: ${{ github.token }}
+          release_id: ${{ inputs.release_id || github.event.release.id }}
+          update_release_body: true
           files: |
-            \.zip$
-            \.css$
-            \.js$
+            \.(zip|css|js)$

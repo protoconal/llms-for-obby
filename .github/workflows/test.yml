@@ -22,6 +22,64 @@ jobs:
       - run: npm audit --omit=dev --audit-level=high
       - run: npm run lint
       - run: npm test
+  pinned-sqlite:
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+      - name: Download and verify the pinned SQLite add-on
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(sed -nE 's/^  SQLITE_BINARIES_TAG: (sqlite-binaries-[0-9]+-vec[0-9.]+-r[0-9]+)$/\1/p' .github/workflows/bundle.yml)
+          if [[ ! "$tag" =~ ^sqlite-binaries-[0-9]+-vec[0-9.]+-r[0-9]+$ ]]; then
+            echo "::error::Expected one valid SQLITE_BINARIES_TAG in bundle.yml"
+            exit 1
+          fi
+          dir=$(mktemp -d "$RUNNER_TEMP/sqlite-addon.XXXXXX")
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern sqlite-binaries.zip --dir "$dir"
+          gh attestation verify "$dir/sqlite-binaries.zip" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/sqlite-binaries.yml" \
+            --source-ref refs/heads/main --deny-self-hosted-runners
+          unzip -q "$dir/sqlite-binaries.zip" 'linux-x64/bin/*' -d "$dir"
+          bin="$dir/linux-x64/bin"
+          test -x "$bin/sqlite3"
+          test -f "$bin/vec0.so"
+          printf 'SQLITE_TEST_BIN_DIR=%s\n' "$bin" >> "$GITHUB_ENV"
+          printf '%s\n' "$bin" >> "$GITHUB_PATH"
+      - run: npm ci
+      - run: npm test -- test/retrieval/sqlite.test.js test/integration/verify-release.test.js
+  remote-media-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+      - name: Install Obsidian and the headless display
+        run: |
+          # Use the same package and checksum as the devcontainer.
+          deb="$RUNNER_TEMP/obsidian.deb"
+          curl --fail --silent --show-error --location \
+            https://github.com/obsidianmd/obsidian-releases/releases/download/v1.15.1/obsidian_1.15.1_amd64.deb \
+            --output "$deb"
+          echo "f77b6dfc8c040214f2febad2b1b9b051b6a838a47b0f4fb90a31cfcb79b8fcec  $deb" | sha256sum -c -
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth libasound2t64 "$deb"
+      - run: npm ci
+      - run: npm run obsidian:e2e -- --media-smoke
   fuzz:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest

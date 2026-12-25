@@ -46,7 +46,9 @@ Community plugins may not install or update their own dependencies, so the plugi
 
 Tests in `test/` follow the same responsibility folders, with `test/integration/` for release integration. They share an `obsidian` mock and an in-memory vault through `test-support/` (kept outside `test/` so the test runner does not execute it).
 
-Run `npm run obsidian:e2e -- --media-smoke` in the devcontainer to check remote media review in Obsidian with intercepted image requests.
+CI runs `npm run obsidian:e2e -- --media-smoke` against Obsidian under Xvfb. The smoke test intercepts image requests and needs no provider credentials. Run the same command locally in the devcontainer.
+
+Pull requests also run the SQLite retrieval and signed-add-on tests against the Linux x64 binaries pinned in `bundle.yml`. CI verifies the binary archive's attestation before use and does not fall back to system SQLite if the archive is missing. When updating pins, the matching binaries release must exist for that check to pass. To reproduce locally with an extracted, verified add-on, prepend its `bin/` directory to `PATH` and set `SQLITE_TEST_BIN_DIR` to that same absolute directory, then run `npm test -- test/retrieval/sqlite.test.js test/integration/verify-release.test.js`.
 
 Run `node --expose-gc scripts/benchmark-indexing.js` to measure indexing with synthetic notes and mock embedding providers. It compares the current indexer with a three-worker prototype for short notes and keeps existing batching for large notes. It checks indexed output and prints median time, request count, peak requests in flight, and sampled heap growth. The mock simulates serialized local inference and overlapping remote latency; it does not call real providers or measure their rate limits.
 

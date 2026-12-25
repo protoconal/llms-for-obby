@@ -7,14 +7,17 @@ const { spawnSync } = require("node:child_process");
 const { createHash } = require("node:crypto");
 const { zipSync } = require("fflate");
 const { verifyRelease } = require("../../scripts/verify-release");
-const { addonAssetName } = require("../../src/retrieval/addon-release");
+const { addonAssetName, loadableExtension } = require("../../src/retrieval/addon-release");
 const { signedAddon, signingKey } = require("../../test-support/addon-signing");
 
 const root = path.join(__dirname, "../..");
 const manifest = JSON.parse(fs.readFileSync(path.join(root, "manifest.json"), "utf8"));
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
-const systemSqlite = spawnSync(process.platform === "win32" ? "where" : "which", ["sqlite3"], { encoding: "utf8" }).stdout.split(/\r?\n/)[0].trim();
-const options = { skip: !systemSqlite && "sqlite3 is not installed" };
+const binDir = process.env.SQLITE_TEST_BIN_DIR;
+const executable = process.platform === "win32" ? "sqlite3.exe" : "sqlite3";
+const sqlite = binDir ? path.join(binDir, executable) :
+  spawnSync(process.platform === "win32" ? "where" : "which", ["sqlite3"], { encoding: "utf8" }).stdout.split(/\r?\n/)[0].trim();
+const options = { skip: !sqlite && "sqlite3 is not installed" };
 
 let work;
 let fixture;
@@ -35,10 +38,10 @@ function buildFixture() {
 
   const payload = path.join(work, "payload");
   fs.mkdirSync(path.join(payload, "bin"), { recursive: true });
-  const executable = process.platform === "win32" ? "sqlite3.exe" : "sqlite3";
-  const extension = require("sqlite-vec").getLoadablePath();
-  fs.copyFileSync(systemSqlite, path.join(payload, "bin", executable));
-  fs.copyFileSync(extension, path.join(payload, "bin", path.basename(extension).replace(/^.*(vec0\.\w+)$/, "$1")));
+  const extensionName = loadableExtension();
+  const extension = binDir ? path.join(binDir, extensionName) : require("sqlite-vec").getLoadablePath();
+  fs.copyFileSync(sqlite, path.join(payload, "bin", executable));
+  fs.copyFileSync(extension, path.join(payload, "bin", extensionName));
   signedAddon(payload, key);
 
   const assets = path.join(work, "assets");
@@ -75,7 +78,7 @@ function copyAssets(name) {
 }
 
 test.before(() => {
-  if (!systemSqlite) return;
+  if (!sqlite) return;
   fixture = buildFixture();
   zipAddon(fixture.payload, fixture.assets);
   writeSums(fixture.assets);

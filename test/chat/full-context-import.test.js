@@ -99,6 +99,52 @@ test("import rejects conflicting attachments without changing chats or files", a
   assert.equal(files.get("LLM Chat Attachments/test.md").content, "changed");
 });
 
+for (const publicationUnknown of [false, true]) {
+  test(publicationUnknown ? "import retains restored attachments when publication cannot be confirmed" :
+    "import removes only newly restored attachments when saving the session fails", async t => {
+    const { manager, plugin, files, snapshots } = setup();
+    await manager.ready;
+    const original = manager.current;
+    await original.ready;
+    const vault = plugin.app.vault;
+    const restoredPath = "LLM Chat Attachments/restored.md";
+    const existingPath = "LLM Chat Attachments/existing.md";
+    const existing = await vault.create(existingPath, "existing snapshot");
+    original.fullContextEvents.push(
+      { type: "attachment", path: restoredPath, content: "restored snapshot" },
+      { type: "attachment", path: existingPath, content: existing.content }
+    );
+    const archive = await exportFullContext(original, "Test chat");
+    const before = new Map(snapshots);
+    const listPaths = manager.snapshots.paths();
+    const write = vault.adapter.write;
+    const writesWithAttachment = [];
+    t.mock.method(vault.adapter, "write", async (path, data) => {
+      writesWithAttachment.push(files.get(restoredPath)?.content);
+      if (publicationUnknown && !listPaths.includes(path)) return write(path, data);
+      if (publicationUnknown) await write(path, data.slice(0, -1));
+      throw new Error("disk write failed");
+    });
+
+    await assert.rejects(importFullContext(manager, plugin, archive.content), publicationUnknown ?
+      /publication could not be safely rolled back; restored attachments were retained:.*disk write failed.*unreadable/ :
+      /disk write failed/);
+    assert.ok(writesWithAttachment.length > 0);
+    assert.ok(writesWithAttachment.every(content => content === "restored snapshot"));
+    assert.equal(manager.current, original);
+    assert.equal(manager.items.length, 1);
+    assert.equal(files.get(existingPath), existing);
+    if (publicationUnknown) {
+      assert.equal(files.get(restoredPath)?.content, "restored snapshot");
+      assert.ok([...snapshots.keys()].some(path => !before.has(path) && !listPaths.includes(path)),
+        "retain the imported session snapshot while publication is uncertain");
+    } else {
+      assert.equal(files.has(restoredPath), false);
+      assert.deepEqual(snapshots, before);
+    }
+  });
+}
+
 test("imports version-1 archives created before selection and decision history were added", async () => {
   const { manager, plugin } = setup();
   await manager.ready;

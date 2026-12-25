@@ -253,9 +253,70 @@ test("jobs view shows progress, per-status counts and colour classes, and keeps 
   await view.onClose();
 });
 
-test("scheduled indexing skips matching files and continues without opening approvals", async () => {
+test("the index scheduler does not run before the first index or while scheduling is disabled or busy", async t => {
+  const hour = 60 * 60 * 1000;
+  t.mock.timers.enable({ apis: ["Date"], now: 48 * hour });
   const plugin = new LLMPlugin();
-  plugin.settings = { ...DEFAULTS, vectorStore: "local", embeddingProvider: "openai",
+  plugin.app = { vault: mockVault() };
+  plugin.settings = { ...DEFAULTS, useRetrieval: true, autoIndexHours: 1, fullReindexDays: 1 };
+  const runIndex = t.mock.method(plugin, "runIndex", async () => {});
+
+  await plugin.tick();
+  assert.equal(runIndex.mock.callCount(), 0, "no previous indexing run");
+
+  const state = await plugin.loadIndexState();
+  state.lastRun = state.lastFull = hour;
+  plugin.settings.useRetrieval = false;
+  await plugin.tick();
+  assert.equal(runIndex.mock.callCount(), 0, "scheduling is off");
+
+  plugin.settings.useRetrieval = true;
+  plugin.indexing = true;
+  await plugin.tick();
+  assert.equal(runIndex.mock.callCount(), 0, "indexing is already running");
+
+  plugin.indexing = false;
+  plugin.settings.autoIndexHours = plugin.settings.fullReindexDays = 0;
+  await plugin.tick();
+  assert.equal(runIndex.mock.callCount(), 0, "both intervals are disabled");
+});
+
+test("the index scheduler honors interval boundaries and prefers a due full rebuild", async t => {
+  const hour = 60 * 60 * 1000;
+  t.mock.timers.enable({ apis: ["Date"], now: hour });
+  const plugin = new LLMPlugin();
+  plugin.app = { vault: mockVault() };
+  plugin.settings = { ...DEFAULTS, useRetrieval: true, autoIndexHours: 1, fullReindexDays: 1 };
+  const state = await plugin.loadIndexState();
+  state.lastRun = state.lastFull = Date.now();
+  const runIndex = t.mock.method(plugin, "runIndex", async () => {});
+  const requests = () => runIndex.mock.calls.map(call => call.arguments);
+
+  t.mock.timers.tick(hour - 1);
+  await plugin.tick();
+  assert.deepEqual(requests(), []);
+
+  t.mock.timers.tick(1);
+  await plugin.tick();
+  assert.deepEqual(requests(), [[{ auto: true }]]);
+
+  runIndex.mock.resetCalls();
+  t.mock.timers.tick(23 * hour - 1);
+  await plugin.tick();
+  assert.deepEqual(requests(), [[{ auto: true }]], "full rebuild is not due yet");
+
+  runIndex.mock.resetCalls();
+  t.mock.timers.tick(1);
+  await plugin.tick();
+  assert.deepEqual(requests(), [[{ auto: true, full: true }]], "both are due; only the full rebuild runs");
+});
+
+test("scheduled indexing skips matching files and continues without opening approvals", async t => {
+  const hour = 60 * 60 * 1000;
+  t.mock.timers.enable({ apis: ["Date"], now: hour });
+  const plugin = new LLMPlugin();
+  plugin.settings = { ...DEFAULTS, useRetrieval: true, autoIndexHours: 1, fullReindexDays: 0,
+    vectorStore: "local", embeddingProvider: "openai",
     embeddingUrl: "https://embed.example.com/v1", piiScanEnabled: false,
     piiRules: [{ id: "secret", name: "Secret", pattern: "SECRET", targets: ["all_vault_content"] }] };
   plugin.indexJobs = new IndexJobs();
@@ -270,7 +331,11 @@ test("scheduled indexing skips matching files and continues without opening appr
     if (options.url.endsWith("/embeddings")) return response({ data: [{ index: 0, embedding: [1] }] });
     throw new Error(`Unexpected request: ${options.url}`);
   };
-  await plugin.runIndex({ auto: true });
+  const state = await plugin.loadIndexState();
+  state.config = plugin.indexConfig();
+  state.lastRun = state.lastFull = Date.now();
+  t.mock.timers.tick(hour);
+  await plugin.tick();
   assert.deepEqual(plugin.indexJobs.items.map(item => item.status), ["skipped", "completed"]);
   const requests = h.requests.filter(request => request.url.endsWith("/embeddings"));
   assert.equal(requests.length, 1);
